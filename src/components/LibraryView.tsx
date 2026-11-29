@@ -67,7 +67,7 @@ interface LibraryViewProps {
   onNotify: (msg: string) => void;
 }
 
-type LibrarySectionId = 'boards' | 'pieces' | 'themes';
+type LibrarySectionId = 'variants' | 'boards' | 'pieces' | 'friends' | 'themes';
 
 function friendToBattleCard(
   f: FriendEntry,
@@ -202,9 +202,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       </div>
 
       <div className="space-y-3">
-        {/* 1. Variantes (toujours ouvert) */}
+        {/* 1. Dépliant Variantes */}
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] overflow-hidden">
-          <div className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left">
+          <button
+            type="button"
+            onClick={() => toggleSection('variants')}
+            aria-expanded={Boolean(openSections.variants)}
+            className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+          >
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-sky-500/10 border border-sky-500/25 flex items-center justify-center shrink-0">
                 <Layers className="w-4 h-4 text-sky-400" />
@@ -218,9 +223,15 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 </div>
               </div>
             </div>
-          </div>
+            <ChevronDown
+              className={`w-5 h-5 text-slate-400 shrink-0 transition-transform duration-200 ${
+                openSections.variants ? 'rotate-180 text-sky-400' : ''
+              }`}
+            />
+          </button>
 
-          <div className="px-5 pb-5 pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+          {openSections.variants && (
+            <div className="px-5 pb-5 pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
               {variants.length === 0 ? (
                 <p className="text-sm text-slate-500">Aucune variante enregistrée.</p>
               ) : (
@@ -326,7 +337,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   })}
                 </div>
               )}
-          </div>
+            </div>
+          )}
         </section>
 
         {/* 2. Dépliant Plateaux */}
@@ -335,7 +347,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             type="button"
             onClick={() => toggleSection('boards')}
             aria-expanded={Boolean(openSections.boards)}
-            className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+            className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
           >
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center shrink-0">
@@ -443,7 +455,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             type="button"
             onClick={() => toggleSection('pieces')}
             aria-expanded={Boolean(openSections.pieces)}
-            className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+            className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
           >
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-center shrink-0">
@@ -565,9 +577,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           )}
         </section>
 
-        {/* 4. Amis (toujours ouvert) */}
+        {/* 4. Dépliant Amis */}
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] overflow-hidden">
-          <div className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left">
+          <button
+            type="button"
+            onClick={() => toggleSection('friends')}
+            aria-expanded={Boolean(openSections.friends)}
+            className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+          >
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-violet-500/10 border border-violet-500/25 flex items-center justify-center shrink-0">
                 <Users className="w-4 h-4 text-violet-400" />
@@ -586,9 +603,15 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 </div>
               </div>
             </div>
-          </div>
+            <ChevronDown
+              className={`w-5 h-5 text-slate-400 shrink-0 transition-transform duration-200 ${
+                openSections.friends ? 'rotate-180 text-sky-400' : ''
+              }`}
+            />
+          </button>
 
-          <div className="px-5 pb-5 pt-4 border-t border-slate-200 dark:border-slate-800 space-y-5">
+          {openSections.friends && (
+            <div className="px-5 pb-5 pt-4 border-t border-slate-200 dark:border-slate-800 space-y-5">
               {/* Lien & message d'invitation d'ami */}
               {myFriendUid && (() => {
                 const inviteUrl = `${getPublicAppUrl()}/?friend=${encodeURIComponent(myFriendUid)}${
@@ -798,7 +821,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   })}
                 </div>
               )}
-          </div>
+            </div>
+          )}
         </section>
 
         {/* 5. Dépliant Thèmes & textures enregistrés */}
@@ -807,7 +831,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             type="button"
             onClick={() => toggleSection('themes')}
             aria-expanded={Boolean(openSections.themes)}
-            className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+            className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
           >
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-sky-500/10 border border-sky-500/25 flex items-center justify-center shrink-0">

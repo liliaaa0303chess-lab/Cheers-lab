@@ -439,7 +439,6 @@ export const VariantCreator: React.FC<VariantCreatorProps> = ({
         subtitle={draft.name.trim() ? `${draft.name} · ${controlledDiff}` : 'Nom, visibilité, description et difficulté'}
         badge={`${controlledDiff} (×${DIFFICULTY_COEFFICIENTS[controlledDiff].toFixed(2)})`}
         icon={<Info className="w-4 h-4 text-sky-400" />}
-        lockedOpen
         bodyClassName="p-4 sm:p-5 border-t border-slate-200 dark:border-slate-800 space-y-4"
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1163,7 +1162,6 @@ export const VariantCreator: React.FC<VariantCreatorProps> = ({
         subtitle="Placement initial des camps, pièces et vérification des directions"
         badge={`${Object.keys(draft.setup || {}).length} pièce${Object.keys(draft.setup || {}).length > 1 ? 's' : ''}`}
         icon={<LayoutGrid className="w-4 h-4 text-sky-400" />}
-        lockedOpen
         bodyClassName="p-4 sm:p-5 border-t border-slate-200 dark:border-slate-800 space-y-4"
       >
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">

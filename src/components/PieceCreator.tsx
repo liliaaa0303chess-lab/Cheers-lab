@@ -142,10 +142,10 @@ export const PieceCreator: React.FC<PieceCreatorProps> = ({
   const [enemyPieceId, setEnemyPieceId] = useState<string>('builtin:P');
   const [testWithVariantRules, setTestWithVariantRules] = useState<boolean>(true);
   const [openSections, setOpenSections] = useState<
-    Partial<Record<'method2' | 'saved', boolean>>
+    Partial<Record<'identity' | 'method1' | 'method2' | 'tester' | 'saved', boolean>>
   >({});
 
-  const toggleSection = (key: 'method2' | 'saved') => {
+  const toggleSection = (key: 'identity' | 'method1' | 'method2' | 'tester' | 'saved') => {
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
@@ -251,6 +251,7 @@ export const PieceCreator: React.FC<PieceCreatorProps> = ({
 
   const handleTestThisDraft = () => {
     setTestingPieceId('__draft__');
+    setOpenSections((prev) => ({ ...prev, tester: true }));
     // Auto-place in center of usable board
     const cols = boardForTest.cols;
     const rows = boardForTest.rows;
@@ -368,7 +369,8 @@ export const PieceCreator: React.FC<PieceCreatorProps> = ({
             title="1. Identité & Apparence"
             subtitle={form.name.trim() ? `${form.symbol} ${form.name}` : 'Nom, visibilité et symbole visuel'}
             icon={<Sparkles className="w-4 h-4 text-sky-400" />}
-            lockedOpen
+            open={Boolean(openSections.identity)}
+            onToggle={() => toggleSection('identity')}
             bodyClassName="p-4 border-t border-slate-200 dark:border-slate-800 space-y-4"
           >
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
@@ -449,7 +451,8 @@ export const PieceCreator: React.FC<PieceCreatorProps> = ({
             title="2. Déplacements classiques (combinaison)"
             subtitle="Tour, Fou, Cavalier, Roi, Pion, portée et saut"
             icon={<Compass className="w-4 h-4 text-emerald-400" />}
-            lockedOpen
+            open={Boolean(openSections.method1)}
+            onToggle={() => toggleSection('method1')}
             bodyClassName="p-4 border-t border-slate-200 dark:border-slate-800 space-y-3"
           >
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
@@ -764,7 +767,8 @@ export const PieceCreator: React.FC<PieceCreatorProps> = ({
             subtitle="Essayer les coups et pouvoirs sur le plateau réel"
             badge={`Plateau ${boardForTest.rows}×${boardForTest.cols}`}
             icon={<FlaskConical className="w-4 h-4 text-emerald-400" />}
-            lockedOpen
+            open={Boolean(openSections.tester)}
+            onToggle={() => toggleSection('tester')}
             bodyClassName="p-4 border-t border-slate-200 dark:border-slate-800 space-y-3"
           >
             {currentVariant && (
@@ -946,6 +950,7 @@ export const PieceCreator: React.FC<PieceCreatorProps> = ({
                         type="button"
                         onClick={() => {
                           setTestingPieceId(p.id);
+                          setOpenSections((prev) => ({ ...prev, tester: true }));
                           requestAnimationFrame(() => {
                             document.getElementById('piece-test-panel')?.scrollIntoView({ behavior: 'smooth' });
                           });
@@ -959,6 +964,7 @@ export const PieceCreator: React.FC<PieceCreatorProps> = ({
                         type="button"
                         onClick={() => {
                           setForm(p);
+                          setOpenSections((prev) => ({ ...prev, identity: true }));
                         }}
                         className="p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-sky-500 min-h-[40px] min-w-[40px] flex items-center justify-center"
                         title="Modifier"
