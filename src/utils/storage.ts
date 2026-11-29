@@ -41,6 +41,7 @@ export function createDefaultProfile(): Profile {
     friends: [],
     botChallenges: {},
     botRebellionUnlocked: false,
+    botRebellionGoldAwarded: false,
     createdAt: new Date().toISOString(),
   };
 }
@@ -97,7 +98,12 @@ export function loadLocalState(): AppState {
                 v.id !== 'demo_var_lucas' &&
                 v.creatorId !== 'demo_friend_lucas' &&
                 v.board &&
-                Array.isArray(v.board.cells)
+                typeof v.board.rows === 'number' &&
+                v.board.rows >= 2 &&
+                typeof v.board.cols === 'number' &&
+                v.board.cols >= 2 &&
+                Array.isArray(v.board.cells) &&
+                v.board.cells.length > 0
             )
         )
       : [];
@@ -108,7 +114,18 @@ export function loadLocalState(): AppState {
         )
       : [];
     const validBoards = Array.isArray(parsed.boards)
-      ? parsed.boards.filter((b): b is BoardConfig => Boolean(b && Array.isArray(b.cells)))
+      ? parsed.boards.filter(
+          (b): b is BoardConfig =>
+            Boolean(
+              b &&
+                typeof b.rows === 'number' &&
+                b.rows >= 2 &&
+                typeof b.cols === 'number' &&
+                b.cols >= 2 &&
+                Array.isArray(b.cells) &&
+                b.cells.length > 0
+            )
+        )
       : [];
     const validHistory = Array.isArray(parsed.history)
       ? parsed.history.filter(
@@ -137,6 +154,12 @@ export function loadLocalState(): AppState {
           : {},
     };
 
+    const mergedSettings: AppSettings = {
+      ...blank.settings,
+      ...(parsed.settings || {}),
+      theme: parsed.settings?.theme === 'light' ? 'light' : 'dark',
+    };
+
     return {
       profile: mergedProfile,
       variants: mergedVariants,
@@ -144,7 +167,7 @@ export function loadLocalState(): AppState {
       pieces: mergedPieces,
       history: validHistory,
       ratings: parsed.ratings && typeof parsed.ratings === 'object' ? parsed.ratings : {},
-      settings: { ...blank.settings, ...(parsed.settings || {}) },
+      settings: mergedSettings,
     };
   } catch {
     return createBlankState();

@@ -94,35 +94,35 @@ export function getStreakRewardSummary(streak: number): {
   if (safe === 30) {
     return {
       isRewardDay: true,
-      rewardLabel: 'Palier des 10 jours (Jour 30 / 1000) : Pièce secrète « Dame Éclipse » + 5 Pièces d’or',
+      rewardLabel: 'Prix des 10 jours (Jour 30 / 1000) : +2 Pièces d’or + 5 bonus + Pièce « Dame Éclipse »',
       coinsAwarded,
     };
   }
   if (safe === 60) {
     return {
       isRewardDay: true,
-      rewardLabel: 'Palier des 10 jours (Jour 60 / 1000) : Pièce secrète « Roi Fantôme » + 5 Pièces d’or',
+      rewardLabel: 'Prix des 10 jours (Jour 60 / 1000) : +2 Pièces d’or + 5 bonus + Pièce « Roi Fantôme »',
       coinsAwarded,
     };
   }
   if (safe === 1000) {
     return {
       isRewardDay: true,
-      rewardLabel: 'Palier final (Jour 1000 / 1000) + 5 Pièces d’or — fin des récompenses tous les 10 jours !',
+      rewardLabel: 'Dernier prix des 10 jours (Jour 1000 / 1000) : +2 Pièces d’or + 5 bonus · Les pièces d’or continuent ensuite à l’infini !',
       coinsAwarded,
     };
   }
   if (rewardDay) {
     return {
       isRewardDay: true,
-      rewardLabel: `Récompense des 10 jours (Jour ${safe} / 1000) + 5 Pièces d’or`,
+      rewardLabel: `Prix des 10 jours (Jour ${safe} / 1000) : +2 Pièces d’or + 5 bonus`,
       coinsAwarded,
     };
   }
   if (safe > 1000) {
     return {
       isRewardDay: false,
-      rewardLabel: 'Palier maximal de 1000 jours atteint (les récompenses tous les 10 jours s’arrêtent à 1000 j)',
+      rewardLabel: '+2 Pièces d’or du jour (infini) · Les prix tous les 10 jours se sont arrêtés à 1000 j',
       coinsAwarded,
     };
   }
@@ -130,7 +130,7 @@ export function getStreakRewardSummary(streak: number): {
   const nextTen = Math.min(1000, Math.floor(safe / 10) * 10 + 10);
   return {
     isRewardDay: false,
-    rewardLabel: `+2 Pièces d’or du jour · Prochaine récompense des 10 jours : Jour ${nextTen} / 1000`,
+    rewardLabel: `+2 Pièces d’or du jour (infini) · Prochain prix tous les 10 jours : Jour ${nextTen} / 1000`,
     coinsAwarded,
   };
 }

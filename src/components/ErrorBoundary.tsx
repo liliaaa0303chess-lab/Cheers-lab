@@ -48,11 +48,18 @@ export class ErrorBoundary extends React.Component<
               </button>
               <button
                 type="button"
-                onClick={() => window.location.reload()}
+                onClick={() => {
+                  try {
+                    sessionStorage.removeItem('chesslab_nav_session_v1');
+                  } catch {
+                    // ignore
+                  }
+                  window.location.reload();
+                }}
                 className="inline-flex items-center justify-center gap-2 w-full py-2.5 px-4 rounded-xl border border-slate-700 hover:border-sky-400 text-slate-200 font-medium text-xs min-h-[40px]"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                <span>Recharger Chess Lab</span>
+                <span>Recharger Chess Lab (retour accueil)</span>
               </button>
             </div>
           </div>

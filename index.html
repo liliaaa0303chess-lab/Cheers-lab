@@ -43,6 +43,54 @@
   </head>
   <body class="bg-[#0d1118] text-[#edf2fa] antialiased selection:bg-[#7ebcff]/30" style="background-color:#0d1118;">
     <div id="root"></div>
+    <script>
+      (function () {
+        var RECOVERY_KEY = 'chesslab_boot_recovery_ts';
+        function recoverFromBlankBoot(reason) {
+          var root = document.getElementById('root');
+          if (root && root.childElementCount > 0) return;
+          try {
+            var last = Number(sessionStorage.getItem(RECOVERY_KEY) || '0');
+            if (!last || Date.now() - last > 30000) {
+              sessionStorage.setItem(RECOVERY_KEY, String(Date.now()));
+              if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
+                navigator.serviceWorker.getRegistrations().then(function (regs) {
+                  Promise.all(regs.map(function (r) { return r.unregister(); })).finally(function () {
+                    window.location.reload();
+                  });
+                });
+                return;
+              }
+              window.location.reload();
+              return;
+            }
+          } catch (e) {}
+          if (root && root.childElementCount === 0) {
+            root.innerHTML =
+              '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#0d1118;color:#edf2fa;font-family:system-ui,sans-serif;text-align:center;">' +
+              '<div style="max-width:380px;background:#151c27;border:1px solid #334155;border-radius:16px;padding:24px;">' +
+              '<h2 style="margin:0 0 8px;font-size:18px;font-weight:700;">Chargement interrompu</h2>' +
+              '<p style="margin:0 0 16px;font-size:13px;color:#94a3b8;">Une mise à jour ou erreur temporaire a bloqué l’affichage.' +
+              (reason ? ' (' + String(reason).slice(0, 80) + ')' : '') +
+              '</p>' +
+              '<button onclick="try{sessionStorage.removeItem(\'chesslab_nav_session_v1\')}catch(e){};window.location.reload()" style="width:100%;padding:10px 16px;border-radius:12px;border:0;background:#38bdf8;color:#020617;font-weight:700;font-size:14px;cursor:pointer;">Recharger Chess Lab</button>' +
+              '</div></div>';
+          }
+        }
+        window.addEventListener('error', function (ev) {
+          var root = document.getElementById('root');
+          if (!root || root.childElementCount === 0) {
+            recoverFromBlankBoot(ev && ev.message ? ev.message : 'Erreur script');
+          }
+        });
+        window.setTimeout(function () {
+          var root = document.getElementById('root');
+          if (root && root.childElementCount === 0) {
+            recoverFromBlankBoot('Délai dépassé');
+          }
+        }, 7000);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

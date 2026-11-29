@@ -240,6 +240,9 @@ export function isGoldEffectActive(profile: Profile, effectId: string): boolean 
 export function getUnlockedTitlesForProfile(profile: Profile): string[] {
   const coins = Math.max(0, Math.trunc(profile.goldCoins || 0));
   const titles: string[] = [];
+  if (profile.botRebellionUnlocked) {
+    titles.push('Briseur des 8 Bots');
+  }
   if (coins >= 1000) {
     const first =
       profile.gold1000Choice &&

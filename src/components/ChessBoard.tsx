@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   getPieceDisplaySymbol,
   normalizePieceRef,
@@ -53,13 +53,6 @@ interface ChessBoardProps {
   onCellClick?: (index: number) => void;
 }
 
-interface SlideAnimState {
-  sq: number;
-  dxPct: number;
-  dyPct: number;
-  active: boolean;
-}
-
 interface DragGhostMeta {
   from: number;
   sizePx: number;
@@ -71,7 +64,238 @@ interface DragGhostMeta {
   darkColor?: string;
 }
 
-function getSquareIdxAtPoint(clientX: number, clientY: number): number | null {
+interface BoardSquareProps {
+  index: number;
+  r: number;
+  c: number;
+  rows: number;
+  isDark: boolean;
+  isActive: boolean;
+  isBlocked: boolean;
+  isSpecial: boolean;
+  specialEffect?: string;
+  isSelected: boolean;
+  isLegal: boolean;
+  isCapture: boolean;
+  isPower: boolean;
+  isPremoveTarget: boolean;
+  isPremoveSq: boolean;
+  isLast: boolean;
+  isCheck: boolean;
+  isDragOrigin: boolean;
+  draggableHere: boolean;
+  effectiveTexture: string;
+  lightColor: string;
+  darkColor: string;
+  fontSizeClamp: string;
+  rotation: number;
+  goldLastMove: boolean;
+  captureSparks: boolean;
+  checkPulse: boolean;
+  powerShimmer: boolean;
+  renderPieceId?: string;
+  renderSym: string | null;
+  renderSide: PlayerSide;
+  renderLight?: string;
+  renderDark?: string;
+  pTex: PieceTexture;
+  isShielded: boolean;
+  isInvisible: boolean;
+  isFrozen: boolean;
+  onSquareClick: (index: number) => void;
+  onStartDrag: (
+    index: number,
+    e: React.PointerEvent<HTMLButtonElement>,
+    meta: DragGhostMeta
+  ) => void;
+  registerSquareEl: (index: number, el: HTMLButtonElement | null) => void;
+  registerPieceSpan: (index: number, el: HTMLSpanElement | null) => void;
+}
+
+const BoardSquare = React.memo<BoardSquareProps>(
+  ({
+    index,
+    r,
+    c,
+    rows,
+    isDark,
+    isActive,
+    isBlocked,
+    isSpecial,
+    specialEffect,
+    isSelected,
+    isLegal,
+    isCapture,
+    isPower,
+    isPremoveTarget,
+    isPremoveSq,
+    isLast,
+    isCheck,
+    isDragOrigin,
+    draggableHere,
+    effectiveTexture,
+    lightColor,
+    darkColor,
+    fontSizeClamp,
+    rotation,
+    goldLastMove,
+    captureSparks,
+    checkPulse,
+    powerShimmer,
+    renderPieceId,
+    renderSym,
+    renderSide,
+    renderLight,
+    renderDark,
+    pTex,
+    isShielded,
+    isInvisible,
+    isFrozen,
+    onSquareClick,
+    onStartDrag,
+    registerSquareEl,
+    registerPieceSpan,
+  }) => {
+    if (!isActive) {
+      return (
+        <div
+          data-square-idx={index}
+          onClick={() => onSquareClick(index)}
+          className="min-w-0 min-h-0 bg-transparent cursor-pointer"
+          aria-label={`Case ${r + 1}-${c + 1} supprimée`}
+        />
+      );
+    }
+
+    const squareBgStyle =
+      effectiveTexture === 'plain' && !isBlocked
+        ? { backgroundColor: isDark ? darkColor : lightColor }
+        : undefined;
+
+    const pieceTransform = rotation ? `rotate(${-rotation}deg)` : undefined;
+
+    return (
+      <button
+        ref={(el) => registerSquareEl(index, el)}
+        type="button"
+        data-square-idx={index}
+        onClick={() => onSquareClick(index)}
+        onPointerDown={(e) => {
+          if (!draggableHere || !renderSym) return;
+          if (e.pointerType === 'mouse' && e.button !== 0) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          onStartDrag(index, e, {
+            from: index,
+            sizePx: Math.max(28, Math.min(rect.width, rect.height) * 0.92),
+            pieceId: renderPieceId,
+            symbol: renderSym,
+            side: renderSide,
+            texture: pTex,
+            lightColor: renderLight,
+            darkColor: renderDark,
+          });
+        }}
+        style={{
+          ...squareBgStyle,
+          fontSize: fontSizeClamp,
+          touchAction: draggableHere ? 'none' : undefined,
+        }}
+        className={`relative min-w-0 min-h-0 flex items-center justify-center p-0 border-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
+          isDark ? 'cell-dark' : 'cell-light'
+        } ${
+          isBlocked
+            ? 'cell-blocked cursor-not-allowed'
+            : draggableHere
+              ? isDragOrigin
+                ? 'cursor-grabbing'
+                : 'cursor-grab'
+              : 'cursor-pointer'
+        } ${isSelected ? 'z-10 ring-3 ring-inset ring-amber-300' : ''} ${
+          isPremoveSq && !isSelected
+            ? 'ring-2 ring-inset ring-cyan-400 bg-cyan-500/25!'
+            : isLast && !isSelected
+              ? goldLastMove
+                ? 'ring-2 ring-inset ring-amber-400 shadow-[inset_0_0_12px_rgba(251,191,36,0.45)]'
+                : 'ring-2 ring-inset ring-sky-400/80'
+              : ''
+        } ${
+          isCheck
+            ? checkPulse
+              ? 'bg-rose-600/80! ring-2 ring-inset ring-amber-300 animate-pulse'
+              : 'bg-rose-600/75!'
+            : ''
+        }`}
+        aria-label={`Case ${String.fromCharCode(97 + (c % 26))}${rows - r}`}
+      >
+        {isSpecial && !isBlocked && (
+          <span
+            className="absolute top-0.5 right-0.5 text-[9px] leading-none text-amber-400 pointer-events-none"
+            title={specialEffect || 'Case spéciale'}
+          >
+            ✦
+          </span>
+        )}
+
+        {isLegal && !renderSym && !isCapture && (
+          <span className="w-[28%] h-[28%] rounded-full bg-emerald-400/75 pointer-events-none" />
+        )}
+        {isCapture && (
+          <span
+            className={`absolute inset-[6%] rounded-full border-[3px] pointer-events-none z-10 ${
+              captureSparks
+                ? 'border-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.75)]'
+                : 'border-rose-500/85'
+            }`}
+          />
+        )}
+        {isPower && !isCapture && (
+          <span
+            className={`absolute inset-[8%] rounded-full border-2 border-dashed pointer-events-none z-10 ${
+              powerShimmer
+                ? 'border-amber-300 shadow-[0_0_10px_rgba(251,191,36,0.65)]'
+                : 'border-violet-400/90'
+            }`}
+          />
+        )}
+        {isPremoveTarget && !isLegal && !isCapture && (
+          <span className="w-[28%] h-[28%] rounded-full bg-cyan-400/70 ring-2 ring-cyan-200/60 pointer-events-none z-10" />
+        )}
+
+        {renderSym && (
+          <span
+            ref={(el) => registerPieceSpan(index, el)}
+            className={`piece-tex-${pTex} w-[84%] h-[84%] flex items-center justify-center pointer-events-none select-none z-10 ${
+              isDragOrigin ? 'opacity-20' : isInvisible ? 'opacity-45' : ''
+            } ${isFrozen ? 'ring-1 ring-cyan-300 rounded-full' : ''}`}
+            style={pieceTransform ? { transform: pieceTransform } : undefined}
+          >
+            <ChessPieceArtwork
+              pieceId={renderPieceId}
+              symbol={renderSym}
+              side={renderSide}
+              texture={pTex}
+              lightColor={renderLight}
+              darkColor={renderDark}
+              mode="board"
+              className="w-full h-full"
+            />
+          </span>
+        )}
+
+        {isShielded && (
+          <span
+            className="absolute bottom-0.5 left-0.5 text-[9px] leading-none text-sky-300 pointer-events-none z-20"
+            title="Bouclier actif"
+          >
+            🛡
+          </span>
+        )}
+      </button>
+    );
+  }
+);
+
+function getSquareIdxAtPointDom(clientX: number, clientY: number): number | null {
   if (typeof document === 'undefined') return null;
   const elements = document.elementsFromPoint(clientX, clientY);
   for (const el of elements) {
@@ -82,6 +306,8 @@ function getSquareIdxAtPoint(clientX: number, clientY: number): number | null {
   }
   return null;
 }
+
+const HOVER_CLASSES = ['ring-2', 'ring-inset', 'ring-sky-300', 'bg-sky-400/20!'] as const;
 
 const ChessBoardInner: React.FC<ChessBoardProps> = ({
   board,
@@ -140,12 +366,35 @@ const ChessBoardInner: React.FC<ChessBoardProps> = ({
   const isDiagonalRotation = rotation % 90 !== 0;
   const flipBoard = flipBoardOverride ?? (viewerSide === 'black');
 
-  const [slideAnim, setSlideAnim] = useState<SlideAnimState | null>(null);
   const [dragGhost, setDragGhost] = useState<DragGhostMeta | null>(null);
-  const [hoverSquare, setHoverSquare] = useState<number | null>(null);
+  const boardElRef = useRef<HTMLDivElement | null>(null);
   const ghostElRef = useRef<HTMLDivElement | null>(null);
+  const squareElsRef = useRef<Record<number, HTMLButtonElement | null>>({});
+  const pieceSpanRefs = useRef<Record<number, HTMLSpanElement | null>>({});
   const dragPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const pendingPointerRef = useRef<{ x: number; y: number } | null>(null);
+  const dragRafRef = useRef<number>(0);
   const hoverSquareRef = useRef<number | null>(null);
+  const boardMetricsRef = useRef<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+    rows: number;
+    cols: number;
+    flipBoard: boolean;
+    rotation: number;
+  }>({
+    left: 0,
+    top: 0,
+    width: 0,
+    height: 0,
+    rows,
+    cols,
+    flipBoard,
+    rotation,
+  });
+  const activeAnimRef = useRef<Animation | null>(null);
   const lastMoveUidRef = useRef<string>('');
   const justDraggedMoveKeyRef = useRef<string>('');
   const suppressNextClickRef = useRef(false);
@@ -166,13 +415,58 @@ const ChessBoardInner: React.FC<ChessBoardProps> = ({
     meta: DragGhostMeta;
   } | null>(null);
 
+  const registerSquareEl = useCallback((idx: number, el: HTMLButtonElement | null) => {
+    squareElsRef.current[idx] = el;
+  }, []);
+
+  const registerPieceSpan = useCallback((idx: number, el: HTMLSpanElement | null) => {
+    pieceSpanRefs.current[idx] = el;
+  }, []);
+
+  const resolveSquareFast = useCallback((clientX: number, clientY: number): number | null => {
+    const m = boardMetricsRef.current;
+    if (m.rotation === 0 && m.width > 0 && m.height > 0) {
+      const rx = (clientX - m.left) / m.width;
+      const ry = (clientY - m.top) / m.height;
+      if (rx < 0 || rx >= 1 || ry < 0 || ry >= 1) return null;
+      const visCol = Math.floor(rx * m.cols);
+      const visRow = Math.floor(ry * m.rows);
+      const visualPos = visRow * m.cols + visCol;
+      return m.flipBoard ? m.rows * m.cols - 1 - visualPos : visualPos;
+    }
+    return getSquareIdxAtPointDom(clientX, clientY);
+  }, []);
+
+  const applyHoverHighlightDom = useCallback((nextHover: number | null) => {
+    const prev = hoverSquareRef.current;
+    if (prev === nextHover) return;
+    if (prev !== null) {
+      squareElsRef.current[prev]?.classList.remove(...HOVER_CLASSES);
+    }
+    const fromSq = dragSessionRef.current?.from ?? null;
+    if (nextHover !== null && nextHover !== fromSq) {
+      squareElsRef.current[nextHover]?.classList.add(...HOVER_CLASSES);
+      hoverSquareRef.current = nextHover;
+    } else {
+      hoverSquareRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
-    const positionGhostDom = (x: number, y: number, sizePx: number) => {
-      dragPosRef.current = { x, y };
-      const el = ghostElRef.current;
-      if (el) {
-        el.style.transform = `translate3d(${x - sizePx / 2}px, ${y - sizePx / 2}px, 0) scale(1.1)`;
+    const flushDragFrame = () => {
+      dragRafRef.current = 0;
+      const session = dragSessionRef.current;
+      const pt = pendingPointerRef.current;
+      if (!session || !pt) return;
+
+      dragPosRef.current = pt;
+      const ghost = ghostElRef.current;
+      if (ghost) {
+        const half = session.meta.sizePx / 2;
+        ghost.style.transform = `translate3d(${pt.x - half}px, ${pt.y - half}px, 0) scale(1.1)`;
       }
+      const nextHover = resolveSquareFast(pt.x, pt.y);
+      applyHoverHighlightDom(nextHover);
     };
 
     const handlePointerMove = (e: PointerEvent) => {
@@ -188,25 +482,26 @@ const ChessBoardInner: React.FC<ChessBoardProps> = ({
         if (selectedSquareRef.current !== session.from) {
           onCellClickRef.current?.(session.from);
         }
-      } else {
-        positionGhostDom(e.clientX, e.clientY, session.meta.sizePx);
       }
 
-      const nextHover = getSquareIdxAtPoint(e.clientX, e.clientY);
-      if (nextHover !== hoverSquareRef.current) {
-        hoverSquareRef.current = nextHover;
-        setHoverSquare(nextHover);
+      pendingPointerRef.current = { x: e.clientX, y: e.clientY };
+      if (!dragRafRef.current) {
+        dragRafRef.current = requestAnimationFrame(flushDragFrame);
       }
     };
 
     const finishDrag = (e: PointerEvent, commitDrop: boolean) => {
       const session = dragSessionRef.current;
       if (!session || e.pointerId !== session.pointerId) return;
+      if (dragRafRef.current) {
+        cancelAnimationFrame(dragRafRef.current);
+        dragRafRef.current = 0;
+      }
+      pendingPointerRef.current = null;
       const wasMoved = session.moved;
       const fromSq = session.from;
       dragSessionRef.current = null;
-      hoverSquareRef.current = null;
-      setHoverSquare(null);
+      applyHoverHighlightDom(null);
       setDragGhost(null);
 
       if (wasMoved) {
@@ -215,7 +510,7 @@ const ChessBoardInner: React.FC<ChessBoardProps> = ({
           suppressNextClickRef.current = false;
         }, 90);
         if (commitDrop) {
-          const targetSq = getSquareIdxAtPoint(e.clientX, e.clientY);
+          const targetSq = resolveSquareFast(e.clientX, e.clientY);
           if (targetSq !== null && targetSq !== fromSq) {
             justDraggedMoveKeyRef.current = `${fromSq}->${targetSq}`;
             onPieceDropRef.current?.(fromSq, targetSq);
@@ -231,16 +526,19 @@ const ChessBoardInner: React.FC<ChessBoardProps> = ({
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onCancel);
     return () => {
+      if (dragRafRef.current) {
+        cancelAnimationFrame(dragRafRef.current);
+        dragRafRef.current = 0;
+      }
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
     };
-  }, []);
+  }, [applyHoverHighlightDom, resolveSquareFast]);
 
-  // Smooth fast glide animation before paint (zero flicker) when a piece moves from -> to
+  // Smooth GPU-composited Web Animations API glide (0 extra React renders)
   useLayoutEffect(() => {
     if (!lastMove || lastMove.from === lastMove.to || lastMove.from < 0 || !pieces) {
-      setSlideAnim(null);
       return;
     }
     const movedPiece = pieces[lastMove.to];
@@ -252,7 +550,6 @@ const ChessBoardInner: React.FC<ChessBoardProps> = ({
 
     if (justDraggedMoveKeyRef.current === `${lastMove.from}->${lastMove.to}`) {
       justDraggedMoveKeyRef.current = '';
-      setSlideAnim(null);
       return;
     }
     justDraggedMoveKeyRef.current = '';
@@ -263,6 +560,10 @@ const ChessBoardInner: React.FC<ChessBoardProps> = ({
     ) {
       return;
     }
+
+    const spanEl = pieceSpanRefs.current[lastMove.to];
+    const squareEl = squareElsRef.current[lastMove.to];
+    if (!spanEl || typeof spanEl.animate !== 'function') return;
 
     const rFromRaw = Math.floor(lastMove.from / cols);
     const cFromRaw = lastMove.from % cols;
@@ -276,28 +577,40 @@ const ChessBoardInner: React.FC<ChessBoardProps> = ({
 
     const dxPct = (cFrom - cTo) * 100;
     const dyPct = (rFrom - rTo) * 100;
+    const rotPart = rotation ? ` rotate(${-rotation}deg)` : '';
 
-    setSlideAnim({ sq: lastMove.to, dxPct, dyPct, active: false });
+    activeAnimRef.current?.cancel();
+    if (squareEl) squareEl.style.zIndex = '30';
+    spanEl.style.willChange = 'transform';
 
-    let raf2 = 0;
-    const raf1 = requestAnimationFrame(() => {
-      raf2 = requestAnimationFrame(() => {
-        setSlideAnim((curr) => (curr && curr.sq === lastMove.to ? { ...curr, active: true } : curr));
-      });
-    });
+    const anim = spanEl.animate(
+      [
+        { transform: `translate3d(${dxPct}%, ${dyPct}%, 0)${rotPart}` },
+        { transform: `translate3d(0%, 0%, 0)${rotPart}` },
+      ],
+      {
+        duration: 190,
+        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+        fill: 'none',
+      }
+    );
+    activeAnimRef.current = anim;
 
-    const timer = setTimeout(() => {
-      setSlideAnim((curr) => (curr && curr.sq === lastMove.to ? null : curr));
-    }, 240);
+    const clearAnimStyles = () => {
+      if (squareEl) squareEl.style.zIndex = '';
+      spanEl.style.willChange = '';
+      if (activeAnimRef.current === anim) {
+        activeAnimRef.current = null;
+      }
+    };
+    anim.onfinish = clearAnimStyles;
+    anim.oncancel = clearAnimStyles;
 
     return () => {
-      cancelAnimationFrame(raf1);
-      cancelAnimationFrame(raf2);
-      clearTimeout(timer);
+      anim.cancel();
     };
-  }, [lastMove?.from, lastMove?.to, pieces, rows, cols, flipBoard]);
+  }, [lastMove?.from, lastMove?.to, pieces, rows, cols, flipBoard, rotation]);
 
-  // Sizing: large & crisp in normal view, viewport-filling in fullscreen without overflow
   const maxPx = compact
     ? Math.min(340, Math.max(180, cols * 32))
     : Math.min(680, Math.max(280, cols * 66));
@@ -307,6 +620,8 @@ const ChessBoardInner: React.FC<ChessBoardProps> = ({
   const powerSet = useMemo(() => new Set(powerTargets), [powerTargets]);
   const premoveTargetSet = useMemo(() => new Set(premoveTargets), [premoveTargets]);
   const checkSet = useMemo(() => new Set(inCheckSquares), [inCheckSquares]);
+  const blockedSet = useMemo(() => new Set(board.blocked || []), [board.blocked]);
+  const specialSet = useMemo(() => new Set(board.special || []), [board.special]);
 
   const fontSizeClamp = fullscreen
     ? cols >= 13
@@ -329,13 +644,46 @@ const ChessBoardInner: React.FC<ChessBoardProps> = ({
       ? `min(70vw, ${Math.round(maxPx * 0.74)}px)`
       : `min(94vw, ${maxPx}px)`;
 
-  const handleSquareClick = (i: number) => {
+  const handleSquareClick = useCallback((i: number) => {
     if (suppressNextClickRef.current) {
       suppressNextClickRef.current = false;
       return;
     }
-    onCellClick?.(i);
-  };
+    onCellClickRef.current?.(i);
+  }, []);
+
+  const handleStartDrag = useCallback(
+    (index: number, e: React.PointerEvent<HTMLButtonElement>, meta: DragGhostMeta) => {
+      const boardEl = boardElRef.current;
+      if (boardEl) {
+        const bRect = boardEl.getBoundingClientRect();
+        boardMetricsRef.current = {
+          left: bRect.left + boardEl.clientLeft,
+          top: bRect.top + boardEl.clientTop,
+          width: boardEl.clientWidth,
+          height: boardEl.clientHeight,
+          rows,
+          cols,
+          flipBoard,
+          rotation,
+        };
+      }
+      dragSessionRef.current = {
+        pointerId: e.pointerId,
+        from: index,
+        startX: e.clientX,
+        startY: e.clientY,
+        moved: false,
+        meta,
+      };
+    },
+    [rows, cols, flipBoard, rotation]
+  );
+
+  const goldLastMove = Boolean(goldEffects?.goldLastMove);
+  const captureSparks = Boolean(goldEffects?.captureSparks);
+  const checkPulse = Boolean(goldEffects?.checkPulse);
+  const powerShimmer = Boolean(goldEffects?.powerShimmer);
 
   return (
     <div
@@ -346,6 +694,7 @@ const ChessBoardInner: React.FC<ChessBoardProps> = ({
       }}
     >
       <div
+        ref={boardElRef}
         onContextMenu={(e) => {
           if (onBoardContextMenu) {
             e.preventDefault();
@@ -379,8 +728,8 @@ const ChessBoardInner: React.FC<ChessBoardProps> = ({
           const c = i % cols;
           const isDark = (r + c) % 2 === 1;
           const isActive = board.cells?.[i] !== 0;
-          const isBlocked = Boolean(board.blocked?.includes(i));
-          const isSpecial = Boolean(board.special?.includes(i));
+          const isBlocked = blockedSet.has(i);
+          const isSpecial = specialSet.has(i);
           const isSelected = selectedSquare === i;
           const isLegal = legalSet.has(i);
           const isCapture = captureSet.has(i);
@@ -389,12 +738,10 @@ const ChessBoardInner: React.FC<ChessBoardProps> = ({
           const isPremoveSq = Boolean(
             premoveSquares && (premoveSquares.from === i || premoveSquares.to === i)
           );
-          const isLast = lastMove && (lastMove.from === i || lastMove.to === i);
+          const isLast = Boolean(lastMove && (lastMove.from === i || lastMove.to === i));
           const isCheck = checkSet.has(i);
           const isDragOrigin = dragGhost?.from === i;
-          const isDragHover = hoverSquare === i && dragGhost !== null && dragGhost.from !== i;
 
-          // Resolve piece either from live GameState `pieces` or setupMap
           let renderPieceId: string | undefined;
           let renderSym: string | null = null;
           let renderSide: PlayerSide = 'white';
@@ -440,184 +787,60 @@ const ChessBoardInner: React.FC<ChessBoardProps> = ({
             }
           }
 
-          if (!isActive) {
-            return (
-              <div
-                key={i}
-                data-square-idx={i}
-                onClick={() => handleSquareClick(i)}
-                className="min-w-0 min-h-0 bg-transparent cursor-pointer"
-                aria-label={`Case ${r + 1}-${c + 1} supprimée`}
-              />
-            );
-          }
-
           const draggableHere = Boolean(
             renderSym && !isBlocked && onPieceDrop && canDragSquare?.(i)
           );
 
-          const squareBgStyle =
-            effectiveTexture === 'plain' && !isBlocked
-              ? { backgroundColor: isDark ? darkColor : lightColor }
-              : undefined;
-
-          const isGlidingHere = slideAnim && slideAnim.sq === i;
-          const pieceTransform = isGlidingHere
-            ? slideAnim.active
-              ? `translate3d(0%, 0%, 0)${rotation ? ` rotate(${-rotation}deg)` : ''}`
-              : `translate3d(${slideAnim.dxPct}%, ${slideAnim.dyPct}%, 0)${
-                  rotation ? ` rotate(${-rotation}deg)` : ''
-                }`
-            : rotation
-              ? `rotate(${-rotation}deg)`
-              : undefined;
-
           return (
-            <button
+            <BoardSquare
               key={i}
-              type="button"
-              data-square-idx={i}
-              onClick={() => handleSquareClick(i)}
-              onPointerDown={(e) => {
-                if (!draggableHere || !renderSym) return;
-                if (e.pointerType === 'mouse' && e.button !== 0) return;
-                const rect = e.currentTarget.getBoundingClientRect();
-                dragSessionRef.current = {
-                  pointerId: e.pointerId,
-                  from: i,
-                  startX: e.clientX,
-                  startY: e.clientY,
-                  moved: false,
-                  meta: {
-                    from: i,
-                    sizePx: Math.max(28, Math.min(rect.width, rect.height) * 0.92),
-                    pieceId: renderPieceId,
-                    symbol: renderSym,
-                    side: renderSide,
-                    texture: pTex,
-                    lightColor: renderLight,
-                    darkColor: renderDark,
-                  },
-                };
-              }}
-              style={{
-                ...squareBgStyle,
-                fontSize: fontSizeClamp,
-                touchAction: draggableHere ? 'none' : undefined,
-              }}
-              className={`relative min-w-0 min-h-0 flex items-center justify-center p-0 border-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
-                isDark ? 'cell-dark' : 'cell-light'
-              } ${
-                isBlocked
-                  ? 'cell-blocked cursor-not-allowed'
-                  : draggableHere
-                    ? isDragOrigin
-                      ? 'cursor-grabbing'
-                      : 'cursor-grab'
-                    : 'cursor-pointer'
-              } ${isGlidingHere ? 'z-30' : isSelected ? 'z-10' : ''} ${
-                isSelected ? 'ring-3 ring-inset ring-amber-300' : ''
-              } ${
-                isPremoveSq && !isSelected
-                  ? 'ring-2 ring-inset ring-cyan-400 bg-cyan-500/25!'
-                  : isLast && !isSelected
-                    ? goldEffects?.goldLastMove
-                      ? 'ring-2 ring-inset ring-amber-400 shadow-[inset_0_0_12px_rgba(251,191,36,0.45)]'
-                      : 'ring-2 ring-inset ring-sky-400/80'
-                    : ''
-              } ${
-                isDragHover ? 'ring-2 ring-inset ring-sky-300 bg-sky-400/20!' : ''
-              } ${
-                isCheck
-                  ? goldEffects?.checkPulse
-                    ? 'bg-rose-600/80! ring-2 ring-inset ring-amber-300 animate-pulse'
-                    : 'bg-rose-600/75!'
-                  : ''
-              }`}
-              aria-label={`Case ${String.fromCharCode(97 + (c % 26))}${rows - r}`}
-            >
-              {/* Special cell marker */}
-              {isSpecial && !isBlocked && (
-                <span
-                  className="absolute top-0.5 right-0.5 text-[9px] leading-none text-amber-400 drop-shadow pointer-events-none"
-                  title={board.specialEffect || 'Case spéciale'}
-                >
-                  ✦
-                </span>
-              )}
-
-              {/* Legal move dot / capture ring / power ring / premove dot */}
-              {isLegal && !renderSym && !isCapture && (
-                <span className="w-[28%] h-[28%] rounded-full bg-emerald-400/75 shadow-sm pointer-events-none" />
-              )}
-              {isCapture && (
-                <span
-                  className={`absolute inset-[6%] rounded-full border-[3px] pointer-events-none z-10 ${
-                    goldEffects?.captureSparks
-                      ? 'border-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.75)]'
-                      : 'border-rose-500/85'
-                  }`}
-                />
-              )}
-              {isPower && !isCapture && (
-                <span
-                  className={`absolute inset-[8%] rounded-full border-2 border-dashed pointer-events-none z-10 ${
-                    goldEffects?.powerShimmer
-                      ? 'border-amber-300 shadow-[0_0_10px_rgba(251,191,36,0.65)]'
-                      : 'border-violet-400/90'
-                  }`}
-                />
-              )}
-              {isPremoveTarget && !isLegal && !isCapture && (
-                <span className="w-[28%] h-[28%] rounded-full bg-cyan-400/70 ring-2 ring-cyan-200/60 pointer-events-none z-10" />
-              )}
-
-              {/* Piece artwork with smooth GPU glide on move */}
-              {renderSym && (
-                <span
-                  className={`piece-tex-${pTex} w-[84%] h-[84%] flex items-center justify-center pointer-events-none select-none ${
-                    isGlidingHere ? 'z-30' : 'z-10'
-                  } ${isDragOrigin ? 'opacity-20' : isInvisible ? 'opacity-45' : ''} ${
-                    isFrozen ? 'ring-1 ring-cyan-300 rounded-full' : ''
-                  }`}
-                    style={{
-                    transform: pieceTransform,
-                    transition: isGlidingHere
-                      ? slideAnim.active
-                        ? 'transform 210ms cubic-bezier(0.22, 1, 0.36, 1)'
-                        : 'none'
-                      : undefined,
-                    willChange: isGlidingHere ? 'transform' : undefined,
-                  }}
-                >
-                  <ChessPieceArtwork
-                    pieceId={renderPieceId}
-                    symbol={renderSym}
-                    side={renderSide}
-                    texture={pTex}
-                    lightColor={renderLight}
-                    darkColor={renderDark}
-                    mode="board"
-                    className="w-full h-full drop-shadow-[0_2px_3px_rgba(0,0,0,0.45)]"
-                  />
-                </span>
-              )}
-
-              {/* Shield indicator */}
-              {isShielded && (
-                <span
-                  className="absolute bottom-0.5 left-0.5 text-[9px] leading-none text-sky-300 pointer-events-none z-20"
-                  title="Bouclier actif"
-                >
-                  🛡
-                </span>
-              )}
-            </button>
+              index={i}
+              r={r}
+              c={c}
+              rows={rows}
+              isDark={isDark}
+              isActive={isActive}
+              isBlocked={isBlocked}
+              isSpecial={isSpecial}
+              specialEffect={board.specialEffect}
+              isSelected={isSelected}
+              isLegal={isLegal}
+              isCapture={isCapture}
+              isPower={isPower}
+              isPremoveTarget={isPremoveTarget}
+              isPremoveSq={isPremoveSq}
+              isLast={isLast}
+              isCheck={isCheck}
+              isDragOrigin={isDragOrigin}
+              draggableHere={draggableHere}
+              effectiveTexture={effectiveTexture}
+              lightColor={lightColor}
+              darkColor={darkColor}
+              fontSizeClamp={fontSizeClamp}
+              rotation={rotation}
+              goldLastMove={goldLastMove}
+              captureSparks={captureSparks}
+              checkPulse={checkPulse}
+              powerShimmer={powerShimmer}
+              renderPieceId={renderPieceId}
+              renderSym={renderSym}
+              renderSide={renderSide}
+              renderLight={renderLight}
+              renderDark={renderDark}
+              pTex={pTex}
+              isShielded={isShielded}
+              isInvisible={isInvisible}
+              isFrozen={isFrozen}
+              onSquareClick={handleSquareClick}
+              onStartDrag={handleStartDrag}
+              registerSquareEl={registerSquareEl}
+              registerPieceSpan={registerPieceSpan}
+            />
           );
         })}
       </div>
 
-      {/* Floating GPU-composited drag ghost positioned directly without React re-renders */}
+      {/* Floating GPU-composited drag ghost positioned via rAF without React re-renders */}
       {dragGhost && (
         <div
           ref={ghostElRef}

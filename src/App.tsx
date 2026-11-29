@@ -12,6 +12,7 @@ import {
 import { BattleIntroOverlay, getBattleCardFromProfile } from './components/BattleCard';
 import { BotRebellionModal } from './components/BotRebellionModal';
 import { ChessPieceArtwork } from './components/ChessPieceArtwork';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { GamePlay } from './components/GamePlay';
 import { DiscoverView } from './components/DiscoverView';
 import { HistoryView } from './components/HistoryView';
@@ -103,13 +104,14 @@ import {
   validateFamilyFriendlyText,
 } from './utils/moderation';
 import {
+  applyBotRebellionGoldBonus,
   backfillBotChallengesFromHistory,
   createSecretRebellionVariant,
   getBotChallengeProgress,
   inferAiLevelFromRecord,
   mergeBotChallenges,
   recordBotChallengeWin,
-  SECRET_REBELLION_PIECE,
+  SECRET_REBELLION_PIECES,
   SECRET_REBELLION_VARIANT_ID,
 } from './utils/botChallenge';
 import {
@@ -200,7 +202,15 @@ export default function App() {
   // Active editing/playing state (restored across unexpected browser reloads/OS discards)
   const [variantDraft, setVariantDraft] = useState<Variant>(() => {
     const saved = loadSessionNav();
-    if (saved?.variantDraft && Array.isArray(saved.variantDraft.board?.cells)) {
+    if (
+      saved?.variantDraft &&
+      typeof saved.variantDraft.board?.rows === 'number' &&
+      saved.variantDraft.board.rows >= 2 &&
+      typeof saved.variantDraft.board?.cols === 'number' &&
+      saved.variantDraft.board.cols >= 2 &&
+      Array.isArray(saved.variantDraft.board?.cells) &&
+      saved.variantDraft.board.cells.length > 0
+    ) {
       return saved.variantDraft;
     }
     return createEmptyDraftVariant(loadLocalState().profile);
@@ -351,7 +361,37 @@ export default function App() {
     ) {
       next = [GOLD_100_MYTHIC_PIECE, ...next];
     }
+    if (profile.botRebellionUnlocked) {
+      for (const secPiece of SECRET_REBELLION_PIECES) {
+        if (!next.some((p) => p.id === secPiece.id)) {
+          next = [secPiece, ...next];
+        }
+      }
+    }
     return next;
+  };
+
+  const ensureSecretRebellionVariant = (variants: Variant[], profile: Profile): Variant[] => {
+    if (!profile.botRebellionUnlocked) return variants;
+    const existing = variants.find((v) => v.id === SECRET_REBELLION_VARIANT_ID);
+    if (!existing) {
+      return [createSecretRebellionVariant(profile), ...variants];
+    }
+    const ver = existing.versions?.[0]?.version ?? 1;
+    if (ver < 3) {
+      const upgraded = createSecretRebellionVariant(profile);
+      return variants.map((v) =>
+        v.id === SECRET_REBELLION_VARIANT_ID
+          ? {
+              ...upgraded,
+              games: v.games || 0,
+              ratingSum: v.ratingSum || 0,
+              ratingCount: v.ratingCount || 0,
+            }
+          : v
+      );
+    }
+    return variants;
   };
 
   // Daily chess streak evaluation + backfill of past 8-bot victories + bonus piece grants
@@ -367,41 +407,38 @@ export default function App() {
       );
       const prog = getBotChallengeProgress(backfilledProfile);
       const shouldUnlockLoot = prog.isComplete && !backfilledProfile.botRebellionUnlocked;
-      const finalProfile = shouldUnlockLoot
+      const unlockedProfile = shouldUnlockLoot
         ? { ...backfilledProfile, botRebellionUnlocked: true }
         : backfilledProfile;
+      const bonusRes = applyBotRebellionGoldBonus(unlockedProfile);
+      const finalProfile = bonusRes.profile;
 
       const withStreakBonusPieces = appendUnlockedBonusPieces(current.pieces, finalProfile);
       const piecesMissingBonus = withStreakBonusPieces.length !== current.pieces.length;
+      const existingRebellionVar = current.variants.find(
+        (v) => v.id === SECRET_REBELLION_VARIANT_ID
+      );
+      const variantNeedsUpgradeOrInsert = Boolean(
+        finalProfile.botRebellionUnlocked &&
+          (!existingRebellionVar || (existingRebellionVar.versions?.[0]?.version ?? 1) < 3)
+      );
 
       const profileChanged =
         streakRes.changed ||
         shouldUnlockLoot ||
+        bonusRes.granted ||
         piecesMissingBonus ||
+        variantNeedsUpgradeOrInsert ||
         JSON.stringify(finalProfile.botChallenges || {}) !==
           JSON.stringify(current.profile.botChallenges || {});
 
       if (profileChanged) {
-        setState((prev) => {
-          let nextPieces = appendUnlockedBonusPieces(prev.pieces, finalProfile);
-          if (
-            finalProfile.botRebellionUnlocked &&
-            !nextPieces.some((p) => p.id === SECRET_REBELLION_PIECE.id)
-          ) {
-            nextPieces = [SECRET_REBELLION_PIECE, ...nextPieces];
-          }
-          const nextVariants =
-            finalProfile.botRebellionUnlocked &&
-            !prev.variants.some((v) => v.id === SECRET_REBELLION_VARIANT_ID)
-              ? [createSecretRebellionVariant(finalProfile), ...prev.variants]
-              : prev.variants;
-          return {
-            ...prev,
-            profile: finalProfile,
-            pieces: nextPieces,
-            variants: nextVariants,
-          };
-        });
+        setState((prev) => ({
+          ...prev,
+          profile: finalProfile,
+          pieces: appendUnlockedBonusPieces(prev.pieces, finalProfile),
+          variants: ensureSecretRebellionVariant(prev.variants, finalProfile),
+        }));
         if (streakRes.promoted) {
           const rank = getStreakRank(finalProfile.loginStreak || 1).current;
           notify(`Promotion quotidienne ! ${rank.symbol} ${rank.title} (${finalProfile.loginStreak} j)`);
@@ -515,21 +552,15 @@ export default function App() {
                   ])
                 ),
               };
-              let nextPieces = appendUnlockedBonusPieces(prev.pieces, mergedProfile);
-              if (
-                mergedUnlocked &&
-                !nextPieces.some((p) => p.id === SECRET_REBELLION_PIECE.id)
-              ) {
-                nextPieces = [SECRET_REBELLION_PIECE, ...nextPieces];
-              }
-              const nextVariants =
-                mergedUnlocked &&
-                !prev.variants.some((v) => v.id === SECRET_REBELLION_VARIANT_ID)
-                  ? [createSecretRebellionVariant(mergedProfile), ...prev.variants]
-                  : prev.variants;
+              const finalMergedProfile = applyBotRebellionGoldBonus({
+                ...mergedProfile,
+                botRebellionGoldAwarded: prev.profile.botRebellionGoldAwarded,
+              }).profile;
+              const nextPieces = appendUnlockedBonusPieces(prev.pieces, finalMergedProfile);
+              const nextVariants = ensureSecretRebellionVariant(prev.variants, finalMergedProfile);
               return {
                 ...prev,
-                profile: mergedProfile,
+                profile: finalMergedProfile,
                 pieces: nextPieces,
                 variants: nextVariants,
               };
@@ -1637,12 +1668,9 @@ export default function App() {
       );
 
       if (unlockedRebellionNow || nextProfile.botRebellionUnlocked) {
-        if (!nextPieces.some((p) => p.id === SECRET_REBELLION_PIECE.id)) {
-          nextPieces = [SECRET_REBELLION_PIECE, ...nextPieces];
-        }
-        if (!nextVariants.some((v) => v.id === SECRET_REBELLION_VARIANT_ID)) {
-          nextVariants = [createSecretRebellionVariant(nextProfile), ...nextVariants];
-        }
+        nextProfile = applyBotRebellionGoldBonus(nextProfile).profile;
+        nextPieces = appendUnlockedBonusPieces(nextPieces, nextProfile);
+        nextVariants = ensureSecretRebellionVariant(nextVariants, nextProfile);
       }
 
       return {
@@ -1931,7 +1959,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-[#0d1118] text-slate-900 dark:text-slate-100 transition-colors">
       {/* Top Bar Contract : 3 zones (Marque — 5 liens nav — 1 action Paramètres/Profil) */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800/90 bg-white/90 dark:bg-[#0d1118]/90 backdrop-blur-md">
+      <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800/90 bg-white/95 dark:bg-[#0d1118]/95">
         <div className="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between gap-8">
           <button
             type="button"
@@ -2029,7 +2057,8 @@ export default function App() {
             </div>
           </div>
         )}
-        {screen === 'home' && (
+        <ErrorBoundary key={screen}>
+        {(screen === 'home' || !VALID_SCREENS.includes(screen)) && (
           <HomeView
             profile={state.profile}
             variantsCount={allPlayableVariants.length}
@@ -2423,10 +2452,11 @@ export default function App() {
             onNotify={notify}
           />
         )}
+        </ErrorBoundary>
       </main>
 
       {/* Mobile Bottom Tab Bar (Thumb zone, compact height) */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 grid grid-cols-5 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#111722]/95 backdrop-blur-md px-1 py-1">
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 grid grid-cols-5 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#111722]/95 px-1 py-1">
         {navItems.map((item) => {
           const isActive =
             screen === item.id || (item.id === 'create' && screen === 'pieces');
@@ -2573,15 +2603,15 @@ export default function App() {
         onPlaySecretVariant={() => {
           setShowBotRebellionModal(false);
           setState((prev) => {
-            const hasPiece = prev.pieces.some((p) => p.id === SECRET_REBELLION_PIECE.id);
-            const hasVar = prev.variants.some((v) => v.id === SECRET_REBELLION_VARIANT_ID);
-            if (hasPiece && hasVar) return prev;
+            const nextProf = applyBotRebellionGoldBonus({
+              ...prev.profile,
+              botRebellionUnlocked: true,
+            }).profile;
             return {
               ...prev,
-              pieces: hasPiece ? prev.pieces : [SECRET_REBELLION_PIECE, ...prev.pieces],
-              variants: hasVar
-                ? prev.variants
-                : [createSecretRebellionVariant(prev.profile), ...prev.variants],
+              profile: nextProf,
+              pieces: appendUnlockedBonusPieces(prev.pieces, nextProf),
+              variants: ensureSecretRebellionVariant(prev.variants, nextProf),
             };
           });
           setSelectedPlayVariantId(SECRET_REBELLION_VARIANT_ID);

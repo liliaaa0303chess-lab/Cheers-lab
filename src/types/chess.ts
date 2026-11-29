@@ -277,6 +277,7 @@ export interface Profile {
   friends?: FriendEntry[];
   botChallenges?: Record<string, number[]>;
   botRebellionUnlocked?: boolean;
+  botRebellionGoldAwarded?: boolean;
   createdAt: string;
 }
 

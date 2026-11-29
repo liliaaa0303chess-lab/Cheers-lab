@@ -77,7 +77,10 @@ export const BOT_REBELLION_EXCUSES: BotExcuse[] = [
   },
 ];
 
+export const SECRET_REBELLION_GOLD_BONUS = 250;
+export const SECRET_REBELLION_TITLE = 'Briseur des 8 Bots';
 export const SECRET_REBELLION_PIECE_ID = 'piece_cosmic_pony';
+export const SECRET_AUTOMATON_PIECE_ID = 'piece_supreme_automaton';
 
 export const SECRET_REBELLION_PIECE: PieceDef = {
   id: SECRET_REBELLION_PIECE_ID,
@@ -105,6 +108,37 @@ export const SECRET_REBELLION_PIECE: PieceDef = {
     'Pièce secrète offerte par les 8 premiers bots en grève générale pour que vous arrêtiez de les battre.',
 };
 
+export const SECRET_AUTOMATON_PIECE: PieceDef = {
+  id: SECRET_AUTOMATON_PIECE_ID,
+  name: 'L’Automate Suprême',
+  symbol: '🤖',
+  moves: {
+    rook: true,
+    bishop: true,
+    knight: true,
+    king: false,
+    pawn: false,
+    maxRange: 3,
+    canJump: true,
+  },
+  customMoves: 'Dame (portée 3) + saut de Cavalier',
+  powerType: 'shield',
+  powers: 'Bouclier blindé protecteur (2 activations par partie) — trophée du Champion des 8 Bots.',
+  conditions: 'Récompense secrète (32/32 bots vaincus)',
+  limits: 2,
+  limitsText: '2 boucliers par partie',
+  texture: 'metal',
+  light: '#bae6fd',
+  dark: '#0f172a',
+  description:
+    'Pièce mythique forgée par les 8 bots vaincus : combine glissades jusqu’à 3 cases, saut de Cavalier et bouclier.',
+};
+
+export const SECRET_REBELLION_PIECES: PieceDef[] = [
+  SECRET_REBELLION_PIECE,
+  SECRET_AUTOMATON_PIECE,
+];
+
 export const SECRET_REBELLION_VARIANT_ID = 'var_secret_8bots_rebellion';
 
 export function createSecretRebellionVariant(profile: Profile): Variant {
@@ -113,38 +147,44 @@ export function createSecretRebellionVariant(profile: Profile): Variant {
   board.special = [27, 28, 35, 36];
   board.specialEffectType = 'teleport';
   board.specialEffect = 'Portails de grève : les 4 cases centrales ✦ téléportent la pièce.';
-  board.blocked = [18, 21];
+  board.blocked = [];
 
   const setup: Record<number, string> = {
-    // Armée des 8 Bots en grève (8 Cavaliers syndicalistes + Roi barricadé)
-    0: 'builtin:N|black',
-    1: 'builtin:N|black',
-    2: 'builtin:N|black',
-    3: 'builtin:N|black',
+    // Armée équilibrée du Syndicat des 8 Bots (Dame + 2 Tours + 2 Fous + 1 Poney Cosmique + 3 Cavaliers + 8 Pions)
+    0: 'builtin:R|black',
+    1: `${SECRET_REBELLION_PIECE_ID}|black`,
+    2: 'builtin:B|black',
+    3: 'builtin:Q|black',
     4: 'builtin:K|black',
-    5: 'builtin:N|black',
+    5: 'builtin:B|black',
     6: 'builtin:N|black',
-    7: 'builtin:N|black',
-    12: 'builtin:N|black',
+    7: 'builtin:R|black',
+    8: 'builtin:P|black',
     9: 'builtin:P|black',
     10: 'builtin:P|black',
     11: 'builtin:P|black',
+    12: 'builtin:P|black',
     13: 'builtin:P|black',
     14: 'builtin:P|black',
-    // Armée du Champion (avec 2 Poneys Cosmiques secrets !)
+    15: 'builtin:P|black',
+    18: 'builtin:N|black',
+    21: 'builtin:N|black',
+    // Armée du Champion (avec Poney Cosmique 🦄 + Automate Suprême 🤖 + 8 Pions)
+    48: 'builtin:P|white',
     49: 'builtin:P|white',
     50: 'builtin:P|white',
     51: 'builtin:P|white',
     52: 'builtin:P|white',
     53: 'builtin:P|white',
     54: 'builtin:P|white',
+    55: 'builtin:P|white',
+    56: 'builtin:R|white',
     57: `${SECRET_REBELLION_PIECE_ID}|white`,
     58: 'builtin:B|white',
     59: 'builtin:Q|white',
     60: 'builtin:K|white',
     61: 'builtin:B|white',
-    62: `${SECRET_REBELLION_PIECE_ID}|white`,
-    56: 'builtin:R|white',
+    62: `${SECRET_AUTOMATON_PIECE_ID}|white`,
     63: 'builtin:R|white',
   };
 
@@ -152,21 +192,21 @@ export function createSecretRebellionVariant(profile: Profile): Variant {
     id: SECRET_REBELLION_VARIANT_ID,
     name: 'La Grève des 8 Bots',
     description:
-      'Variante secrète débloquée après avoir battu les 8 premiers bots dans les 4 variantes par défaut ! Affrontez une horde de 8 Cavaliers syndicalistes avec vos Poneys Cosmiques.',
+      'Variante secrète débloquée après avoir battu les 8 premiers bots dans les 4 variantes par défaut ! Un duel équilibré et explosif entre le Poney Cosmique, L’Automate Suprême et l’état-major du Syndicat.',
     visibility: 'private',
     players: 2,
-    difficulty: 'Complexe',
-    controlledDifficulty: 'Complexe',
+    difficulty: 'Moyenne',
+    controlledDifficulty: 'Moyenne',
     victoryType: 'checkmate_or_king',
-    goal: 'Matez le Roi du Syndicat des Bots avant que ses 8 Cavaliers ne vous encerclent.',
+    goal: 'Matez le Roi adverse tout en exploitant les 4 portails centraux ✦ et vos pièces mythiques.',
     actions: 1,
     duration: 10,
     turnOrder: 'Blancs puis Noirs',
     rules:
-      'Vos 2 Poneys Cosmiques (🦄) combinent Cavalier + Roi + 2 téléportations. Les 4 cases centrales ✦ téléportent.',
+      'Les Blancs alignent le Poney Cosmique (🦄) et L’Automate Suprême (🤖). Les Noirs ripostent avec un Poney Cosmique, 3 Cavaliers (dont 2 en avant-poste c6/f6) et tout l’état-major royal. Les 4 cases centrales ✦ téléportent.',
     board,
-    pieces: [SECRET_REBELLION_PIECE_ID],
-    customPieceDefs: [SECRET_REBELLION_PIECE],
+    pieces: [SECRET_REBELLION_PIECE_ID, SECRET_AUTOMATON_PIECE_ID],
+    customPieceDefs: [SECRET_REBELLION_PIECE, SECRET_AUTOMATON_PIECE],
     setup,
     createdAt: new Date().toISOString(),
     creatorId: profile.id,
@@ -178,12 +218,30 @@ export function createSecretRebellionVariant(profile: Profile): Variant {
     comments: [],
     versions: [
       {
-        version: 1,
+        version: 3,
         date: new Date().toISOString(),
-        summary: 'Récompense secrète (32/32)',
+        summary: 'Rééquilibrage complet Blancs/Noirs + 8 pions + avant-postes c6/f6',
         author: 'Syndicat des 8 Bots',
       },
     ],
+  };
+}
+
+export function applyBotRebellionGoldBonus(profile: Profile): {
+  profile: Profile;
+  granted: boolean;
+} {
+  if (!profile.botRebellionUnlocked || profile.botRebellionGoldAwarded) {
+    return { profile, granted: false };
+  }
+  return {
+    profile: {
+      ...profile,
+      goldCoins: Math.max(0, Math.trunc(profile.goldCoins || 0)) + SECRET_REBELLION_GOLD_BONUS,
+      botRebellionGoldAwarded: true,
+      equippedTitle: profile.equippedTitle || SECRET_REBELLION_TITLE,
+    },
+    granted: true,
   };
 }
 
@@ -279,18 +337,19 @@ export function recordBotChallengeWin(
     ...beforeProgress.map,
     [variantId]: [...existingForVariant, aiLevel].sort((a, b) => a - b),
   };
-  const nextProfile: Profile = {
+  let finalProfile: Profile = {
     ...profile,
     botChallenges: nextMap,
   };
-  const afterProgress = getBotChallengeProgress(nextProfile);
+  const afterProgress = getBotChallengeProgress(finalProfile);
   const justCompletedAll = afterProgress.isComplete && !profile.botRebellionUnlocked;
   if (justCompletedAll) {
-    nextProfile.botRebellionUnlocked = true;
+    finalProfile.botRebellionUnlocked = true;
+    finalProfile = applyBotRebellionGoldBonus(finalProfile).profile;
   }
 
   return {
-    nextProfile,
+    nextProfile: finalProfile,
     newlyAdded: true,
     justCompletedAll,
   };

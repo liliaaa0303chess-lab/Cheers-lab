@@ -3383,6 +3383,21 @@ export const GamePlay: React.FC<GamePlayProps> = ({
         </div>
       )}
 
+      {phase !== 'lobby' && !gameState && (
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] p-6 text-center space-y-3">
+          <p className="text-sm text-slate-600 dark:text-slate-300">
+            Impossible de charger cette partie pour le moment.
+          </p>
+          <button
+            type="button"
+            onClick={() => setPhase('lobby')}
+            className="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-xs min-h-[40px]"
+          >
+            Retour au choix de partie
+          </button>
+        </div>
+      )}
+
       {/* Mode Grand écran : mise en page verrouillée (aucun saut lors de la sélection d'une pièce) */}
       {phase !== 'lobby' && gameState && isFullscreen && (
         <div

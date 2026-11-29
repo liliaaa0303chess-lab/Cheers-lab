@@ -1,7 +1,13 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Crown, PartyPopper, Play, Sparkles, X } from 'lucide-react';
-import { BOT_REBELLION_EXCUSES, SECRET_REBELLION_PIECE } from '../utils/botChallenge';
+import { Award, Coins, Crown, PartyPopper, Play, Sparkles, X } from 'lucide-react';
+import {
+  BOT_REBELLION_EXCUSES,
+  SECRET_AUTOMATON_PIECE,
+  SECRET_REBELLION_GOLD_BONUS,
+  SECRET_REBELLION_PIECE,
+  SECRET_REBELLION_TITLE,
+} from '../utils/botChallenge';
 import { ChessPieceArtwork } from './ChessPieceArtwork';
 
 interface BotRebellionModalProps {
@@ -114,14 +120,42 @@ export const BotRebellionModal: React.FC<BotRebellionModalProps> = ({
           </div>
         </div>
 
-        {/* Butin débloqué */}
+        {/* Pack de récompenses exclusif débloqué */}
         <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-4 space-y-3">
           <div className="flex items-center gap-2 text-xs font-bold text-emerald-300">
             <Sparkles className="w-4 h-4" />
-            <span>Butin secret ajouté à votre compte</span>
+            <span>Trésor du Champion (32/32) ajouté à votre compte</span>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+            <div className="rounded-xl border border-amber-400/40 bg-[#121824] p-3 flex items-start gap-3">
+              <span className="w-10 h-10 rounded-xl bg-amber-400/20 border border-amber-400/40 flex items-center justify-center text-amber-300 shrink-0">
+                <Coins className="w-5 h-5" />
+              </span>
+              <div className="min-w-0">
+                <div className="font-bold text-amber-300 font-mono-num">
+                  +{SECRET_REBELLION_GOLD_BONUS} Pièces d’or
+                </div>
+                <div className="text-[11px] text-slate-400 mt-0.5 leading-snug">
+                  Débloque instantanément tous les effets visuels dorés & le palier 100 !
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-sky-400/40 bg-[#121824] p-3 flex items-start gap-3">
+              <span className="w-10 h-10 rounded-xl bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-sky-300 shrink-0">
+                <Award className="w-5 h-5" />
+              </span>
+              <div className="min-w-0">
+                <div className="font-bold text-white">
+                  Titre « {SECRET_REBELLION_TITLE} »
+                </div>
+                <div className="text-[11px] text-slate-400 mt-0.5 leading-snug">
+                  Équipable sur votre Carte de Combat + emblèmes 🦄 et 🤖 débloqués !
+                </div>
+              </div>
+            </div>
+
             <div className="rounded-xl border border-slate-700/80 bg-[#121824] p-3 flex items-start gap-3">
               <span className="w-10 h-10 rounded-xl bg-amber-400/20 border border-amber-400/40 flex items-center justify-center p-1.5 shrink-0">
                 <ChessPieceArtwork
@@ -142,16 +176,35 @@ export const BotRebellionModal: React.FC<BotRebellionModalProps> = ({
             </div>
 
             <div className="rounded-xl border border-slate-700/80 bg-[#121824] p-3 flex items-start gap-3">
-              <span className="w-10 h-10 rounded-xl bg-violet-500/20 border border-violet-400/40 flex items-center justify-center text-violet-300 shrink-0">
-                <Crown className="w-5 h-5" />
+              <span className="w-10 h-10 rounded-xl bg-sky-400/20 border border-sky-400/40 flex items-center justify-center p-1.5 shrink-0">
+                <ChessPieceArtwork
+                  pieceId={SECRET_AUTOMATON_PIECE.id}
+                  symbol={SECRET_AUTOMATON_PIECE.symbol}
+                  side="blue"
+                  mode="board"
+                />
               </span>
               <div className="min-w-0">
                 <div className="font-bold text-white">
-                  La Grève des 8 Bots
+                  {SECRET_AUTOMATON_PIECE.name}
                 </div>
                 <div className="text-[11px] text-slate-400 mt-0.5 leading-snug">
-                  Variante secrète jouable : vos 2 Poneys Cosmiques contre 8 Cavaliers !
+                  Dame (portée 3) + saut de Cavalier + 2 boucliers blindés !
                 </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-violet-400/40 bg-[#121824] p-3 flex items-center gap-3 text-xs">
+            <span className="w-10 h-10 rounded-xl bg-violet-500/20 border border-violet-400/40 flex items-center justify-center text-violet-300 shrink-0">
+              <Crown className="w-5 h-5" />
+            </span>
+            <div className="min-w-0">
+              <div className="font-bold text-white">
+                Variante secrète : La Grève des 8 Bots (équilibrée Blancs & Noirs)
+              </div>
+              <div className="text-[11px] text-slate-400 mt-0.5 leading-snug">
+                Jouez avec vos 2 pièces mythiques contre l’armée complète du Syndicat des 8 Bots !
               </div>
             </div>
           </div>

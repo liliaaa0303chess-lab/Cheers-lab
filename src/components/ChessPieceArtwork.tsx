@@ -313,7 +313,7 @@ function getEmblemPalette(bgColor?: string): PaletteStops {
   };
 }
 
-export const ChessPieceArtwork: React.FC<ChessPieceArtworkProps> = ({
+const ChessPieceArtworkInner: React.FC<ChessPieceArtworkProps> = ({
   pieceId,
   symbol,
   side = 'white',
@@ -883,3 +883,5 @@ export const ChessPieceArtwork: React.FC<ChessPieceArtworkProps> = ({
     </svg>
   );
 };
+
+export const ChessPieceArtwork = React.memo(ChessPieceArtworkInner);

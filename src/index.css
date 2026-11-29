@@ -112,17 +112,11 @@ h1, h2, h3, .font-display {
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
 }
 
-.piece-tex-wood {
-  filter: drop-shadow(0 1px 2px rgba(139, 90, 32, 0.7));
-}
-.piece-tex-stone {
-  filter: drop-shadow(0 1px 2px rgba(104, 113, 125, 0.7));
-}
-.piece-tex-metal {
-  filter: drop-shadow(0 1px 2px rgba(100, 125, 145, 0.85));
-}
+.piece-tex-wood,
+.piece-tex-stone,
+.piece-tex-metal,
 .piece-tex-marble {
-  filter: drop-shadow(0 1px 2px rgba(166, 172, 182, 0.8));
+  /* Les dégradés et contours internes SVG assurent le rendu sans passes drop-shadow coûteuses */
 }
 
 .board-tex-gold_night .cell-light {
@@ -148,6 +142,7 @@ h1, h2, h3, .font-display {
 
 .animate-confetti-fall {
   animation: confetti-fall 2.6s linear infinite;
+  will-change: transform;
 }
 
 @keyframes fade-in {

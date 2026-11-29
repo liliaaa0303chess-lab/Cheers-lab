@@ -131,7 +131,7 @@ export const StreakAndChallengeModal: React.FC<StreakAndChallengeModalProps> = (
                 <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-slate-100">
                   <Award className="w-4 h-4 text-sky-400 shrink-0" />
                   <span>
-                    Récompense quotidienne ({streak <= 1000 ? `Jour ${streak} / 1000` : '1000 j atteints'})
+                    Pièces d’or quotidiennes (Jour {streak} · ∞)
                   </span>
                 </div>
                 <span className="text-xs font-mono-num font-bold text-amber-400">
@@ -142,7 +142,7 @@ export const StreakAndChallengeModal: React.FC<StreakAndChallengeModalProps> = (
                 {todayReward.rewardLabel}
               </p>
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                Les récompenses bonus de série sont attribuées tous les 10 jours jusqu’au 1000e jour. Personnalisez vos effets dans <span className="font-semibold">Paramètres → Pièces d’or</span>.
+                Les pièces d’or quotidiennes (+2 🪙/jour) continuent à l’infini, tandis que les prix bonus tous les 10 jours s’arrêtent au 1000e jour ({streak <= 1000 ? `${streak} / 1000 j` : '1000 / 1000 j atteints'}). Personnalisez vos effets dans <span className="font-semibold">Paramètres → Pièces d’or</span>.
               </p>
             </div>
           </div>
@@ -155,7 +155,7 @@ export const StreakAndChallengeModal: React.FC<StreakAndChallengeModalProps> = (
                   <span>Secret débloqué : La Grève des 8 Bots</span>
                 </div>
                 <div className="text-[11px] text-amber-100/80 mt-0.5">
-                  Poney Cosmique (🦄) + variante spéciale débloqués dans votre bibliothèque.
+                  +250 Pièces d’or, titre « Briseur des 8 Bots », Poney Cosmique (🦄), Automate Suprême (🤖) & variante secrète débloqués.
                 </div>
               </div>
               {onOpenRebellionScene && (

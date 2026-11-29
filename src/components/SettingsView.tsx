@@ -99,6 +99,10 @@ const PIECE_TEXTURE_LABELS: Record<PieceTexture, string> = {
 type SettingsSectionId =
   | 'cloud'
   | 'install'
+  | 'theme'
+  | 'profile'
+  | 'battlecard'
+  | 'gold'
   | 'sound'
   | 'leaderboard'
   | 'tutorial'
@@ -460,9 +464,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           )}
         </section>
-        {/* Thème (toujours ouvert) */}
+        {/* Dépliant Thème */}
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] overflow-hidden">
-          <div className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left">
+          <button
+            type="button"
+            onClick={() => toggleSection('theme')}
+            aria-expanded={Boolean(openSections.theme)}
+            className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+          >
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-sky-500/10 border border-sky-500/25 flex items-center justify-center shrink-0">
                 <Palette className="w-4 h-4 text-sky-400" />
@@ -494,9 +503,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               </div>
             </div>
-          </div>
+            <ChevronDown
+              className={`w-5 h-5 text-slate-400 shrink-0 transition-transform duration-200 ${
+                openSections.theme ? 'rotate-180 text-sky-400' : ''
+              }`}
+            />
+          </button>
 
-          <div className="px-5 pb-5 pt-4 border-t border-slate-200 dark:border-slate-800 space-y-5">
+          {openSections.theme && (
+            <div className="px-5 pb-5 pt-4 border-t border-slate-200 dark:border-slate-800 space-y-5">
               {/* Apparence générale */}
               <div className="space-y-3">
                 <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -683,12 +698,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                 </div>
               </div>
-          </div>
+            </div>
+          )}
         </section>
 
-        {/* Profil & Statistiques ÉOL (toujours ouvert) */}
+        {/* Dépliant Profil & Statistiques ÉOL */}
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] overflow-hidden">
-          <div className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left">
+          <button
+            type="button"
+            onClick={() => toggleSection('profile')}
+            aria-expanded={Boolean(openSections.profile)}
+            className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+          >
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-sky-500/10 border border-sky-500/25 flex items-center justify-center shrink-0">
                 <UserIcon className="w-4 h-4 text-sky-400" />
@@ -708,9 +729,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               </div>
             </div>
-          </div>
+            <ChevronDown
+              className={`w-5 h-5 text-slate-400 shrink-0 transition-transform duration-200 ${
+                openSections.profile ? 'rotate-180 text-sky-400' : ''
+              }`}
+            />
+          </button>
 
-          <div className="px-5 pb-5 pt-4 border-t border-slate-200 dark:border-slate-800 space-y-4">
+          {openSections.profile && (
+            <div className="px-5 pb-5 pt-4 border-t border-slate-200 dark:border-slate-800 space-y-4">
               <form onSubmit={handleSaveProfile} className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <label className="sm:col-span-2 block space-y-1">
@@ -741,7 +768,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="space-y-1.5">
                   <span className="text-xs text-slate-500 dark:text-slate-400">Emblème du profil</span>
                   <div className="flex flex-wrap gap-2">
-                    {AVATAR_SYMBOLS.map((sym) => (
+                    {(profile.botRebellionUnlocked
+                      ? [...AVATAR_SYMBOLS, '🦄', '🤖']
+                      : AVATAR_SYMBOLS
+                    ).map((sym) => (
                       <button
                         key={sym}
                         type="button"
@@ -805,12 +835,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                 </div>
               </div>
-          </div>
+            </div>
+          )}
         </section>
 
-        {/* Carte de combat (toujours ouvert) */}
+        {/* Dépliant Carte de combat */}
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] overflow-hidden">
-          <div className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left">
+          <button
+            type="button"
+            onClick={() => toggleSection('battlecard')}
+            aria-expanded={Boolean(openSections.battlecard)}
+            className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+          >
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-center shrink-0">
                 <Swords className="w-4 h-4 text-amber-400" />
@@ -824,9 +860,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               </div>
             </div>
-          </div>
+            <ChevronDown
+              className={`w-5 h-5 text-slate-400 shrink-0 transition-transform duration-200 ${
+                openSections.battlecard ? 'rotate-180 text-sky-400' : ''
+              }`}
+            />
+          </button>
 
-          <div className="px-5 pb-5 pt-4 border-t border-slate-200 dark:border-slate-800 space-y-4">
+          {openSections.battlecard && (
+            <div className="px-5 pb-5 pt-4 border-t border-slate-200 dark:border-slate-800 space-y-4">
               <div className="space-y-1.5">
                 <span className="text-xs text-slate-500 dark:text-slate-400">
                   Aperçu de votre carte de combat
@@ -937,12 +979,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </button>
                 )}
               </div>
-          </div>
+            </div>
+          )}
         </section>
 
-        {/* Pièces d’or (toujours ouvert) */}
+        {/* Dépliant Pièces d’or */}
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] overflow-hidden">
-          <div className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left">
+          <button
+            type="button"
+            onClick={() => toggleSection('gold')}
+            aria-expanded={Boolean(openSections.gold)}
+            className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+          >
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-center shrink-0">
                 <Coins className="w-4 h-4 text-amber-400" />
@@ -957,9 +1005,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               </div>
             </div>
-          </div>
+            <ChevronDown
+              className={`w-5 h-5 text-slate-400 shrink-0 transition-transform duration-200 ${
+                openSections.gold ? 'rotate-180 text-sky-400' : ''
+              }`}
+            />
+          </button>
 
-          <div className="px-5 pb-5 pt-4 border-t border-slate-200 dark:border-slate-800 space-y-4">
+          {openSections.gold && (
+            <div className="px-5 pb-5 pt-4 border-t border-slate-200 dark:border-slate-800 space-y-4">
               <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 flex items-center justify-between gap-3">
                 <div>
                   <div className="text-xs text-amber-200/80">Votre solde</div>
@@ -967,8 +1021,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     🪙 {goldCoins} Pièce{goldCoins > 1 ? 's' : ''} d’or
                   </div>
                 </div>
-                <span className="text-xs text-slate-300 text-right max-w-[200px]">
-                  Personnalisez ici les effets et récompenses débloqués.
+                <span className="text-xs text-slate-300 text-right max-w-[220px]">
+                  Les pièces d’or s’accumulent à l’infini. Personnalisez ici vos effets et récompenses.
                 </span>
               </div>
 
@@ -1149,7 +1203,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                 </div>
               )}
-          </div>
+            </div>
+          )}
         </section>
 
         {/* Dépliant Son */}
