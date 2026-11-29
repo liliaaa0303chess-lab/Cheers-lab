@@ -9,6 +9,7 @@ import {
   Search,
   Shuffle,
   Star,
+  Users,
   X,
 } from 'lucide-react';
 import type { User } from '../firebase';
@@ -24,6 +25,7 @@ import {
   type Variant,
 } from '../types/chess';
 import { getBattleCardFromProfile } from './BattleCard';
+import { CollapsibleSection } from './CollapsibleSection';
 import {
   addCommentToFirestore,
   fetchPublicVariantsFromFirestore,
@@ -167,7 +169,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
     setLoading(true);
     Promise.all([
       fetchPublicVariantsFromFirestore().catch(() => [] as Variant[]),
-      fetchPublicVariants(query),
+      fetchPublicVariants(''),
     ]).then(([cloudList, apiList]) => {
       if (!active) return;
       const merged = new Map<string, Variant>();
@@ -179,7 +181,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
     return () => {
       active = false;
     };
-  }, [query]);
+  }, []);
 
   useEffect(() => {
     if (!selectedVariant) return;
@@ -433,7 +435,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
         />
       </div>
 
-      {/* Liste des variantes publiques */}
+      {/* Liste des variantes publiques en dépliants */}
       {loading && publicVariants.length === 0 ? (
         <div className="text-sm text-slate-500 py-8 text-center">
           Chargement des variantes publiques…
@@ -442,76 +444,108 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] p-6 text-center text-sm text-slate-500">
           Aucune variante publique ne correspond à votre recherche.
         </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {publicVariants.map((v) => {
-            const avgRating =
-              v.ratingCount && v.ratingCount > 0 && v.ratingSum
-                ? (v.ratingSum / v.ratingCount).toFixed(1)
-                : '—';
-            const prior = profile.variantPlayCounts?.[v.id] || 0;
-            return (
-              <div
-                key={v.id}
-                className="flex flex-col justify-between rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] p-5 space-y-4"
-              >
-                <div className="space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                        {v.name}
-                      </h2>
-                      <div className="text-xs text-slate-500 dark:text-slate-400">
-                        Créateur : {v.creator} · {v.board.rows}×{v.board.cols} ·{' '}
-                        {v.controlledDifficulty || v.difficulty}
+      ) : (() => {
+        const twoPlayerVariants = publicVariants.filter((v) => (v.players || 2) <= 2);
+        const multiPlayerVariants = publicVariants.filter((v) => (v.players || 2) >= 3);
+        const renderVariantGrid = (list: Variant[]) =>
+          list.length === 0 ? (
+            <p className="text-sm text-slate-500">
+              Aucune variante dans cette catégorie pour le moment.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {list.map((v) => {
+                const avgRating =
+                  v.ratingCount && v.ratingCount > 0 && v.ratingSum
+                    ? (v.ratingSum / v.ratingCount).toFixed(1)
+                    : '—';
+                const prior = profile.variantPlayCounts?.[v.id] || 0;
+                return (
+                  <div
+                    key={v.id}
+                    className="flex flex-col justify-between rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0f151f] p-5 space-y-4"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                            {v.name}
+                          </h2>
+                          <div className="text-xs text-slate-500 dark:text-slate-400">
+                            Créateur : {v.creator} · {v.board.rows}×{v.board.cols} ·{' '}
+                            {v.controlledDifficulty || v.difficulty}
+                          </div>
+                        </div>
+                        {prior === 0 && (
+                          <span className="text-xs font-semibold text-emerald-400 shrink-0">
+                            Découverte +35 %
+                          </span>
+                        )}
+                      </div>
+
+                      <p className="text-sm text-slate-600 dark:text-slate-300 line-clamp-2">
+                        {v.description || v.goal}
+                      </p>
+
+                      {/* Popularité et Note maintenues distinctes */}
+                      <div className="flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400 pt-1 font-mono-num">
+                        <span>Popularité : {v.games || 0} parties</span>
+                        <span>·</span>
+                        <span className="inline-flex items-center gap-1">
+                          <Star className="w-3.5 h-3.5 text-amber-400 fill-amber-400" />
+                          Note : {avgRating}/5 ({v.ratingCount || 0})
+                        </span>
                       </div>
                     </div>
-                    {prior === 0 && (
-                      <span className="text-xs font-semibold text-emerald-400 shrink-0">
-                        Découverte +35 %
-                      </span>
-                    )}
+
+                    <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedVariant(v)}
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm min-h-[44px]"
+                      >
+                        <Compass className="w-4 h-4" />
+                        <span>Voir & Jouer</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onForkVariant(v)}
+                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-sm min-h-[44px]"
+                        title="Créer une variante dérivée"
+                      >
+                        <GitFork className="w-4 h-4" />
+                        <span>Dériver</span>
+                      </button>
+                    </div>
                   </div>
+                );
+              })}
+            </div>
+          );
 
-                  <p className="text-sm text-slate-600 dark:text-slate-300 line-clamp-2">
-                    {v.description || v.goal}
-                  </p>
+        return (
+          <div className="space-y-3">
+            <CollapsibleSection
+              title="Variantes publiques (2 joueurs)"
+              subtitle="Duels classiques, plateaux spéciaux et règles personnalisées"
+              badge={`${twoPlayerVariants.length}`}
+              icon={<Compass className="w-4 h-4 text-sky-400" />}
+              lockedOpen
+            >
+              {renderVariantGrid(twoPlayerVariants)}
+            </CollapsibleSection>
 
-                  {/* Popularité et Note maintenues distinctes */}
-                  <div className="flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400 pt-1 font-mono-num">
-                    <span>Popularité : {v.games || 0} parties</span>
-                    <span>·</span>
-                    <span className="inline-flex items-center gap-1">
-                      <Star className="w-3.5 h-3.5 text-amber-400 fill-amber-400" />
-                      Note : {avgRating}/5 ({v.ratingCount || 0})
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedVariant(v)}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm min-h-[44px]"
-                  >
-                    <Compass className="w-4 h-4" />
-                    <span>Voir & Jouer</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onForkVariant(v)}
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-sm min-h-[44px]"
-                    title="Créer une variante dérivée"
-                  >
-                    <GitFork className="w-4 h-4" />
-                    <span>Dériver</span>
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
+            <CollapsibleSection
+              title="Variantes multijoueurs (3 à 6 joueurs)"
+              subtitle="Parties chacun pour soi ou en équipes"
+              badge={`${multiPlayerVariants.length}`}
+              icon={<Users className="w-4 h-4 text-violet-400" />}
+            >
+              {renderVariantGrid(multiPlayerVariants)}
+            </CollapsibleSection>
+          </div>
+        );
+      })()}
 
       {/* Modale Présentation avant la partie + Matchmaking + Commentaires */}
       {selectedVariant && (

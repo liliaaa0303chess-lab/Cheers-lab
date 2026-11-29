@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Bot,
@@ -9,6 +9,7 @@ import {
   Globe,
   Handshake,
   Info,
+  Layers,
   Link2,
   Maximize2,
   Minimize2,
@@ -32,12 +33,14 @@ import {
   createInitialGameState,
   explainBlockedMove,
   getCurrentTurnSide,
+  getForwardDirection,
   getLegalDropMovesForSide,
   getLegalMovesForSquare,
   getPieceName,
   getPremoveCandidateTargets,
   getPromotionChoicesForState,
   getSpecialPowerMoves,
+  isKingPiece,
   isStandardChessCompatible,
   SIDE_LABELS,
   type GameState,
@@ -81,6 +84,7 @@ import { getPublicAppUrl } from '../utils/appUrl';
 import { isGoldEffectActive } from '../utils/goldRewards';
 import { BattleIntroOverlay, getBattleCardFromProfile } from './BattleCard';
 import { ChessBoard } from './ChessBoard';
+import { CollapsibleSection } from './CollapsibleSection';
 import { VariantRulesSummary } from './VariantRulesSummary';
 import { VictoryEffects } from './VictoryEffects';
 
@@ -203,14 +207,13 @@ function toReplayMove(m: LegalMove): ReplayMove {
 
 const SPECIAL_EFFECT_BADGE_LABELS: Record<SpecialCellEffectType, string> = {
   none: 'Aucun effet',
-  boost_range: 'Portée augmentée',
   teleport: 'Téléportation',
   promote: 'Promotion instantanée',
   shield: 'Bouclier',
+  double_action: 'Double action',
   freeze: 'Gel (1 tour)',
   trap: 'Piège',
-  victory_zone: 'Zone de victoire',
-  forbidden: 'Accès restreint',
+  king_hill: 'Zone de victoire',
 };
 
 function formatEndCondition(gs: GameState): string {
@@ -348,6 +351,10 @@ export const GamePlay: React.FC<GamePlayProps> = ({
   } | null>(null);
   const [analysisTrayPiece, setAnalysisTrayPiece] = useState<string>('builtin:Q|white');
   const [showRulesModal, setShowRulesModal] = useState(false);
+  const [showCapturedPieces, setShowCapturedPieces] = useState(false);
+  const [lobbyOpenSections, setLobbyOpenSections] = useState<Record<string, boolean>>({});
+  const toggleLobbySection = (key: string) =>
+    setLobbyOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
   const [showResignConfirm, setShowResignConfirm] = useState(false);
   const [pendingDrawOffer, setPendingDrawOffer] = useState<'incoming' | 'local_prompt' | null>(null);
   const [aiThinking, setAiThinking] = useState(false);
@@ -355,6 +362,12 @@ export const GamePlay: React.FC<GamePlayProps> = ({
   const [lastEolBreakdown, setLastEolBreakdown] = useState<EolBreakdown | null>(null);
   const [endRatingHover, setEndRatingHover] = useState<number>(0);
   const [battleIntroOpponent, setBattleIntroOpponent] = useState<BattleCardData | null>(null);
+
+  useEffect(() => {
+    if (phase === 'lobby') {
+      setLobbyOpenSections({});
+    }
+  }, [phase]);
 
   // Clocks
   const [clocks, setClocks] = useState<Record<PlayerSide, number>>({
@@ -542,6 +555,8 @@ export const GamePlay: React.FC<GamePlayProps> = ({
   // Start local / AI / analysis game
   const startGame = (chosenMode: GameMode, overrideAiLevel?: AiDifficultyLevel) => {
     if (!activeVariant) return;
+    setShowRulesModal(false);
+    setShowCapturedPieces(false);
     setPendingPromotion(null);
     setSelectedDropPieceId(null);
     setPremoveSelectedSquare(null);
@@ -1678,9 +1693,16 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     ) {
       handledFriendInviteNonceRef.current = pendingFriendInvite.nonce;
       setMode('online');
+      setLobbyOpenSections((prev) => ({ ...prev, online: true }));
       void handleCreateOnlineRoom();
     }
   }, [pendingFriendInvite, activeVariant?.id, phase, waitingRoomCode, autoMatchedRoom]);
+
+  useEffect(() => {
+    if (phase === 'lobby' && (matchmakingActive || waitingRoomCode)) {
+      setLobbyOpenSections((prev) => (prev.online ? prev : { ...prev, online: true }));
+    }
+  }, [phase, matchmakingActive, waitingRoomCode]);
 
   const copyFriendInvite = async (kind: 'code' | 'link', code: string) => {
     const text =
@@ -1888,7 +1910,14 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     executePlayerMove(matched);
   };
 
-  const canDragBoardSquare = (index: number): boolean => {
+  const boardHandlersRef = useRef({
+    canDrag: (_index: number): boolean => false,
+    onDrop: (_from: number, _to: number): void => {},
+    onContext: (): void => {},
+    onClick: (_index: number): void => {},
+  });
+
+  boardHandlersRef.current.canDrag = (index: number): boolean => {
     if (!gameState) return false;
     const piece = gameState.pieces[index];
     if (!piece) return false;
@@ -1907,7 +1936,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     return true;
   };
 
-  const handlePieceDrop = (from: number, to: number) => {
+  boardHandlersRef.current.onDrop = (from: number, to: number) => {
     if (!gameState || from === to) return;
 
     if (mode === 'analysis') {
@@ -1959,7 +1988,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     }
   };
 
-  const handleBoardContextMenu = () => {
+  boardHandlersRef.current.onContext = () => {
     setSelectedSquare(null);
     setSelectedDropPieceId(null);
     setPremoveSelectedSquare(null);
@@ -1968,7 +1997,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     }
   };
 
-  const handleBoardClick = (index: number) => {
+  boardHandlersRef.current.onClick = (index: number) => {
     if (!gameState) return;
 
     if (mode === 'analysis') {
@@ -2088,6 +2117,23 @@ export const GamePlay: React.FC<GamePlayProps> = ({
       setSelectedSquare(null);
     }
   };
+
+  const canDragBoardSquare = useCallback(
+    (index: number) => boardHandlersRef.current.canDrag(index),
+    []
+  );
+  const handlePieceDrop = useCallback(
+    (from: number, to: number) => boardHandlersRef.current.onDrop(from, to),
+    []
+  );
+  const handleBoardContextMenu = useCallback(
+    () => boardHandlersRef.current.onContext(),
+    []
+  );
+  const handleBoardClick = useCallback(
+    (index: number) => boardHandlersRef.current.onClick(index),
+    []
+  );
 
   const confirmResign = () => {
     if (!gameState || gameState.winner) return;
@@ -2212,13 +2258,59 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     for (const [idxStr, p] of Object.entries(gameState.pieces)) {
       if (
         gameState.inCheckSides.includes(p.side) &&
-        (p.pieceId === 'builtin:K' || customPieces.find((c) => c.id === p.pieceId)?.moves?.king)
+        isKingPiece(p.pieceId, gameState.customPieceMap)
       ) {
         arr.push(Number(idxStr));
       }
     }
     return arr;
-  }, [gameState, customPieces]);
+  }, [gameState]);
+
+  const boardCustomPieces = useMemo(
+    () => [...customPieces, ...(gameState?.variant.customPieceDefs || [])],
+    [customPieces, gameState?.variant.customPieceDefs]
+  );
+
+  const boardOpponentTheme = useMemo(
+    () => (mode === 'online' && settings.showOpponentTheme ? onlineOpponent?.theme || null : null),
+    [mode, settings.showOpponentTheme, onlineOpponent?.theme]
+  );
+
+  const boardLegalTargets = useMemo(
+    () => [
+      ...legalMovesForSelected
+        .filter((m) => !m.isPower && m.captureIndex === undefined)
+        .map((m) => m.to),
+      ...legalDropMovesForSelected.map((m) => m.to),
+    ],
+    [legalMovesForSelected, legalDropMovesForSelected]
+  );
+
+  const boardCaptureTargets = useMemo(
+    () =>
+      legalMovesForSelected
+        .filter((m) => m.captureIndex !== undefined)
+        .map((m) => m.to),
+    [legalMovesForSelected]
+  );
+
+  const boardPowerTargets = useMemo(
+    () => legalMovesForSelected.filter((m) => m.isPower).map((m) => m.to),
+    [legalMovesForSelected]
+  );
+
+  const boardGoldEffects = useMemo(
+    () => ({
+      goldLastMove: isGoldEffectActive(profile, 'gold_last_move'),
+      captureSparks: isGoldEffectActive(profile, 'capture_sparks'),
+      checkPulse: isGoldEffectActive(profile, 'check_pulse'),
+      powerShimmer: isGoldEffectActive(profile, 'power_shimmer'),
+      victoryCrownFrame: isGoldEffectActive(profile, 'victory_crown_frame'),
+      boardGoldSheen: isGoldEffectActive(profile, 'board_gold_sheen'),
+      turnAura: isGoldEffectActive(profile, 'turn_aura'),
+    }),
+    [profile]
+  );
 
   if (!activeVariant) {
     return (
@@ -2622,6 +2714,99 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     );
   };
 
+  const totalCapturedCount = useMemo(() => {
+    if (!gameState?.capturedPieces) return 0;
+    return gameState.activeSides.reduce(
+      (sum, s) => sum + (gameState.capturedPieces[s]?.length || 0),
+      0
+    );
+  }, [gameState]);
+
+  const renderCapturedPiecesPanel = (darkModal = false) => {
+    if (!gameState) return null;
+    const sidesWithCaptures = gameState.activeSides.filter(
+      (s) => (gameState.capturedPieces?.[s]?.length || 0) > 0
+    );
+    if (sidesWithCaptures.length === 0) {
+      return (
+        <p className={`text-xs ${darkModal ? 'text-slate-400' : 'text-slate-500 dark:text-slate-400'}`}>
+          Aucune pièce mangée pour le moment.
+        </p>
+      );
+    }
+    return (
+      <div className="space-y-3">
+        {sidesWithCaptures.map((capturerSide) => {
+          const list = gameState.capturedPieces?.[capturerSide] || [];
+          const grouped: { pieceId: string; victimSide: PlayerSide; count: number }[] = [];
+          for (const entry of list) {
+            const existing = grouped.find(
+              (g) => g.pieceId === entry.pieceId && g.victimSide === entry.victimSide
+            );
+            if (existing) existing.count += 1;
+            else grouped.push({ pieceId: entry.pieceId, victimSide: entry.victimSide, count: 1 });
+          }
+          return (
+            <div
+              key={capturerSide}
+              className={`rounded-xl border p-3 space-y-2 ${
+                darkModal
+                  ? 'border-slate-700 bg-[#0d131d]'
+                  : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0f151f]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+                <span className="inline-flex items-center gap-2 text-slate-800 dark:text-slate-200">
+                  <span className={`w-2.5 h-2.5 rounded-full border ${SIDE_SWATCH[capturerSide]}`} />
+                  Prises par {SIDE_LABELS[capturerSide]}
+                </span>
+                <span className="font-mono-num text-slate-500 dark:text-slate-400">
+                  {list.length}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {grouped.map((g) => {
+                  const cDef = gameState.customPieceMap[g.pieceId];
+                  const pieceName = getPieceName(g.pieceId, gameState.customPieceMap);
+                  return (
+                    <div
+                      key={`${g.pieceId}_${g.victimSide}`}
+                      className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border ${
+                        darkModal
+                          ? 'border-slate-700 bg-[#151c27]'
+                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#151c27]'
+                      }`}
+                      title={`${pieceName} (${SIDE_LABELS[g.victimSide]})`}
+                    >
+                      <ChessPieceArtwork
+                        pieceId={g.pieceId}
+                        symbol={cDef?.symbol}
+                        side={g.victimSide}
+                        texture={cDef?.texture || settings.pieceTexture}
+                        lightColor={cDef?.light || settings.pieceLight}
+                        darkColor={cDef?.dark || settings.pieceDark}
+                        mode="board"
+                        className="w-6 h-6"
+                      />
+                      <span className="text-[11px] font-medium text-slate-700 dark:text-slate-200">
+                        {pieceName}
+                      </span>
+                      {g.count > 1 && (
+                        <span className="text-[11px] font-mono-num font-bold text-sky-400">
+                          ×{g.count}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
   const renderPromotionOverlay = () => {
     if (!pendingPromotion || !gameState || gameState.winner) return null;
     const allCustomMap = gameState.customPieceMap;
@@ -2713,7 +2898,14 @@ export const GamePlay: React.FC<GamePlayProps> = ({
             </p>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] p-5 space-y-4">
+          <CollapsibleSection
+            title="Variante, couleur & règles"
+            subtitle={`${activeVariant.name} · ${lobbyCompetitive ? 'Compétitif (ÉOL)' : 'Amical'}`}
+            badge={`${activeVariant.board.rows}×${activeVariant.board.cols} · ${activeVariant.players}J`}
+            icon={<Info size={18} className="text-sky-400" />}
+            lockedOpen
+            bodyClassName="p-5 border-t border-slate-200 dark:border-slate-800 space-y-4"
+          >
             <label className="block space-y-1.5">
               <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
                 Variante sélectionnée
@@ -2780,24 +2972,20 @@ export const GamePlay: React.FC<GamePlayProps> = ({
               customPieces={customPieces}
               showEolPreview
             />
-          </div>
+          </CollapsibleSection>
 
           {/* 4 cartes de modes de jeu */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="space-y-3">
             {/* 1. Contre IA */}
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] p-5 flex flex-col justify-between space-y-3">
+            <CollapsibleSection
+              title="Jouer contre une IA"
+              subtitle={`Niveau ${aiLevel} sélectionné · Recommandé : Niv.${recommendedAiLevel}`}
+              badge={`ÉOL ${profile.eol}`}
+              icon={<Bot size={18} className="text-sky-400" />}
+              lockedOpen
+              bodyClassName="p-5 border-t border-slate-200 dark:border-slate-800 space-y-3"
+            >
               <div className="space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    <Bot className="w-5 h-5 text-sky-400" />
-                    <h2 className="font-semibold text-slate-900 dark:text-slate-100">
-                      Jouer contre une IA
-                    </h2>
-                  </div>
-                  <span className="text-[11px] font-mono-num font-semibold text-sky-400">
-                    Votre ÉOL : {profile.eol}
-                  </span>
-                </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   L’IA la plus proche de votre niveau ({recommendedAiMeta.label}, ~{recommendedAiMeta.approxEol} ÉOL) est présélectionnée. Ouvertures variées et rythme humain.
                 </p>
@@ -2900,17 +3088,18 @@ export const GamePlay: React.FC<GamePlayProps> = ({
                   ? `Affronter l’IA Niv.${aiLevel} (ÉOL −50 %)`
                   : `Affronter l’IA Niv.${aiLevel} (amical)`}
               </button>
-            </div>
+            </CollapsibleSection>
 
             {/* 2. Contre un autre humain (local) */}
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] p-5 flex flex-col justify-between space-y-3">
+            <CollapsibleSection
+              title="Jouer contre un autre humain (local)"
+              subtitle={`Face à face sur cet appareil (2 à ${activeVariant.players} joueurs)`}
+              icon={<Users size={18} className="text-emerald-400" />}
+              open={Boolean(lobbyOpenSections.local)}
+              onToggle={() => toggleLobbySection('local')}
+              bodyClassName="p-5 border-t border-slate-200 dark:border-slate-800 space-y-3"
+            >
               <div className="space-y-3">
-                <div className="flex items-center gap-2.5">
-                  <Users className="w-5 h-5 text-emerald-400" />
-                  <h2 className="font-semibold text-slate-900 dark:text-slate-100">
-                    Jouer contre un autre humain (local)
-                  </h2>
-                </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   Partie en face à face sur cet appareil pour 2 à {activeVariant.players} joueurs, avec votre choix de couleur, bouton Annuler et horloges.
                 </p>
@@ -2984,16 +3173,22 @@ export const GamePlay: React.FC<GamePlayProps> = ({
                   ? 'Lancer partie locale (ÉOL −50 %)'
                   : 'Lancer partie locale (amicale)'}
               </button>
-            </div>
+            </CollapsibleSection>
 
             {/* 3. En ligne */}
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] p-5 space-y-3.5">
-              <div className="flex items-center gap-2.5">
-                <Globe className="w-5 h-5 text-violet-400" />
-                <h2 className="font-semibold text-slate-900 dark:text-slate-100">
-                  Jouer en ligne (Matchmaking ou Ami)
-                </h2>
-              </div>
+            <CollapsibleSection
+              title="Jouer en ligne (Matchmaking ou Ami)"
+              subtitle={
+                waitingRoomCode
+                  ? `Salle ${waitingRoomCode} active`
+                  : matchmakingActive
+                    ? 'Recherche en cours…'
+                    : 'Matchmaking rapide ou salle privée avec code'
+              }
+              icon={<Globe size={18} className="text-violet-400" />}
+              lockedOpen
+              bodyClassName="p-5 border-t border-slate-200 dark:border-slate-800 space-y-3.5"
+            >
 
               {matchmakingActive ? (
                 <div className="p-3.5 rounded-xl bg-sky-500/10 border border-sky-500/35 space-y-2.5">
@@ -3162,21 +3357,20 @@ export const GamePlay: React.FC<GamePlayProps> = ({
                   </div>
                 )}
               </div>
-            </div>
+            </CollapsibleSection>
 
             {/* 4. Analyse libre */}
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] p-5 flex flex-col justify-between space-y-3">
-              <div className="space-y-2">
-                <div className="flex items-center gap-2.5">
-                  <Wand2 className="w-5 h-5 text-amber-400" />
-                  <h2 className="font-semibold text-slate-900 dark:text-slate-100">
-                    Analyse libre
-                  </h2>
-                </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Déplacez librement les pièces et testez des positions sans adversaire ni contrainte de tour.
-                </p>
-              </div>
+            <CollapsibleSection
+              title="Analyse libre"
+              subtitle="Déplacez librement les pièces et testez vos positions"
+              icon={<Wand2 size={18} className="text-amber-400" />}
+              open={Boolean(lobbyOpenSections.analysis)}
+              onToggle={() => toggleLobbySection('analysis')}
+              bodyClassName="p-5 border-t border-slate-200 dark:border-slate-800 space-y-3"
+            >
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Déplacez librement les pièces et testez des positions sans adversaire ni contrainte de tour.
+              </p>
               <button
                 type="button"
                 onClick={() => startGame('analysis')}
@@ -3184,7 +3378,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
               >
                 Ouvrir l’analyse libre
               </button>
-            </div>
+            </CollapsibleSection>
           </div>
         </div>
       )}
@@ -3219,6 +3413,14 @@ export const GamePlay: React.FC<GamePlayProps> = ({
               >
                 <Info className="w-3.5 h-3.5 text-sky-400" />
                 <span>Règles</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowCapturedPieces(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-700 bg-[#0d131d] text-xs min-h-[36px] whitespace-nowrap"
+              >
+                <Layers className="w-3.5 h-3.5 text-amber-400" />
+                <span>Pièces{totalCapturedCount > 0 ? ` (${totalCapturedCount})` : ''}</span>
               </button>
               {mode !== 'analysis' && phase === 'playing' && (
                 <>
@@ -3290,27 +3492,23 @@ export const GamePlay: React.FC<GamePlayProps> = ({
               <ChessBoard
                 board={gameState.board}
                 pieces={gameState.pieces}
-                customPieces={[...customPieces, ...(gameState.variant.customPieceDefs || [])]}
+                customPieces={boardCustomPieces}
                 settings={settings}
-                opponentThemeOverride={
-                  mode === 'online' && settings.showOpponentTheme ? onlineOpponent?.theme : null
-                }
+                opponentThemeOverride={boardOpponentTheme}
                 selectedSquare={isMyTurn ? selectedSquare : premoveSelectedSquare}
-                legalTargets={[
-                  ...legalMovesForSelected
-                    .filter((m) => !m.isPower && m.captureIndex === undefined)
-                    .map((m) => m.to),
-                  ...legalDropMovesForSelected.map((m) => m.to),
-                ]}
-                captureTargets={legalMovesForSelected
-                  .filter((m) => m.captureIndex !== undefined)
-                  .map((m) => m.to)}
-                powerTargets={legalMovesForSelected.filter((m) => m.isPower).map((m) => m.to)}
+                legalTargets={boardLegalTargets}
+                captureTargets={boardCaptureTargets}
+                powerTargets={boardPowerTargets}
                 premoveTargets={premoveTargetsForSelected}
                 premoveSquares={queuedPremove}
                 lastMove={gameState.lastMove}
                 inCheckSquares={inCheckSquares}
                 viewerSide={mode === 'analysis' ? null : effectiveMySide}
+                flipBoard={
+                  mode === 'analysis'
+                    ? false
+                    : getForwardDirection(gameState, effectiveMySide)[0] === 1
+                }
                 fullscreen
                 isMyTurnHighlight={isMyTurn}
                 gameWon={
@@ -3318,15 +3516,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
                   Boolean(gameState.winner && gameState.winner !== 'draw') &&
                   areSidesAllied(gameState.compiledRules, gameState.winner as PlayerSide, effectiveMySide)
                 }
-                goldEffects={{
-                  goldLastMove: isGoldEffectActive(profile, 'gold_last_move'),
-                  captureSparks: isGoldEffectActive(profile, 'capture_sparks'),
-                  checkPulse: isGoldEffectActive(profile, 'check_pulse'),
-                  powerShimmer: isGoldEffectActive(profile, 'power_shimmer'),
-                  victoryCrownFrame: isGoldEffectActive(profile, 'victory_crown_frame'),
-                  boardGoldSheen: isGoldEffectActive(profile, 'board_gold_sheen'),
-                  turnAura: isGoldEffectActive(profile, 'turn_aura'),
-                }}
+                goldEffects={boardGoldEffects}
                 canDragSquare={canDragBoardSquare}
                 onPieceDrop={handlePieceDrop}
                 onBoardContextMenu={handleBoardContextMenu}
@@ -3483,42 +3673,30 @@ export const GamePlay: React.FC<GamePlayProps> = ({
               <ChessBoard
                 board={gameState.board}
                 pieces={gameState.pieces}
-                customPieces={[...customPieces, ...(gameState.variant.customPieceDefs || [])]}
+                customPieces={boardCustomPieces}
                 settings={settings}
-                opponentThemeOverride={
-                  mode === 'online' && settings.showOpponentTheme ? onlineOpponent?.theme : null
-                }
+                opponentThemeOverride={boardOpponentTheme}
                 selectedSquare={isMyTurn ? selectedSquare : premoveSelectedSquare}
-                legalTargets={[
-                  ...legalMovesForSelected
-                    .filter((m) => !m.isPower && m.captureIndex === undefined)
-                    .map((m) => m.to),
-                  ...legalDropMovesForSelected.map((m) => m.to),
-                ]}
-                captureTargets={legalMovesForSelected
-                  .filter((m) => m.captureIndex !== undefined)
-                  .map((m) => m.to)}
-                powerTargets={legalMovesForSelected.filter((m) => m.isPower).map((m) => m.to)}
+                legalTargets={boardLegalTargets}
+                captureTargets={boardCaptureTargets}
+                powerTargets={boardPowerTargets}
                 premoveTargets={premoveTargetsForSelected}
                 premoveSquares={queuedPremove}
                 lastMove={gameState.lastMove}
                 inCheckSquares={inCheckSquares}
                 viewerSide={mode === 'analysis' ? null : effectiveMySide}
+                flipBoard={
+                  mode === 'analysis'
+                    ? false
+                    : getForwardDirection(gameState, effectiveMySide)[0] === 1
+                }
                 isMyTurnHighlight={isMyTurn}
                 gameWon={
                   phase === 'ended' &&
                   Boolean(gameState.winner && gameState.winner !== 'draw') &&
                   areSidesAllied(gameState.compiledRules, gameState.winner as PlayerSide, effectiveMySide)
                 }
-                goldEffects={{
-                  goldLastMove: isGoldEffectActive(profile, 'gold_last_move'),
-                  captureSparks: isGoldEffectActive(profile, 'capture_sparks'),
-                  checkPulse: isGoldEffectActive(profile, 'check_pulse'),
-                  powerShimmer: isGoldEffectActive(profile, 'power_shimmer'),
-                  victoryCrownFrame: isGoldEffectActive(profile, 'victory_crown_frame'),
-                  boardGoldSheen: isGoldEffectActive(profile, 'board_gold_sheen'),
-                  turnAura: isGoldEffectActive(profile, 'turn_aura'),
-                }}
+                goldEffects={boardGoldEffects}
                 canDragSquare={canDragBoardSquare}
                 onPieceDrop={handlePieceDrop}
                 onBoardContextMenu={handleBoardContextMenu}
@@ -3733,10 +3911,22 @@ export const GamePlay: React.FC<GamePlayProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowRulesModal((v) => !v)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-sm min-h-[44px]"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-sm min-h-[44px] whitespace-nowrap"
                 >
                   <Info className="w-4 h-4 text-sky-400" />
                   <span>Règles</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowCapturedPieces((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-sm min-h-[44px] whitespace-nowrap transition-colors ${
+                    showCapturedPieces
+                      ? 'border-amber-400 bg-amber-500/15 text-amber-500 dark:text-amber-300'
+                      : 'border-slate-300 dark:border-slate-700'
+                  }`}
+                >
+                  <Layers className="w-4 h-4 text-amber-400" />
+                  <span>Pièces{totalCapturedCount > 0 ? ` (${totalCapturedCount})` : ''}</span>
                 </button>
 
                 {(mode === 'ai' || mode === 'local') && phase === 'playing' && (
@@ -3744,7 +3934,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
                     type="button"
                     onClick={handleUndo}
                     disabled={!canUndo}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-sm min-h-[44px] disabled:opacity-40"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-sm min-h-[44px] disabled:opacity-40 whitespace-nowrap"
                   >
                     <Undo2 className="w-4 h-4 text-sky-400" />
                     <span>Annuler</span>
@@ -3756,7 +3946,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
                     <button
                       type="button"
                       onClick={handleOfferDraw}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-sm min-h-[44px]"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-sm min-h-[44px] whitespace-nowrap"
                     >
                       <Handshake className="w-4 h-4 text-amber-400" />
                       <span>Proposer la nulle</span>
@@ -3764,7 +3954,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowResignConfirm(true)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-400 text-sm min-h-[44px]"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-400 text-sm min-h-[44px] whitespace-nowrap"
                     >
                       <Flag className="w-4 h-4" />
                       <span>Abandonner</span>
@@ -3776,18 +3966,29 @@ export const GamePlay: React.FC<GamePlayProps> = ({
                   type="button"
                   onClick={() => {
                     setIsFullscreen(false);
+                    setShowRulesModal(false);
+                    setShowCapturedPieces(false);
                     setPhase('lobby');
                     if (mode !== 'online') {
                       clearActiveOnlineSession();
                     }
                     onClearOnlineRoom?.();
                   }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-sm ml-auto min-h-[44px]"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-sm ml-auto min-h-[44px] whitespace-nowrap"
                 >
                   <Play className="w-4 h-4" />
                   <span>Menu jeu</span>
                 </button>
               </div>
+
+              {showCapturedPieces && (
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                  <div className="text-xs font-bold uppercase tracking-wider text-amber-500 dark:text-amber-400">
+                    Pièces mangées
+                  </div>
+                  {renderCapturedPiecesPanel(false)}
+                </div>
+              )}
 
               {showRulesModal && (
                 <div className="pt-3 border-t border-slate-200 dark:border-slate-800">
@@ -3924,6 +4125,26 @@ export const GamePlay: React.FC<GamePlayProps> = ({
                 </div>
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modale Pièces mangées en mode Grand écran */}
+      {isFullscreen && showCapturedPieces && gameState && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+          <div className="w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-2xl border border-slate-700 bg-[#151c27] p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold text-slate-50">Pièces mangées</h3>
+              <button
+                type="button"
+                onClick={() => setShowCapturedPieces(false)}
+                className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+                aria-label="Fermer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {renderCapturedPiecesPanel(true)}
           </div>
         </div>
       )}

@@ -63,6 +63,11 @@ export interface LegalMove {
   description?: string;
 }
 
+export interface CapturedPieceEntry {
+  pieceId: string;
+  victimSide: PlayerSide;
+}
+
 export interface GameState {
   variant: Variant;
   board: BoardConfig;
@@ -79,6 +84,7 @@ export interface GameState {
   capturesCount: Record<PlayerSide, number>;
   checksDelivered: Record<PlayerSide, number>;
   capturedReserve: Record<PlayerSide, string[]>;
+  capturedPieces: Record<PlayerSide, CapturedPieceEntry[]>;
   lastMove: { from: number; to: number; description?: string } | null;
   moveHistory: string[];
   winner: PlayerSide | 'draw' | null;
@@ -283,6 +289,14 @@ export function createInitialGameState(
       green: [],
       gold: [],
     },
+    capturedPieces: {
+      white: [],
+      black: [],
+      red: [],
+      blue: [],
+      green: [],
+      gold: [],
+    },
     lastMove: null,
     moveHistory: [],
     winner: null,
@@ -318,6 +332,14 @@ export function cloneGameState(state: GameState): GameState {
       blue: [...(state.capturedReserve?.blue || [])],
       green: [...(state.capturedReserve?.green || [])],
       gold: [...(state.capturedReserve?.gold || [])],
+    },
+    capturedPieces: {
+      white: (state.capturedPieces?.white || []).map((c) => ({ ...c })),
+      black: (state.capturedPieces?.black || []).map((c) => ({ ...c })),
+      red: (state.capturedPieces?.red || []).map((c) => ({ ...c })),
+      blue: (state.capturedPieces?.blue || []).map((c) => ({ ...c })),
+      green: (state.capturedPieces?.green || []).map((c) => ({ ...c })),
+      gold: (state.capturedPieces?.gold || []).map((c) => ({ ...c })),
     },
     moveHistory: [...state.moveHistory],
     inCheckSides: [...state.inCheckSides],
@@ -531,28 +553,89 @@ export function inferSideForwardDirections(
     return { r: sum.r / pts.length, c: sum.c / pts.length };
   };
 
-  for (const side of presentSides) {
-    const bucket = bySide[side]!;
+  const countForwardPlayableRoom = (
+    pts: { r: number; c: number }[],
+    fdr: number,
+    fdc: number
+  ): { movableCount: number; avgRoom: number } => {
+    if (pts.length === 0) return { movableCount: 0, avgRoom: 0 };
+    const maxScan = Math.max(rows, cols);
+    let movableCount = 0;
+    let totalRoom = 0;
+    for (const p of pts) {
+      let room = 0;
+      for (let step = 1; step <= maxScan; step++) {
+        const nr = p.r + fdr * step;
+        const nc = p.c + fdc * step;
+        if (nr < 0 || nr >= rows || nc < 0 || nc >= cols) break;
+        const sq = nr * cols + nc;
+        if (board.cells?.[sq] === 0 || board.blocked?.includes(sq)) break;
+        room++;
+      }
+      if (room > 0) movableCount++;
+      totalRoom += room;
+    }
+    return { movableCount, avgRoom: totalRoom / pts.length };
+  };
 
-    // Indice 1 : position des pions par rapport à l'arrière-garde du même camp
+  const centerR = (rows - 1) / 2;
+  const centerC = (cols - 1) / 2;
+  const halfR = Math.max(0.5, centerR);
+  const halfC = Math.max(0.5, centerC);
+  const CARDINAL_DIRS: [number, number][] = [
+    [-1, 0],
+    [1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+
+  for (const side of presentSides) {
+    // Priorité 1 : règle textuelle explicite de sens pour ce camp ou son équipe
+    const explicitDir = compiledRules?.sideDirectionOverrides?.[side];
+    if (explicitDir) {
+      result[side] = [explicitDir[0], explicitDir[1]];
+      continue;
+    }
+
+    const bucket = bySide[side]!;
+    const orientTargets = bucket.pawns.length > 0 ? bucket.pawns : bucket.all;
+
+    // Priorité 2 : position des pions par rapport à l'arrière-garde du même camp (vérifiée non bloquée face au bord)
     if (bucket.pawns.length > 0 && bucket.back.length > 0) {
       const pMean = mean(bucket.pawns);
       const bMean = mean(bucket.back);
       const dr = pMean.r - bMean.r;
       const dc = pMean.c - bMean.c;
       if (Math.abs(dr) >= 0.35 || Math.abs(dc) >= 0.35) {
-        if (Math.abs(dr) >= Math.abs(dc)) {
-          result[side] = [dr >= 0 ? 1 : -1, 0];
-        } else {
-          result[side] = [0, dc >= 0 ? 1 : -1];
+        const candidate: [number, number] =
+          Math.abs(dr) >= Math.abs(dc)
+            ? [dr >= 0 ? 1 : -1, 0]
+            : [0, dc >= 0 ? 1 : -1];
+        const roomCheck = countForwardPlayableRoom(orientTargets, candidate[0], candidate[1]);
+        if (roomCheck.movableCount > 0) {
+          result[side] = candidate;
+          continue;
         }
-        continue;
       }
     }
 
-    // Indice 2 : direction vers le barycentre des camps adverses (si >= 2 camps présents)
+    // Priorité 3 : évaluation multi-critères pour 2 à 6 joueurs et équipes (espace jouable devant, axe de formation, bord le plus proche, adversaires)
+    const ownMean = mean(bucket.all);
+    let minR = rows;
+    let maxR = -1;
+    let minC = cols;
+    let maxC = -1;
+    for (const p of bucket.all) {
+      if (p.r < minR) minR = p.r;
+      if (p.r > maxR) maxR = p.r;
+      if (p.c < minC) minC = p.c;
+      if (p.c > maxC) maxC = p.c;
+    }
+    const spanR = Math.max(0, maxR - minR);
+    const spanC = Math.max(0, maxC - minC);
+
+    const enemyPts: { r: number; c: number }[] = [];
     if (presentSides.length >= 2) {
-      const enemyPts: { r: number; c: number }[] = [];
       for (const other of presentSides) {
         if (other === side) continue;
         if (compiledRules && areSidesAllied(compiledRules, side, other)) continue;
@@ -563,29 +646,81 @@ export function inferSideForwardDirections(
           if (other !== side) enemyPts.push(...bySide[other]!.all);
         }
       }
-      if (enemyPts.length > 0) {
-        const ownMean = mean(bucket.all);
-        const enemyMean = mean(enemyPts);
-        const dr = enemyMean.r - ownMean.r;
-        const dc = enemyMean.c - ownMean.c;
-        if (Math.abs(dr) >= 0.25 || Math.abs(dc) >= 0.25) {
-          if (Math.abs(Math.abs(dr) - Math.abs(dc)) < 0.35) {
-            // Départage selon la proximité du bord du camp (pousser vers l'intérieur)
-            const edgeBiasR = Math.min(ownMean.r, rows - 1 - ownMean.r);
-            const edgeBiasC = Math.min(ownMean.c, cols - 1 - ownMean.c);
-            if (edgeBiasR <= edgeBiasC) {
-              result[side] = [dr >= 0 ? 1 : -1, 0];
-            } else {
-              result[side] = [0, dc >= 0 ? 1 : -1];
-            }
-          } else if (Math.abs(dr) >= Math.abs(dc)) {
-            result[side] = [dr >= 0 ? 1 : -1, 0];
-          } else {
-            result[side] = [0, dc >= 0 ? 1 : -1];
-          }
+    }
+
+    const enemyMean = enemyPts.length > 0 ? mean(enemyPts) : null;
+    const teamPts: { r: number; c: number }[] = [...bucket.all];
+    if (compiledRules) {
+      for (const ally of getTeamSides(compiledRules, side)) {
+        if (ally !== side && bySide[ally]) {
+          teamPts.push(...bySide[ally]!.all);
         }
       }
     }
+    const hasAlliesOnBoard = teamPts.length > bucket.all.length;
+    const teamMean = hasAlliesOnBoard ? mean(teamPts) : ownMean;
+
+    const enemyVec = enemyMean
+      ? {
+          dr: enemyMean.r - ownMean.r,
+          dc: enemyMean.c - ownMean.c,
+          len: Math.hypot(enemyMean.r - ownMean.r, enemyMean.c - ownMean.c) || 1,
+        }
+      : null;
+    const teamVec =
+      enemyMean && hasAlliesOnBoard
+        ? {
+            dr: enemyMean.r - teamMean.r,
+            dc: enemyMean.c - teamMean.c,
+            len: Math.hypot(enemyMean.r - teamMean.r, enemyMean.c - teamMean.c) || 1,
+          }
+        : null;
+
+    let bestDir: [number, number] = [...result[side]] as [number, number];
+    let bestScore = -Infinity;
+
+    for (const [fdr, fdc] of CARDINAL_DIRS) {
+      const { movableCount, avgRoom } = countForwardPlayableRoom(orientTargets, fdr, fdc);
+      const movableRatio = movableCount / Math.max(1, orientTargets.length);
+
+      let score = 0;
+      // Empêcher qu'une armée ou ses pions regardent droit dans un mur/bord sans case devant
+      if (movableCount === 0) {
+        score -= 10000;
+      } else {
+        score += movableRatio * 75 + avgRoom * 5.5;
+      }
+
+      // Orientation vers l'intérieur du plateau (éloignement du bord le plus proche)
+      const inwardNorm =
+        ((centerR - ownMean.r) / halfR) * fdr + ((centerC - ownMean.c) / halfC) * fdc;
+      score += inwardNorm * 36;
+
+      // Axe naturel de la formation : une ligne horizontale avance verticalement, une colonne verticale avance horizontalement
+      const spanNorm = (spanC - spanR) / Math.max(rows, cols, 1);
+      score += spanNorm * (Math.abs(fdr) - Math.abs(fdc)) * 28;
+
+      // Opposition aux ennemis (camp individuel + équipe)
+      if (enemyVec) {
+        score += ((enemyVec.dr * fdr + enemyVec.dc * fdc) / enemyVec.len) * 24;
+      }
+      if (teamVec) {
+        score += ((teamVec.dr * fdr + teamVec.dc * fdc) / teamVec.len) * 14;
+      }
+
+      // Légère préférence pour la direction par défaut de cette couleur à égalité parfaite
+      const defDir = DEFAULT_FORWARD_DIRECTIONS[side];
+      if (defDir[0] === fdr && defDir[1] === fdc) {
+        score += 0.5;
+      }
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestDir = [fdr, fdc];
+      }
+    }
+
+    result[side] = bestDir;
   }
 
   return result;
@@ -1283,10 +1418,9 @@ function getPseudoMovesForPiece(
             cRook += dir;
           }
           if (pathClear && foundRook !== null && Math.abs(foundRook - c0) >= 2) {
-            const dist = Math.abs(foundRook - c0);
-            const kingStep = dist >= 3 ? 2 : 1;
+            const kingStep = 2;
             const kingToCol = c0 + dir * kingStep;
-            const rookToCol = kingToCol - dir;
+            const rookToCol = c0 + dir;
             const kingToSq = r0 * cols + kingToCol;
             const rookToSq = r0 * cols + rookToCol;
             const rookSq = r0 * cols + foundRook;
@@ -1339,10 +1473,9 @@ function getPseudoMovesForPiece(
             rRook += dir;
           }
           if (pathClear && foundRook !== null && Math.abs(foundRook - r0) >= 2) {
-            const dist = Math.abs(foundRook - r0);
-            const kingStep = dist >= 3 ? 2 : 1;
+            const kingStep = 2;
             const kingToRow = r0 + dir * kingStep;
-            const rookToRow = kingToRow - dir;
+            const rookToRow = r0 + dir;
             const kingToSq = kingToRow * cols + c0;
             const rookToSq = rookToRow * cols + c0;
             const rookSq = foundRook * cols + c0;
@@ -2091,12 +2224,13 @@ function applyMoveRaw(prevState: GameState, move: LegalMove): GameState {
     return state;
   }
 
-  // Handle Shield absorption on capture
+  // Handle Shield absorption on capture (never treat own castling rook as capture)
   const victimIdx = move.captureIndex ?? move.to;
   const victim = state.pieces[victimIdx];
   const victimIsAllied = victim ? areSidesAllied(rules, moving.side, victim.side) : false;
   const isCaptureTarget = Boolean(
-    victim &&
+    !move.isCastle &&
+      victim &&
       (!victimIsAllied ||
         (victim.side === moving.side ? rules.allowFriendlyCapture : rules.allowTeammateCapture))
   );
@@ -2128,15 +2262,35 @@ function applyMoveRaw(prevState: GameState, move: LegalMove): GameState {
     }
   }
 
+  if (!state.capturedPieces) {
+    state.capturedPieces = {
+      white: [],
+      black: [],
+      red: [],
+      blue: [],
+      green: [],
+      gold: [],
+    };
+  }
+
   let capturedSuccessful = false;
   let capturedPieceIdForReserve: string | null = null;
   if (move.isEnPassant && prevEpVictim !== null && state.pieces[prevEpVictim]) {
-    capturedPieceIdForReserve = state.pieces[prevEpVictim].pieceId;
+    const epVictimPiece = state.pieces[prevEpVictim];
+    capturedPieceIdForReserve = epVictimPiece.pieceId;
+    state.capturedPieces[moving.side].push({
+      pieceId: epVictimPiece.pieceId,
+      victimSide: epVictimPiece.side,
+    });
     delete state.pieces[prevEpVictim];
     state.capturesCount[moving.side] += 1;
     capturedSuccessful = true;
   } else if (victim && isCaptureTarget) {
     capturedPieceIdForReserve = victim.pieceId;
+    state.capturedPieces[moving.side].push({
+      pieceId: victim.pieceId,
+      victimSide: victim.side,
+    });
     delete state.pieces[victimIdx];
     state.capturesCount[moving.side] += 1;
     capturedSuccessful = true;
@@ -2161,6 +2315,12 @@ function applyMoveRaw(prevState: GameState, move: LegalMove): GameState {
           const adjSq = nr * cols + nc;
           const adjP = state.pieces[adjSq];
           if (adjP && adjP.pieceId !== 'builtin:P') {
+            if (adjP.side !== moving.side) {
+              state.capturedPieces[moving.side].push({
+                pieceId: adjP.pieceId,
+                victimSide: adjP.side,
+              });
+            }
             delete state.pieces[adjSq];
           }
         }
@@ -2586,28 +2746,31 @@ export function applyMove(prevState: GameState, move: LegalMove): GameState {
       });
       if (allyWithMoves) {
         advanceToNextAliveSide();
-      } else if (remainingGroups.length > 2) {
-        for (const m of getTeamSides(rules, nextSide)) {
-          if (state.activeSides.includes(m) && !state.eliminatedSides.includes(m)) {
-            state.eliminatedSides.push(m);
-          }
-        }
-        const stillGroups = getRemainingTeamGroups(rules, state.activeSides, state.eliminatedSides);
-        if (stillGroups.length === 1) {
-          const winGroup = stillGroups[0];
-          state.winner = winGroup[0];
-          state.winningTeam = winGroup.length > 1 ? winGroup : null;
-          state.endReason =
-            winGroup.length > 1
-              ? `L’équipe ${formatTeamLabel(winGroup)} remporte la partie !`
-              : `${SIDE_LABELS[winGroup[0]]} remportent la partie !`;
-        } else {
-          advanceToNextAliveSide();
-        }
       } else {
-        state.winner = 'draw';
-        state.winningTeam = null;
-        state.endReason = 'Pat — Aucun coup légal disponible (match nul).';
+        const currentRemainingGroups = getRemainingTeamGroups(rules, state.activeSides, state.eliminatedSides);
+        if (currentRemainingGroups.length > 2) {
+          for (const m of getTeamSides(rules, nextSide)) {
+            if (state.activeSides.includes(m) && !state.eliminatedSides.includes(m)) {
+              state.eliminatedSides.push(m);
+            }
+          }
+          const stillGroups = getRemainingTeamGroups(rules, state.activeSides, state.eliminatedSides);
+          if (stillGroups.length === 1) {
+            const winGroup = stillGroups[0];
+            state.winner = winGroup[0];
+            state.winningTeam = winGroup.length > 1 ? winGroup : null;
+            state.endReason =
+              winGroup.length > 1
+                ? `L’équipe ${formatTeamLabel(winGroup)} remporte la partie !`
+                : `${SIDE_LABELS[winGroup[0]]} remportent la partie !`;
+          } else {
+            advanceToNextAliveSide();
+          }
+        } else {
+          state.winner = 'draw';
+          state.winningTeam = null;
+          state.endReason = 'Pat — Aucun coup légal disponible (match nul).';
+        }
       }
     }
   } else if (state.halfMoveClock >= 100) {

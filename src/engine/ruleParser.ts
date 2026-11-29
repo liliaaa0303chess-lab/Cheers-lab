@@ -81,6 +81,7 @@ export interface CompiledVariantRules {
   turnOrderSides: PlayerSide[];
   hasCustomTurnOrder: boolean;
   teams: PlayerSide[][];
+  sideDirectionOverrides: Partial<Record<PlayerSide, [number, number]>>;
   teamSharedElimination: boolean;
   allowTeammateCapture: boolean;
   allowPieceDrops: boolean;
@@ -765,7 +766,7 @@ function splitCompoundRuleClauses(text: string): string[] {
     .filter(Boolean);
 
   const verbDetector =
-    /(?:\bne\s+(?:peut|peuvent|mange|mangent|bouffe|bouffent|capture|capturent|prend|prennent|bouge|bougent|recule|reculent|saute|sautent|va|vont)|\bn'(?:a|ont)\s+(?:pas\s+)?le\s+droit|\ba\s+le\s+droit|\bont\s+le\s+droit|\binterdit|\bobligatoire|\bpas\s+de\b|\bsans\s+(?:roque|promotion|en\s+passant|double|echec)|\buniquement\b|\bseulement\b|\bgagne|\bvictoire|\bproteg|\binvulnerable|\bimmunise|\bportee\b|\bpeut\s+(?:sauter|reculer|bouger|manger|capturer)|\bpeuvent\s+(?:sauter|reculer|bouger|manger|capturer)|\brejoue|\bdevient|\bdeviennent|\bexplose|\bdetrui|\bimmobile|\bsont\s+immobiles|\bmange|\bcapture|\bbouge|\bse\s+deplace|\bsont\s+(?:en\s+)?equipe|\bsont\s+allies?|\bfont\s+equipe|\bjouent\s+ensemble|\bcontre\b|\bvs\.?\b)/;
+    /(?:\bne\s+(?:peut|peuvent|mange|mangent|bouffe|bouffent|capture|capturent|prend|prennent|bouge|bougent|recule|reculent|saute|sautent|va|vont)|\bn'(?:a|ont)\s+(?:pas\s+)?le\s+droit|\ba\s+le\s+droit|\bont\s+le\s+droit|\binterdit|\bobligatoire|\bpas\s+de\b|\bsans\s+(?:roque|promotion|en\s+passant|double|echec)|\buniquement\b|\bseulement\b|\bgagne|\bvictoire|\bproteg|\binvulnerable|\bimmunise|\bportee\b|\bpeut\s+(?:sauter|reculer|bouger|manger|capturer)|\bpeuvent\s+(?:sauter|reculer|bouger|manger|capturer)|\brejoue|\bdevient|\bdeviennent|\bexplose|\bdetrui|\bimmobile|\bsont\s+immobiles|\bmange|\bcapture|\bbouge|\bse\s+deplace|\bsont\s+(?:en\s+)?equipe|\bsont\s+allies?|\bfont\s+equipe|\bjouent\s+ensemble|\bcontre\b|\bvs\.?\b|\b(?:avancent?|avancer|vont|va|attaquent?|se\s+dirigent?|se\s+deplacent?|marchent?|poussent?|partent?|montent?|monter|descendent?|descendre)\s+(?:vers|en|a|au|de)\b|\b(?:montent|descendent)\b|\b(?:vers\s+(?:le\s+haut|le\s+bas|la\s+droite|la\s+gauche|le\s+nord|le\s+sud|l'est|l'ouest)|en\s+haut|en\s+bas|a\s+droite|a\s+gauche)\b)/;
 
   const out: string[] = [];
   for (const part of initial) {
@@ -913,6 +914,10 @@ export function compileVariantRules(
   const specialWinPieces = new Set<string>();
   let textSpecialEffectOverride: SpecialCellEffectType = 'none';
   let rawTeamGroups: PlayerSide[][] = [];
+  const teamByNumber = new Map<number, PlayerSide[]>();
+  const sideDirectionOverrides: Partial<Record<PlayerSide, [number, number]>> = {};
+  const pendingTeamDirections: { teamNum: number; dir: [number, number] }[] = [];
+  const pendingAllyDirectionSources: { side: PlayerSide; dir: [number, number] }[] = [];
   let teamSharedElimination = Boolean(rc.teamSharedElimination);
   let allowTeammateCapture = false;
   let allowPieceDrops = Boolean(rc.allowPieceDrops);
@@ -932,8 +937,11 @@ export function compileVariantRules(
         byNum.set(num, list);
       }
     }
-    for (const grp of byNum.values()) {
-      if (grp.length > 0) rawTeamGroups.push(grp);
+    for (const [num, grp] of Array.from(byNum.entries()).sort((a, b) => a[0] - b[0])) {
+      if (grp.length > 0) {
+        rawTeamGroups.push(grp);
+        teamByNumber.set(num, grp);
+      }
     }
   }
 
@@ -2510,6 +2518,7 @@ export function compileVariantRules(
     if (/\b(?:chacun\s+pour\s+soi|pas\s+d'equipes?|aucune\s+equipe|sans\s+equipes?)\b/.test(clean)) {
       sentenceMatched = true;
       rawTeamGroups = [];
+      teamByNumber.clear();
     } else if (
       /\b(?:equipes?|teams?|allies?|alliance|coequipiers?|font\s+equipe|en\s+equipe|jouent\s+ensemble|2\s*v\s*2|2\s+contre\s+2|3\s*v\s*3|3\s+contre\s+3|2\s*v\s*1|2\s+contre\s+1)\b/.test(
         clean
@@ -2545,6 +2554,15 @@ export function compileVariantRules(
           const sides = extractSideMentionsInOrder(chunk);
           if (sides.length >= 2) {
             rawTeamGroups.push(sides);
+            const tMatch = chunk.match(/\b(?:equipe|team|groupe)\s*(\d+|[a-c])\b/);
+            if (tMatch) {
+              const rawTok = tMatch[1];
+              const tNum =
+                rawTok === 'a' ? 1 : rawTok === 'b' ? 2 : rawTok === 'c' ? 3 : parseInt(rawTok, 10);
+              if (Number.isFinite(tNum) && tNum >= 1) {
+                teamByNumber.set(tNum, sides);
+              }
+            }
             parsedAnyTeamChunk = true;
           }
         }
@@ -2572,6 +2590,108 @@ export function compileVariantRules(
         } else if (/\b(?:partage\s+de\s+la\s+victoire|victoire\s+(?:en|d')\s*equipe)\b/.test(clean)) {
           sentenceMatched = true;
         }
+      }
+    }
+
+    // 12. Side & Team movement direction parsing ("les rouges avancent vers le bas", "l'équipe 1 monte vers le haut", etc.)
+    const parseCardinalDir = (seg: string): [number, number] | null => {
+      if (
+        /\b(?:vers\s+le\s+haut|en\s+haut|vers\s+haut|au\s+nord|vers\s+le\s+nord|du\s+bas\s+vers\s+le\s+haut)\b|\b(?:montent|monter|monte)\b/.test(
+          seg
+        )
+      ) {
+        return [-1, 0];
+      }
+      if (
+        /\b(?:vers\s+le\s+bas|en\s+bas|vers\s+bas|au\s+sud|vers\s+le\s+sud|du\s+haut\s+vers\s+le\s+bas)\b|\b(?:descendent|descendre|descend)\b/.test(
+          seg
+        )
+      ) {
+        return [1, 0];
+      }
+      if (
+        /\b(?:vers\s+la\s+droite|a\s+droite|vers\s+droite|a\s+l'est|vers\s+l'est|de\s+gauche\s+a\s+droite)\b/.test(
+          seg
+        )
+      ) {
+        return [0, 1];
+      }
+      if (
+        /\b(?:vers\s+la\s+gauche|a\s+gauche|vers\s+gauche|a\s+l'ouest|vers\s+l'ouest|de\s+droite\s+a\s+gauche)\b/.test(
+          seg
+        )
+      ) {
+        return [0, -1];
+      }
+      return null;
+    };
+
+    const dirMatchCheck = parseCardinalDir(mainClause);
+    if (
+      dirMatchCheck &&
+      !/\b(?:tourne|rotation|plateau|case\s+speciale|roi\s+de\s+la\s+colline)\b/.test(mainClause)
+    ) {
+      // Split on commas/semicolons first, and only split on "et" when the left side ALREADY specifies a cardinal direction
+      // so "les blancs et les rouges avancent vers le haut" keeps BOTH white & red together!
+      const rawCommaSegs = mainClause
+        .split(/\s*[,;]\s*/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const subSegs: string[] = [];
+      for (const cs of rawCommaSegs) {
+        const etParts = cs.split(/\s+\bet\b\s+/);
+        if (etParts.length <= 1) {
+          subSegs.push(cs);
+          continue;
+        }
+        let acc = etParts[0];
+        for (let idx = 1; idx < etParts.length; idx++) {
+          const nextPart = etParts[idx];
+          if (
+            parseCardinalDir(acc) &&
+            /\b(?:blanc|noir|rouge|bleu|vert|dore|jaune|or|equipe|team|groupe|allie)\b/.test(
+              nextPart
+            )
+          ) {
+            subSegs.push(acc.trim());
+            acc = nextPart;
+          } else {
+            acc = `${acc} et ${nextPart}`;
+          }
+        }
+        if (acc.trim()) subSegs.push(acc.trim());
+      }
+      const segmentsToInspect = subSegs.length > 1 ? subSegs : [mainClause];
+      let matchedDirClause = false;
+
+      for (const seg of segmentsToInspect) {
+        const segDir = parseCardinalDir(seg);
+        if (!segDir) continue;
+        const segSides = extractSideMentionsInOrder(seg);
+        const teamRefMatch = seg.match(/\b(?:equipe|team|groupe)\s*(\d+|[a-c])\b/);
+        const mentionsAllies = /\b(?:equipe|allies?|coequipiers?)\b/.test(seg);
+
+        if (segSides.length > 0) {
+          matchedDirClause = true;
+          for (const s of segSides) {
+            sideDirectionOverrides[s] = segDir;
+            if (mentionsAllies) {
+              pendingAllyDirectionSources.push({ side: s, dir: segDir });
+            }
+          }
+        } else if (teamRefMatch) {
+          const rawTok = teamRefMatch[1];
+          const teamNum =
+            rawTok === 'a' ? 1 : rawTok === 'b' ? 2 : rawTok === 'c' ? 3 : parseInt(rawTok, 10);
+          if (Number.isFinite(teamNum) && teamNum >= 1) {
+            matchedDirClause = true;
+            pendingTeamDirections.push({ teamNum, dir: segDir });
+          }
+        }
+      }
+
+      if (matchedDirClause) {
+        sentenceMatched = true;
       }
     }
 
@@ -2672,6 +2792,46 @@ export function compileVariantRules(
     allowTeammateCapture = false;
   }
 
+  for (const pt of pendingTeamDirections) {
+    const grp =
+      teamByNumber.get(pt.teamNum) || teams[pt.teamNum - 1] || normalizedTeams[pt.teamNum - 1];
+    if (grp) {
+      for (const s of grp) {
+        if (!sideDirectionOverrides[s]) {
+          sideDirectionOverrides[s] = pt.dir;
+        }
+      }
+    }
+  }
+  for (const pa of pendingAllyDirectionSources) {
+    const grp = getTeamSides({ teams }, pa.side);
+    for (const m of grp) {
+      if (!sideDirectionOverrides[m]) {
+        sideDirectionOverrides[m] = pa.dir;
+      }
+    }
+  }
+
+  const formatDirBadge = (d: [number, number]): string => {
+    if (d[0] === -1 && d[1] === 0) return 'vers le haut ↑';
+    if (d[0] === 1 && d[1] === 0) return 'vers le bas ↓';
+    if (d[0] === 0 && d[1] === 1) return 'vers la droite →';
+    if (d[0] === 0 && d[1] === -1) return 'vers la gauche ←';
+    return `[${d[0]}, ${d[1]}]`;
+  };
+  for (const [sideKey, dirVec] of Object.entries(sideDirectionOverrides) as [
+    PlayerSide,
+    [number, number],
+  ][]) {
+    if (dirVec) {
+      activeRules.push({
+        label: `Sens des ${SIDE_NOUNS_PLURAL[sideKey] || sideKey} : ${formatDirBadge(dirVec)}`,
+        source: 'text',
+        category: 'movement',
+      });
+    }
+  }
+
   const hasAnyCustomEnforcement =
     noBackwardAll ||
     noBackwardPieces.size > 0 ||
@@ -2736,6 +2896,7 @@ export function compileVariantRules(
     pieceEvolutionOnCaptures.length > 0 ||
     timedRules.length > 0 ||
     teams.length > 0 ||
+    Object.keys(sideDirectionOverrides).length > 0 ||
     unrecognizedSentences.length > 0;
 
   return {
@@ -2803,6 +2964,7 @@ export function compileVariantRules(
     turnOrderSides: turnOrderParsed.sides,
     hasCustomTurnOrder: turnOrderParsed.isCustom,
     teams,
+    sideDirectionOverrides,
     teamSharedElimination,
     allowTeammateCapture,
     allowPieceDrops,

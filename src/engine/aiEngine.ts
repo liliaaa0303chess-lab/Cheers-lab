@@ -14,6 +14,7 @@ import { areSidesAllied } from './ruleParser';
 
 let sfWorker: Worker | null = null;
 let sfReady = false;
+let sfSerialQueue: Promise<void> = Promise.resolve();
 
 function getStockfishWorker(): Worker | null {
   if (typeof Worker === 'undefined') return null;
@@ -63,6 +64,7 @@ interface AiProfileTuning {
   sfBlunderRate: number;
   sfBlunderCapCp: number;
   sfAvoidBestChance: number;
+  sfRandomLegalChance: number;
   varDepth: number;
   varMoveTime: number;
   varRandomChance: number;
@@ -75,106 +77,106 @@ function getAiTuning(level: AiDifficultyLevel): AiProfileTuning {
   switch (level) {
     case 1:
       return {
-        sfDepth: 1, sfSkill: 0, sfMoveTime: 90, sfMultiPv: 12,
-        sfToleranceCp: 420, sfOpeningToleranceCp: 460, sfTempCp: 240,
-        sfBlunderRate: 0.45, sfBlunderCapCp: 620, sfAvoidBestChance: 0.65,
-        varDepth: 1, varMoveTime: 140, varRandomChance: 0.55, varJitter: 230, varTolerance: 360, varTemp: 210,
+        sfDepth: 1, sfSkill: 0, sfMoveTime: 60, sfMultiPv: 18,
+        sfToleranceCp: 950, sfOpeningToleranceCp: 1000, sfTempCp: 500,
+        sfBlunderRate: 0.80, sfBlunderCapCp: 1500, sfAvoidBestChance: 0.90, sfRandomLegalChance: 0.68,
+        varDepth: 1, varMoveTime: 120, varRandomChance: 0.65, varJitter: 280, varTolerance: 450, varTemp: 260,
       };
     case 2:
       return {
-        sfDepth: 1, sfSkill: 0, sfMoveTime: 110, sfMultiPv: 12,
-        sfToleranceCp: 280, sfOpeningToleranceCp: 320, sfTempCp: 165,
-        sfBlunderRate: 0.30, sfBlunderCapCp: 450, sfAvoidBestChance: 0.50,
-        varDepth: 1, varMoveTime: 170, varRandomChance: 0.32, varJitter: 170, varTolerance: 260, varTemp: 150,
+        sfDepth: 1, sfSkill: 0, sfMoveTime: 75, sfMultiPv: 16,
+        sfToleranceCp: 740, sfOpeningToleranceCp: 800, sfTempCp: 380,
+        sfBlunderRate: 0.68, sfBlunderCapCp: 1200, sfAvoidBestChance: 0.82, sfRandomLegalChance: 0.52,
+        varDepth: 1, varMoveTime: 150, varRandomChance: 0.44, varJitter: 210, varTolerance: 330, varTemp: 190,
       };
     case 3:
       return {
-        sfDepth: 1, sfSkill: 1, sfMoveTime: 140, sfMultiPv: 10,
-        sfToleranceCp: 200, sfOpeningToleranceCp: 240, sfTempCp: 115,
-        sfBlunderRate: 0.18, sfBlunderCapCp: 320, sfAvoidBestChance: 0.35,
-        varDepth: 1, varMoveTime: 220, varRandomChance: 0.16, varJitter: 120, varTolerance: 185, varTemp: 105,
+        sfDepth: 1, sfSkill: 0, sfMoveTime: 90, sfMultiPv: 15,
+        sfToleranceCp: 580, sfOpeningToleranceCp: 640, sfTempCp: 300,
+        sfBlunderRate: 0.55, sfBlunderCapCp: 950, sfAvoidBestChance: 0.72, sfRandomLegalChance: 0.36,
+        varDepth: 1, varMoveTime: 180, varRandomChance: 0.28, varJitter: 155, varTolerance: 245, varTemp: 140,
       };
     case 4:
       return {
-        sfDepth: 1, sfSkill: 2, sfMoveTime: 180, sfMultiPv: 9,
-        sfToleranceCp: 150, sfOpeningToleranceCp: 185, sfTempCp: 85,
-        sfBlunderRate: 0.10, sfBlunderCapCp: 240, sfAvoidBestChance: 0.22,
-        varDepth: 2, varMoveTime: 280, varRandomChance: 0.08, varJitter: 85, varTolerance: 135, varTemp: 80,
+        sfDepth: 1, sfSkill: 0, sfMoveTime: 105, sfMultiPv: 14,
+        sfToleranceCp: 440, sfOpeningToleranceCp: 500, sfTempCp: 225,
+        sfBlunderRate: 0.44, sfBlunderCapCp: 740, sfAvoidBestChance: 0.60, sfRandomLegalChance: 0.22,
+        varDepth: 2, varMoveTime: 240, varRandomChance: 0.14, varJitter: 110, varTolerance: 175, varTemp: 105,
       };
     case 5:
       return {
-        sfDepth: 2, sfSkill: 3, sfMoveTime: 240, sfMultiPv: 8,
-        sfToleranceCp: 115, sfOpeningToleranceCp: 145, sfTempCp: 62,
-        sfBlunderRate: 0.05, sfBlunderCapCp: 180, sfAvoidBestChance: 0.12,
-        varDepth: 2, varMoveTime: 360, varRandomChance: 0, varJitter: 55, varTolerance: 95, varTemp: 55,
+        sfDepth: 1, sfSkill: 0, sfMoveTime: 130, sfMultiPv: 12,
+        sfToleranceCp: 340, sfOpeningToleranceCp: 390, sfTempCp: 170,
+        sfBlunderRate: 0.34, sfBlunderCapCp: 560, sfAvoidBestChance: 0.48, sfRandomLegalChance: 0.12,
+        varDepth: 2, varMoveTime: 320, varRandomChance: 0.06, varJitter: 75, varTolerance: 125, varTemp: 75,
       };
     case 6:
       return {
-        sfDepth: 2, sfSkill: 5, sfMoveTime: 320, sfMultiPv: 7,
-        sfToleranceCp: 85, sfOpeningToleranceCp: 110, sfTempCp: 44,
-        sfBlunderRate: 0, sfBlunderCapCp: 0, sfAvoidBestChance: 0,
-        varDepth: 2, varMoveTime: 460, varRandomChance: 0, varJitter: 36, varTolerance: 68, varTemp: 40,
+        sfDepth: 1, sfSkill: 0, sfMoveTime: 160, sfMultiPv: 10,
+        sfToleranceCp: 250, sfOpeningToleranceCp: 295, sfTempCp: 130,
+        sfBlunderRate: 0.22, sfBlunderCapCp: 430, sfAvoidBestChance: 0.36, sfRandomLegalChance: 0.05,
+        varDepth: 2, varMoveTime: 420, varRandomChance: 0, varJitter: 48, varTolerance: 86, varTemp: 50,
       };
     case 7:
       return {
-        sfDepth: 3, sfSkill: 7, sfMoveTime: 420, sfMultiPv: 5,
-        sfToleranceCp: 60, sfOpeningToleranceCp: 82, sfTempCp: 30,
-        sfBlunderRate: 0, sfBlunderCapCp: 0, sfAvoidBestChance: 0,
-        varDepth: 3, varMoveTime: 600, varRandomChance: 0, varJitter: 22, varTolerance: 46, varTemp: 28,
+        sfDepth: 1, sfSkill: 1, sfMoveTime: 200, sfMultiPv: 9,
+        sfToleranceCp: 185, sfOpeningToleranceCp: 220, sfTempCp: 95,
+        sfBlunderRate: 0.14, sfBlunderCapCp: 330, sfAvoidBestChance: 0.24, sfRandomLegalChance: 0,
+        varDepth: 3, varMoveTime: 540, varRandomChance: 0, varJitter: 30, varTolerance: 60, varTemp: 36,
       };
     case 8:
       return {
-        sfDepth: 3, sfSkill: 9, sfMoveTime: 540, sfMultiPv: 4,
-        sfToleranceCp: 38, sfOpeningToleranceCp: 58, sfTempCp: 20,
-        sfBlunderRate: 0, sfBlunderCapCp: 0, sfAvoidBestChance: 0,
-        varDepth: 3, varMoveTime: 780, varRandomChance: 0, varJitter: 14, varTolerance: 30, varTemp: 18,
+        sfDepth: 1, sfSkill: 1, sfMoveTime: 260, sfMultiPv: 8,
+        sfToleranceCp: 130, sfOpeningToleranceCp: 165, sfTempCp: 68,
+        sfBlunderRate: 0.08, sfBlunderCapCp: 240, sfAvoidBestChance: 0.14, sfRandomLegalChance: 0,
+        varDepth: 3, varMoveTime: 700, varRandomChance: 0, varJitter: 20, varTolerance: 40, varTemp: 24,
       };
     case 9:
       return {
-        sfDepth: 4, sfSkill: 11, sfMoveTime: 700, sfMultiPv: 3,
-        sfToleranceCp: 22, sfOpeningToleranceCp: 38, sfTempCp: 12,
-        sfBlunderRate: 0, sfBlunderCapCp: 0, sfAvoidBestChance: 0,
-        varDepth: 3, varMoveTime: 960, varRandomChance: 0, varJitter: 8, varTolerance: 18, varTemp: 12,
+        sfDepth: 2, sfSkill: 3, sfMoveTime: 340, sfMultiPv: 7,
+        sfToleranceCp: 85, sfOpeningToleranceCp: 115, sfTempCp: 44,
+        sfBlunderRate: 0.04, sfBlunderCapCp: 160, sfAvoidBestChance: 0.08, sfRandomLegalChance: 0,
+        varDepth: 3, varMoveTime: 900, varRandomChance: 0, varJitter: 12, varTolerance: 24, varTemp: 15,
       };
     case 10:
       return {
-        sfDepth: 5, sfSkill: 13, sfMoveTime: 880, sfMultiPv: 3,
-        sfToleranceCp: 14, sfOpeningToleranceCp: 28, sfTempCp: 8,
-        sfBlunderRate: 0, sfBlunderCapCp: 0, sfAvoidBestChance: 0,
-        varDepth: 4, varMoveTime: 1150, varRandomChance: 0, varJitter: 4, varTolerance: 12, varTemp: 8,
+        sfDepth: 2, sfSkill: 6, sfMoveTime: 480, sfMultiPv: 6,
+        sfToleranceCp: 52, sfOpeningToleranceCp: 76, sfTempCp: 28,
+        sfBlunderRate: 0, sfBlunderCapCp: 0, sfAvoidBestChance: 0.03, sfRandomLegalChance: 0,
+        varDepth: 4, varMoveTime: 1100, varRandomChance: 0, varJitter: 6, varTolerance: 15, varTemp: 10,
       };
     case 11:
       return {
-        sfDepth: 6, sfSkill: 15, sfMoveTime: 1080, sfMultiPv: 2,
-        sfToleranceCp: 8, sfOpeningToleranceCp: 18, sfTempCp: 6,
-        sfBlunderRate: 0, sfBlunderCapCp: 0, sfAvoidBestChance: 0,
-        varDepth: 4, varMoveTime: 1350, varRandomChance: 0, varJitter: 0, varTolerance: 6, varTemp: 5,
+        sfDepth: 3, sfSkill: 10, sfMoveTime: 700, sfMultiPv: 4,
+        sfToleranceCp: 28, sfOpeningToleranceCp: 44, sfTempCp: 16,
+        sfBlunderRate: 0, sfBlunderCapCp: 0, sfAvoidBestChance: 0, sfRandomLegalChance: 0,
+        varDepth: 4, varMoveTime: 1350, varRandomChance: 0, varJitter: 0, varTolerance: 7, varTemp: 5,
       };
     case 12:
       return {
-        sfDepth: 7, sfSkill: 17, sfMoveTime: 1300, sfMultiPv: 2,
-        sfToleranceCp: 4, sfOpeningToleranceCp: 12, sfTempCp: 4,
-        sfBlunderRate: 0, sfBlunderCapCp: 0, sfAvoidBestChance: 0,
+        sfDepth: 5, sfSkill: 14, sfMoveTime: 1020, sfMultiPv: 3,
+        sfToleranceCp: 12, sfOpeningToleranceCp: 22, sfTempCp: 8,
+        sfBlunderRate: 0, sfBlunderCapCp: 0, sfAvoidBestChance: 0, sfRandomLegalChance: 0,
         varDepth: 4, varMoveTime: 1600, varRandomChance: 0, varJitter: 0, varTolerance: 3, varTemp: 3,
       };
     case 13:
       return {
-        sfDepth: 8, sfSkill: 18, sfMoveTime: 1550, sfMultiPv: 1,
-        sfToleranceCp: 0, sfOpeningToleranceCp: 8, sfTempCp: 3,
-        sfBlunderRate: 0, sfBlunderCapCp: 0, sfAvoidBestChance: 0,
+        sfDepth: 6, sfSkill: 17, sfMoveTime: 1320, sfMultiPv: 2,
+        sfToleranceCp: 5, sfOpeningToleranceCp: 10, sfTempCp: 4,
+        sfBlunderRate: 0, sfBlunderCapCp: 0, sfAvoidBestChance: 0, sfRandomLegalChance: 0,
         varDepth: 4, varMoveTime: 1900, varRandomChance: 0, varJitter: 0, varTolerance: 0, varTemp: 1,
       };
     case 14:
       return {
-        sfDepth: 9, sfSkill: 19, sfMoveTime: 1800, sfMultiPv: 1,
-        sfToleranceCp: 0, sfOpeningToleranceCp: 4, sfTempCp: 2,
-        sfBlunderRate: 0, sfBlunderCapCp: 0, sfAvoidBestChance: 0,
+        sfDepth: 8, sfSkill: 19, sfMoveTime: 1650, sfMultiPv: 2,
+        sfToleranceCp: 2, sfOpeningToleranceCp: 5, sfTempCp: 2,
+        sfBlunderRate: 0, sfBlunderCapCp: 0, sfAvoidBestChance: 0, sfRandomLegalChance: 0,
         varDepth: 4, varMoveTime: 2200, varRandomChance: 0, varJitter: 0, varTolerance: 0, varTemp: 1,
       };
     default: {
       const cfg = AI_LEVELS.find((l) => l.level === level) || AI_LEVELS[14];
       return {
-        sfDepth: Math.max(11, Math.min(19, cfg.depth)),
+        sfDepth: Math.max(10, Math.min(19, cfg.depth)),
         sfSkill: 20,
         sfMoveTime: Math.min(3600, 1900 + (cfg.level - 14) * 280),
         sfMultiPv: 1,
@@ -184,6 +186,7 @@ function getAiTuning(level: AiDifficultyLevel): AiProfileTuning {
         sfBlunderRate: 0,
         sfBlunderCapCp: 0,
         sfAvoidBestChance: 0,
+        sfRandomLegalChance: 0,
         varDepth: 5,
         varMoveTime: Math.min(3400, 2200 + (cfg.level - 14) * 200),
         varRandomChance: 0,
@@ -227,6 +230,10 @@ async function queryStockfishMove(
   const legalMoves = getAllLegalMovesForSide(state, getCurrentTurnSide(state), false);
   if (legalMoves.length === 0) return null;
 
+  if (tuning.sfRandomLegalChance > 0 && Math.random() < tuning.sfRandomLegalChance) {
+    return legalMoves[Math.floor(Math.random() * legalMoves.length)];
+  }
+
   const requestedMultiPv =
     level >= 15
       ? 1
@@ -237,135 +244,164 @@ async function queryStockfishMove(
         : tuning.sfMultiPv;
   const multiPv = Math.max(1, Math.min(requestedMultiPv, legalMoves.length));
 
-  return new Promise((resolve) => {
-    const matchUciToLegal = (uci: string): LegalMove | undefined => {
-      if (!uci || uci === '(none)' || uci.length < 4) return undefined;
-      const from = uciToSquare(uci.slice(0, 2), 8, 8);
-      const to = uciToSquare(uci.slice(2, 4), 8, 8);
-      const promoChar = uci[4]?.toUpperCase();
-      const promoMap: Record<string, string> = {
-        Q: 'builtin:Q',
-        R: 'builtin:R',
-        B: 'builtin:B',
-        N: 'builtin:N',
+  const runSerialized = (): Promise<LegalMove | null> =>
+    new Promise((resolve) => {
+      const matchUciToLegal = (uci: string): LegalMove | undefined => {
+        if (!uci || uci === '(none)' || uci.length < 4) return undefined;
+        const from = uciToSquare(uci.slice(0, 2), 8, 8);
+        const to = uciToSquare(uci.slice(2, 4), 8, 8);
+        const promoChar = uci[4]?.toUpperCase();
+        const promoMap: Record<string, string> = {
+          Q: 'builtin:Q',
+          R: 'builtin:R',
+          B: 'builtin:B',
+          N: 'builtin:N',
+        };
+        const matched =
+          legalMoves.find(
+            (m) => m.from === from && m.to === to && (!promoChar || m.promotionPieceId === promoMap[promoChar])
+          ) || legalMoves.find((m) => m.from === from && m.to === to);
+        if (
+          matched &&
+          promoChar &&
+          promoMap[promoChar] &&
+          matched.promotionPieceId &&
+          !state.compiledRules?.promoteToPieceId
+        ) {
+          return { ...matched, promotionPieceId: promoMap[promoChar] };
+        }
+        return matched;
       };
-      const matched =
-        legalMoves.find(
-          (m) => m.from === from && m.to === to && (!promoChar || m.promotionPieceId === promoMap[promoChar])
-        ) || legalMoves.find((m) => m.from === from && m.to === to);
-      if (
-        matched &&
-        promoChar &&
-        promoMap[promoChar] &&
-        matched.promotionPieceId &&
-        !state.compiledRules?.promoteToPieceId
-      ) {
-        return { ...matched, promotionPieceId: promoMap[promoChar] };
-      }
-      return matched;
-    };
 
-    const pvLines = new Map<number, { uci: string; cp: number }>();
-    let settled = false;
-    const timeout = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        worker.removeEventListener('message', onMsg);
-        resolve(null);
-      }
-    }, tuning.sfMoveTime + 1800);
-
-    const onMsg = (ev: MessageEvent<string>) => {
-      const line = String(ev.data || '');
-      if (line.startsWith('info') && line.includes(' pv ')) {
-        const mpvMatch = line.match(/\bmultipv\s+(\d+)/);
-        const mpvIdx = mpvMatch ? Number(mpvMatch[1]) : 1;
-        const cpMatch = line.match(/\bscore cp\s+(-?\d+)/);
-        const mateMatch = line.match(/\bscore mate\s+(-?\d+)/);
-        const pvMatch = line.match(/\bpv\s+([a-h][1-8][a-h][1-8][qrbn]?)/i);
-        if (pvMatch) {
-          let cp = cpMatch ? Number(cpMatch[1]) : 0;
-          if (mateMatch) {
-            const m = Number(mateMatch[1]);
-            cp = m > 0 ? 30000 - m * 10 : -30000 - m * 10;
+      const pvLines = new Map<number, { uci: string; cp: number }>();
+      let settled = false;
+      let searchStarted = false;
+      const timeout = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          worker.removeEventListener('message', onMsg);
+          try {
+            worker.postMessage('stop');
+          } catch {
+            // ignore
           }
-          pvLines.set(mpvIdx, { uci: pvMatch[1], cp });
+          resolve(null);
         }
-      } else if (line.startsWith('bestmove')) {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timeout);
-        worker.removeEventListener('message', onMsg);
+      }, tuning.sfMoveTime + 2200);
 
-        const parts = line.split(/\s+/);
-        const bestUci = parts[1];
-
-        const candidates = Array.from(pvLines.values())
-          .map((item) => ({ item: matchUciToLegal(item.uci), cp: item.cp }))
-          .filter((x): x is { item: LegalMove; cp: number } => Boolean(x.item))
-          .sort((a, b) => b.cp - a.cp);
-
-        if (candidates.length > 1) {
-          const bestCp = candidates[0].cp;
-
-          // Débutants (niv. 1-5) : erreurs tactiques calibrées tout en évitant l'auto-mat immédiat
-          if (tuning.sfBlunderRate > 0 && Math.random() < tuning.sfBlunderRate) {
-            const blunderPool = candidates.filter(
-              (c, idx) => idx > 0 && c.cp >= bestCp - tuning.sfBlunderCapCp && c.cp > -20000
-            );
-            if (blunderPool.length > 0) {
-              resolve(blunderPool[Math.floor(Math.random() * blunderPool.length)].item);
-              return;
-            }
-            if (level <= 2 && legalMoves.length > 1) {
-              resolve(legalMoves[Math.floor(Math.random() * legalMoves.length)]);
-              return;
+      const onMsg = (ev: MessageEvent<string>) => {
+        const line = String(ev.data || '');
+        if (!searchStarted) {
+          if (line.includes('readyok')) {
+            searchStarted = true;
+            try {
+              worker.postMessage(`setoption name Skill Level value ${tuning.sfSkill}`);
+              worker.postMessage(`setoption name MultiPV value ${multiPv}`);
+              worker.postMessage(`position fen ${fen}`);
+              worker.postMessage(`go depth ${tuning.sfDepth} movetime ${tuning.sfMoveTime}`);
+            } catch {
+              if (!settled) {
+                settled = true;
+                clearTimeout(timeout);
+                worker.removeEventListener('message', onMsg);
+                resolve(null);
+              }
             }
           }
-
-          const tolerance = inOpening ? tuning.sfOpeningToleranceCp : tuning.sfToleranceCp;
-          // Aux niveaux moyens/hauts, un mat forcé très court est joué directement
-          const forceMate = level >= 7 && bestCp >= 29000;
-          if (!forceMate && tolerance > 0) {
-            let pool = candidates.filter((c) => c.cp >= bestCp - tolerance);
-            if (pool.length > 1 && tuning.sfAvoidBestChance > 0 && Math.random() < tuning.sfAvoidBestChance) {
-              pool = pool.slice(1);
+          return;
+        }
+        if (line.startsWith('info') && line.includes(' pv ')) {
+          const mpvMatch = line.match(/\bmultipv\s+(\d+)/);
+          const mpvIdx = mpvMatch ? Number(mpvMatch[1]) : 1;
+          const cpMatch = line.match(/\bscore cp\s+(-?\d+)/);
+          const mateMatch = line.match(/\bscore mate\s+(-?\d+)/);
+          const pvMatch = line.match(/\bpv\s+([a-h][1-8][a-h][1-8][qrbn]?)/i);
+          if (pvMatch) {
+            let cp = cpMatch ? Number(cpMatch[1]) : 0;
+            if (mateMatch) {
+              const m = Number(mateMatch[1]);
+              cp = m > 0 ? 30000 - m * 10 : -30000 - m * 10;
             }
-            if (pool.length > 0) {
-              const chosen = sampleWeightedCandidate(
-                pool.map((c) => ({ item: c.item, score: c.cp })),
-                pool[0].cp,
-                tuning.sfTempCp
+            pvLines.set(mpvIdx, { uci: pvMatch[1], cp });
+          }
+        } else if (line.startsWith('bestmove')) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timeout);
+          worker.removeEventListener('message', onMsg);
+
+          const parts = line.split(/\s+/);
+          const bestUci = parts[1];
+
+          const candidates = Array.from(pvLines.values())
+            .map((item) => ({ item: matchUciToLegal(item.uci), cp: item.cp }))
+            .filter((x): x is { item: LegalMove; cp: number } => Boolean(x.item))
+            .sort((a, b) => b.cp - a.cp);
+
+          if (candidates.length > 1) {
+            const bestCp = candidates[0].cp;
+
+            if (tuning.sfBlunderRate > 0 && Math.random() < tuning.sfBlunderRate) {
+              const blunderPool = candidates.filter(
+                (c, idx) => idx > 0 && c.cp >= bestCp - tuning.sfBlunderCapCp && c.cp > -20000
               );
-              resolve(chosen);
-              return;
+              if (blunderPool.length > 0) {
+                resolve(blunderPool[Math.floor(Math.random() * blunderPool.length)].item);
+                return;
+              }
+              if (level <= 5 && legalMoves.length > 1) {
+                resolve(legalMoves[Math.floor(Math.random() * legalMoves.length)]);
+                return;
+              }
+            }
+
+            const tolerance = inOpening ? tuning.sfOpeningToleranceCp : tuning.sfToleranceCp;
+            const forceMate = level >= 10 && bestCp >= 29000;
+            if (!forceMate && tolerance > 0) {
+              let pool = candidates.filter((c) => c.cp >= bestCp - tolerance);
+              if (pool.length > 1 && tuning.sfAvoidBestChance > 0 && Math.random() < tuning.sfAvoidBestChance) {
+                pool = pool.slice(1);
+              }
+              if (pool.length > 0) {
+                const chosen = sampleWeightedCandidate(
+                  pool.map((c) => ({ item: c.item, score: c.cp })),
+                  pool[0].cp,
+                  tuning.sfTempCp
+                );
+                resolve(chosen);
+                return;
+              }
             }
           }
+
+          const matched = matchUciToLegal(bestUci);
+          resolve(matched || null);
         }
+      };
 
-        const matched = matchUciToLegal(bestUci);
-        resolve(matched || null);
+      worker.addEventListener('message', onMsg);
+      try {
+        if (!sfReady) {
+          worker.postMessage('uci');
+        }
+        worker.postMessage('stop');
+        worker.postMessage('isready');
+      } catch {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timeout);
+          worker.removeEventListener('message', onMsg);
+          resolve(null);
+        }
       }
-    };
+    });
 
-    worker.addEventListener('message', onMsg);
-    try {
-      if (!sfReady) {
-        worker.postMessage('uci');
-      }
-      worker.postMessage(`setoption name Skill Level value ${tuning.sfSkill}`);
-      worker.postMessage(`setoption name MultiPV value ${multiPv}`);
-      worker.postMessage(`position fen ${fen}`);
-      worker.postMessage(`go depth ${tuning.sfDepth} movetime ${tuning.sfMoveTime}`);
-    } catch {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timeout);
-        worker.removeEventListener('message', onMsg);
-        resolve(null);
-      }
-    }
-  });
+  const resultPromise = sfSerialQueue.then(runSerialized, runSerialized);
+  sfSerialQueue = resultPromise.then(
+    () => undefined,
+    () => undefined
+  );
+  return resultPromise;
 }
 
 function evaluateState(state: GameState, perspective: PlayerSide): number {
@@ -527,7 +563,10 @@ function alphabetaTeam(
   return best;
 }
 
-function computeVariantAiMove(state: GameState, level: AiDifficultyLevel): LegalMove | null {
+async function computeVariantAiMove(
+  state: GameState,
+  level: AiDifficultyLevel
+): Promise<LegalMove | null> {
   const side = getCurrentTurnSide(state);
   const moves = getAllLegalMovesForSide(state, side, true);
   if (moves.length === 0) return null;
@@ -551,6 +590,7 @@ function computeVariantAiMove(state: GameState, level: AiDifficultyLevel): Legal
   const inOpening = state.moveHistory.length < 12;
 
   const scored: { item: LegalMove; score: number }[] = [];
+  let lastYield = Date.now();
   for (const m of candidates) {
     const next = applyMove(state, m);
     const val =
@@ -561,6 +601,10 @@ function computeVariantAiMove(state: GameState, level: AiDifficultyLevel): Legal
     const jitter = jitterAmp > 0 ? (Math.random() - 0.5) * jitterAmp : 0;
     scored.push({ item: m, score: val + jitter });
     if (Date.now() > deadline) break;
+    if (Date.now() - lastYield >= 14) {
+      await new Promise((r) => setTimeout(r, 0));
+      lastYield = Date.now();
+    }
   }
 
   scored.sort((a, b) => b.score - a.score);
@@ -586,6 +630,6 @@ export async function chooseBestAiMove(
       return { move: sfMove, engineUsed: 'stockfish' };
     }
   }
-  const variantMove = computeVariantAiMove(state, level);
+  const variantMove = await computeVariantAiMove(state, level);
   return { move: variantMove, engineUsed: 'variant' };
 }

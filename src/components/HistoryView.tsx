@@ -5,9 +5,13 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
+  Hammer,
+  Maximize2,
+  Minimize2,
   Pause,
   Play,
   Star,
+  Swords,
   User,
   UserCheck,
   UserPlus,
@@ -27,6 +31,7 @@ import type {
 } from '../types/chess';
 import { getStarterVariants } from '../utils/defaultVariants';
 import { ChessBoard } from './ChessBoard';
+import { CollapsibleSection } from './CollapsibleSection';
 
 interface HistoryViewProps {
   history: GameRecord[];
@@ -58,6 +63,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const [replayStep, setReplayStep] = useState<number>(0);
   const [replayPlaying, setReplayPlaying] = useState(false);
   const [showReplayBoard, setShowReplayBoard] = useState(false);
+  const [isReplayFullscreen, setIsReplayFullscreen] = useState(false);
   const [openOpponentMenuId, setOpenOpponentMenuId] = useState<string | null>(null);
 
   const displayedHistory = history;
@@ -120,6 +126,15 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       ? replaySnapshots[Math.min(replayStep, replaySnapshots.length - 1)]
       : null;
 
+  useEffect(() => {
+    if (!isReplayFullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsReplayFullscreen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isReplayFullscreen]);
+
   return (
     <div className="space-y-6">
       <div>
@@ -135,167 +150,201 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] p-8 text-center text-sm text-slate-500">
           Aucune partie ou analyse enregistrée pour le moment.
         </div>
-      ) : (
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] divide-y divide-slate-200 dark:divide-slate-800 overflow-hidden">
-          {displayedHistory.map((rec) => {
-            const rInfo = resultLabel[rec.result];
-            const currentRating = rec.variantId ? ratings[rec.variantId] || 0 : 0;
-            const delta = rec.eolBreakdown?.counted ? rec.eolBreakdown.delta : null;
-            const hasReplay = Boolean(rec.replayMoves && rec.replayMoves.length > 0);
-            const hasOpponent = rec.type !== 'Variante créée' && Boolean(rec.opponentName);
-            const menuOpen = openOpponentMenuId === rec.id;
-            const alreadyFriend = isFriendRecord(rec);
-            const alreadySent = isRequestSentRecord(rec);
+      ) : (() => {
+        const playedRecords = displayedHistory.filter((rec) => rec.type !== 'Variante créée');
+        const createdRecords = displayedHistory.filter((rec) => rec.type === 'Variante créée');
+        const renderRecordsList = (records: GameRecord[], emptyText: string) =>
+          records.length === 0 ? (
+            <p className="text-sm text-slate-500">{emptyText}</p>
+          ) : (
+            <div className="divide-y divide-slate-200 dark:divide-slate-800 -m-4">
+              {records.map((rec) => {
+                const rInfo = resultLabel[rec.result];
+                const currentRating = rec.variantId ? ratings[rec.variantId] || 0 : 0;
+                const delta = rec.eolBreakdown?.counted ? rec.eolBreakdown.delta : null;
+                const hasReplay = Boolean(rec.replayMoves && rec.replayMoves.length > 0);
+                const hasOpponent = rec.type !== 'Variante créée' && Boolean(rec.opponentName);
+                const menuOpen = openOpponentMenuId === rec.id;
+                const alreadyFriend = isFriendRecord(rec);
+                const alreadySent = isRequestSentRecord(rec);
 
-            return (
-              <div
-                key={rec.id}
-                className="p-4 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
-              >
-                <div
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => {
-                    setSelectedRecord(rec);
-                    setEditingRating(false);
-                    setReplayPlaying(false);
-                    setReplayStep(0);
-                    setShowReplayBoard(hasReplay);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      setSelectedRecord(rec);
-                      setEditingRating(false);
-                      setReplayPlaying(false);
-                      setReplayStep(0);
-                      setShowReplayBoard(hasReplay);
-                    }
-                  }}
-                  className="w-full flex items-center justify-between gap-3 text-left cursor-pointer min-h-[52px]"
-                >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
-                        {rec.variantName}
-                      </span>
-                      <span className={`text-xs font-semibold ${rInfo.color}`}>
-                        {rInfo.text}
-                      </span>
-                      {hasReplay && (
-                        <span className="text-[11px] font-medium text-sky-400">
-                          · Replay disponible
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-                      <span>
-                        {rec.type}
-                        {rec.competitive === false ? ' (Amical)' : ''} ·
-                      </span>
-                      {hasOpponent ? (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setOpenOpponentMenuId(menuOpen ? null : rec.id);
-                          }}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-sky-500/35 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20 font-semibold transition-colors"
-                          title="Cliquer pour voir le profil ou demander en ami"
-                        >
-                          <span>vs {rec.opponentName}</span>
-                          {rec.opponentEol ? (
-                            <span className="font-mono-num text-[11px] opacity-85">
-                              ({rec.opponentEol} ÉOL)
+                return (
+                  <div
+                    key={rec.id}
+                    className="p-4 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+                  >
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => {
+                        setSelectedRecord(rec);
+                        setEditingRating(false);
+                        setReplayPlaying(false);
+                        setReplayStep(0);
+                        setIsReplayFullscreen(false);
+                        setShowReplayBoard(hasReplay);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setSelectedRecord(rec);
+                          setEditingRating(false);
+                          setReplayPlaying(false);
+                          setReplayStep(0);
+                          setIsReplayFullscreen(false);
+                          setShowReplayBoard(hasReplay);
+                        }
+                      }}
+                      className="w-full flex items-center justify-between gap-3 text-left cursor-pointer min-h-[52px]"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            {rec.variantName}
+                          </span>
+                          <span className={`text-xs font-semibold ${rInfo.color}`}>
+                            {rInfo.text}
+                          </span>
+                          {hasReplay && (
+                            <span className="text-[11px] font-medium text-sky-400">
+                              · Replay disponible
                             </span>
-                          ) : null}
-                        </button>
-                      ) : (
-                        <span>{rec.opponentName}</span>
-                      )}
-                      <span>· {new Date(rec.date).toLocaleDateString('fr-FR')}</span>
-                    </div>
-                  </div>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                          <span>
+                            {rec.type}
+                            {rec.competitive === false ? ' (Amical)' : ''} ·
+                          </span>
+                          {hasOpponent ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setOpenOpponentMenuId(menuOpen ? null : rec.id);
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-sky-500/35 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20 font-semibold transition-colors"
+                              title="Cliquer pour voir le profil ou demander en ami"
+                            >
+                              <span>vs {rec.opponentName}</span>
+                              {rec.opponentEol ? (
+                                <span className="font-mono-num text-[11px] opacity-85">
+                                  ({rec.opponentEol} ÉOL)
+                                </span>
+                              ) : null}
+                            </button>
+                          ) : (
+                            <span>{rec.opponentName}</span>
+                          )}
+                          <span>· {new Date(rec.date).toLocaleDateString('fr-FR')}</span>
+                        </div>
+                      </div>
 
-                  <div className="flex items-center gap-4 shrink-0">
-                    {delta !== null && (
-                      <span
-                        className={`text-sm font-bold font-mono-num ${
-                          delta >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                        }`}
-                      >
-                        {delta >= 0 ? '+' : ''}
-                        {delta} ÉOL
-                      </span>
-                    )}
-                    {currentRating > 0 && (
-                      <span className="inline-flex items-center gap-1 text-xs font-mono-num text-amber-400">
-                        <Star className="w-3.5 h-3.5 fill-amber-400" />
-                        {currentRating}/5
-                      </span>
-                    )}
-                    <ChevronRight className="w-4 h-4 text-slate-400" />
-                  </div>
-                </div>
-
-                {menuOpen && hasOpponent && (
-                  <div className="mt-2.5 pt-2.5 border-t border-slate-200 dark:border-slate-800/80 flex flex-wrap items-center gap-2">
-                    <span className="text-[11px] text-slate-400 mr-1">
-                      {rec.opponentName} :
-                    </span>
-                    {onOpenPlayerProfile && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOpenOpponentMenuId(null);
-                          onOpenPlayerProfile(rec);
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-semibold"
-                      >
-                        <User className="w-3.5 h-3.5 text-sky-400" />
-                        <span>Profil</span>
-                      </button>
-                    )}
-                    {alreadyFriend ? (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-semibold">
-                        <UserCheck className="w-3.5 h-3.5" />
-                        <span>Déjà ami</span>
-                      </span>
-                    ) : canSendFriendReq(rec) ? (
-                      <button
-                        type="button"
-                        disabled={alreadySent}
-                        onClick={() => onSendFriendRequestFromRecord?.(rec)}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold ${
-                          alreadySent
-                            ? 'bg-emerald-500/15 border border-emerald-500/35 text-emerald-300'
-                            : 'bg-sky-500 hover:bg-sky-400 text-slate-950'
-                        }`}
-                      >
-                        {alreadySent ? (
-                          <>
-                            <Check className="w-3.5 h-3.5" />
-                            <span>Demande envoyée</span>
-                          </>
-                        ) : (
-                          <>
-                            <UserPlus className="w-3.5 h-3.5" />
-                            <span>Demande d’ami</span>
-                          </>
+                      <div className="flex items-center gap-4 shrink-0">
+                        {delta !== null && (
+                          <span
+                            className={`text-sm font-bold font-mono-num ${
+                              delta >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                            }`}
+                          >
+                            {delta >= 0 ? '+' : ''}
+                            {delta} ÉOL
+                          </span>
                         )}
-                      </button>
-                    ) : (
-                      <span className="text-[11px] text-slate-500">
-                        (Adversaire local / IA)
-                      </span>
+                        {currentRating > 0 && (
+                          <span className="inline-flex items-center gap-1 text-xs font-mono-num text-amber-400">
+                            <Star className="w-3.5 h-3.5 fill-amber-400" />
+                            {currentRating}/5
+                          </span>
+                        )}
+                        <ChevronRight className="w-4 h-4 text-slate-400" />
+                      </div>
+                    </div>
+
+                    {menuOpen && hasOpponent && (
+                      <div className="mt-2.5 pt-2.5 border-t border-slate-200 dark:border-slate-800/80 flex flex-wrap items-center gap-2">
+                        <span className="text-[11px] text-slate-400 mr-1">
+                          {rec.opponentName} :
+                        </span>
+                        {onOpenPlayerProfile && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenOpponentMenuId(null);
+                              onOpenPlayerProfile(rec);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-semibold"
+                          >
+                            <User className="w-3.5 h-3.5 text-sky-400" />
+                            <span>Profil</span>
+                          </button>
+                        )}
+                        {alreadyFriend ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-semibold">
+                            <UserCheck className="w-3.5 h-3.5" />
+                            <span>Déjà ami</span>
+                          </span>
+                        ) : canSendFriendReq(rec) ? (
+                          <button
+                            type="button"
+                            disabled={alreadySent}
+                            onClick={() => onSendFriendRequestFromRecord?.(rec)}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold ${
+                              alreadySent
+                                ? 'bg-emerald-500/15 border border-emerald-500/35 text-emerald-300'
+                                : 'bg-sky-500 hover:bg-sky-400 text-slate-950'
+                            }`}
+                          >
+                            {alreadySent ? (
+                              <>
+                                <Check className="w-3.5 h-3.5" />
+                                <span>Demande envoyée</span>
+                              </>
+                            ) : (
+                              <>
+                                <UserPlus className="w-3.5 h-3.5" />
+                                <span>Demande d’ami</span>
+                              </>
+                            )}
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-slate-500">
+                            (Adversaire local / IA)
+                          </span>
+                        )}
+                      </div>
                     )}
                   </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
+                );
+              })}
+            </div>
+          );
+
+        return (
+          <div className="space-y-3">
+            <CollapsibleSection
+              title="Parties jouées"
+              subtitle="Replays, calculs ÉOL, profils adverses et notes"
+              badge={`${playedRecords.length}`}
+              icon={<Swords className="w-4 h-4 text-sky-400" />}
+              lockedOpen
+            >
+              {renderRecordsList(playedRecords, 'Aucune partie jouée enregistrée.')}
+            </CollapsibleSection>
+
+            {createdRecords.length > 0 && (
+              <CollapsibleSection
+                title="Créations & Analyses enregistrées"
+                subtitle="Historique de vos variantes sauvegardées"
+                badge={`${createdRecords.length}`}
+                icon={<Hammer className="w-4 h-4 text-emerald-400" />}
+              >
+                {renderRecordsList(createdRecords, 'Aucune création enregistrée.')}
+              </CollapsibleSection>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Modale détail + lecteur de replay coup par coup */}
       {selectedRecord && (
@@ -319,6 +368,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 type="button"
                 onClick={() => {
                   setReplayPlaying(false);
+                  setIsReplayFullscreen(false);
                   setSelectedRecord(null);
                 }}
                 className="p-2 rounded-lg hover:bg-slate-800"
@@ -331,20 +381,36 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             {/* Lecteur interactif de replay coup par coup */}
             {replaySnapshots.length > 0 && currentReplayState && (
               <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0d121a] p-3.5 space-y-3">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <button
                     type="button"
                     onClick={() => {
-                      setShowReplayBoard((v) => !v);
+                      setShowReplayBoard((v) => {
+                        if (v) setIsReplayFullscreen(false);
+                        return !v;
+                      });
                       setReplayPlaying(false);
                     }}
-                    className="text-xs font-semibold text-sky-400 hover:underline"
+                    className="text-xs font-semibold text-sky-400 hover:underline min-h-[36px]"
                   >
                     {showReplayBoard ? 'Masquer l’échiquier de replay' : 'Revoir la partie sur l’échiquier'}
                   </button>
-                  <span className="text-xs font-mono-num text-slate-400">
-                    Coup {replayStep} / {replaySnapshots.length - 1}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    {showReplayBoard && (
+                      <button
+                        type="button"
+                        onClick={() => setIsReplayFullscreen(true)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:border-sky-400 text-xs font-semibold text-slate-700 dark:text-slate-200 min-h-[36px]"
+                        aria-label="Afficher le replay en grand écran"
+                      >
+                        <Maximize2 className="w-3.5 h-3.5 text-sky-400" />
+                        <span>Grand écran</span>
+                      </button>
+                    )}
+                    <span className="text-xs font-mono-num text-slate-400">
+                      Coup {replayStep} / {replaySnapshots.length - 1}
+                    </span>
+                  </div>
                 </div>
 
                 {showReplayBoard && (
@@ -661,6 +727,132 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 )}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Mode Grand écran pour le replay */}
+      {isReplayFullscreen && selectedRecord && currentReplayState && (
+        <div className="fixed inset-0 z-[70] bg-[#090d14] text-slate-100 flex flex-col justify-between p-3 sm:p-5 overflow-hidden">
+          <div className="flex items-center justify-between gap-3 max-w-4xl w-full mx-auto">
+            <div className="min-w-0">
+              <div className="text-xs text-slate-400 truncate">
+                Replay · {selectedRecord.opponentName ? `vs ${selectedRecord.opponentName}` : selectedRecord.type}
+              </div>
+              <div className="text-base sm:text-lg font-bold text-slate-50 truncate">
+                {selectedRecord.variantName}
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-xs font-mono-num text-slate-300 px-2.5 py-1.5 rounded-lg border border-slate-800 bg-[#0f151f]">
+                Coup {replayStep} / {replaySnapshots.length - 1}
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsReplayFullscreen(false)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-700 bg-[#151c27] hover:border-sky-400 text-xs font-semibold min-h-[44px]"
+              >
+                <Minimize2 className="w-4 h-4 text-sky-400" />
+                <span>Réduire</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex-1 flex items-center justify-center min-h-0 py-2">
+            <ChessBoard
+              board={currentReplayState.board}
+              pieces={currentReplayState.pieces}
+              customPieces={[
+                ...customPieces,
+                ...(currentReplayState.variant.customPieceDefs || []),
+              ]}
+              settings={settings}
+              lastMove={currentReplayState.lastMove}
+              viewerSide={selectedRecord.playerSide || 'white'}
+              fullscreen
+            />
+          </div>
+
+          <div className="flex flex-col items-center gap-2 max-w-2xl w-full mx-auto">
+            {replayStep > 0 && currentReplayState.lastMove?.description && (
+              <div className="text-xs font-mono-num text-sky-300 bg-[#0f151f] border border-slate-800 px-3 py-1 rounded-lg">
+                Coup {replayStep} : {currentReplayState.lastMove.description}
+              </div>
+            )}
+            <div className="flex items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setReplayPlaying(false);
+                  setReplayStep(0);
+                }}
+                disabled={replayStep === 0}
+                className="p-2.5 rounded-xl border border-slate-700 bg-[#151c27] disabled:opacity-35 min-h-[44px] min-w-[44px] flex items-center justify-center"
+                aria-label="Début"
+              >
+                <ChevronsLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setReplayPlaying(false);
+                  setReplayStep((s) => Math.max(0, s - 1));
+                }}
+                disabled={replayStep === 0}
+                className="p-2.5 rounded-xl border border-slate-700 bg-[#151c27] disabled:opacity-35 min-h-[44px] min-w-[44px] flex items-center justify-center"
+                aria-label="Coup précédent"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (replayStep >= replaySnapshots.length - 1) {
+                    setReplayStep(0);
+                    setReplayPlaying(true);
+                  } else {
+                    setReplayPlaying((p) => !p);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs min-h-[44px]"
+              >
+                {replayPlaying ? (
+                  <>
+                    <Pause className="w-4 h-4" />
+                    <span>Pause</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-4 h-4" />
+                    <span>Lecture</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setReplayPlaying(false);
+                  setReplayStep((s) => Math.min(replaySnapshots.length - 1, s + 1));
+                }}
+                disabled={replayStep >= replaySnapshots.length - 1}
+                className="p-2.5 rounded-xl border border-slate-700 bg-[#151c27] disabled:opacity-35 min-h-[44px] min-w-[44px] flex items-center justify-center"
+                aria-label="Coup suivant"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setReplayPlaying(false);
+                  setReplayStep(replaySnapshots.length - 1);
+                }}
+                disabled={replayStep >= replaySnapshots.length - 1}
+                className="p-2.5 rounded-xl border border-slate-700 bg-[#151c27] disabled:opacity-35 min-h-[44px] min-w-[44px] flex items-center justify-center"
+                aria-label="Fin"
+              >
+                <ChevronsRight className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         </div>
       )}

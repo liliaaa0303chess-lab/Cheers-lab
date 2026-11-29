@@ -9,6 +9,9 @@ import {
   AlertTriangle,
   Trash2,
   ShieldCheck,
+  Info,
+  Grid3x3,
+  LayoutGrid,
 } from 'lucide-react';
 import {
   getForwardDirection,
@@ -42,6 +45,7 @@ import type {
 import { BoardEditor } from './BoardEditor';
 import { ChessBoard } from './ChessBoard';
 import { ChessPieceArtwork } from './ChessPieceArtwork';
+import { CollapsibleSection } from './CollapsibleSection';
 import { validateFamilyFriendlyText } from '../utils/moderation';
 import { safeUuid } from '../utils/safeId';
 
@@ -428,17 +432,16 @@ export const VariantCreator: React.FC<VariantCreatorProps> = ({
         </div>
       </div>
 
+      <div className="space-y-3">
       {/* 1. Informations générales & visibilité */}
-      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] p-5 space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-            1. Informations & Partage
-          </h2>
-          <span className="text-xs text-slate-500 dark:text-slate-400 font-mono-num">
-            Difficulté contrôlée : {controlledDiff} (×{DIFFICULTY_COEFFICIENTS[controlledDiff].toFixed(2)})
-          </span>
-        </div>
-
+      <CollapsibleSection
+        title="1. Informations & Partage"
+        subtitle={draft.name.trim() ? `${draft.name} · ${controlledDiff}` : 'Nom, visibilité, description et difficulté'}
+        badge={`${controlledDiff} (×${DIFFICULTY_COEFFICIENTS[controlledDiff].toFixed(2)})`}
+        icon={<Info className="w-4 h-4 text-sky-400" />}
+        lockedOpen
+        bodyClassName="p-4 sm:p-5 border-t border-slate-200 dark:border-slate-800 space-y-4"
+      >
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <label className="block space-y-1">
             <span className="text-xs text-slate-500 dark:text-slate-400">Nom de la variante</span>
@@ -515,13 +518,16 @@ export const VariantCreator: React.FC<VariantCreatorProps> = ({
             <span>Autoriser les commentaires sur cette variante</span>
           </label>
         </div>
-      </section>
+      </CollapsibleSection>
 
       {/* 2. Plateau */}
-      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] p-5 space-y-4">
-        <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-          2. Création et personnalisation du plateau
-        </h2>
+      <CollapsibleSection
+        title="2. Création et personnalisation du plateau"
+        subtitle="Dimensions, cases supprimées, bloquées ou spéciales ✦"
+        badge={`${draft.board.rows}×${draft.board.cols}`}
+        icon={<Grid3x3 className="w-4 h-4 text-emerald-400" />}
+        bodyClassName="p-4 sm:p-5 border-t border-slate-200 dark:border-slate-800 space-y-4"
+      >
         <BoardEditor
           board={draft.board}
           settings={settings}
@@ -530,19 +536,20 @@ export const VariantCreator: React.FC<VariantCreatorProps> = ({
           onSaveBoardToLibrary={onSaveBoard}
           onNotify={onNotify}
         />
-      </section>
+      </CollapsibleSection>
 
       {/* 3. Pièces de la variante */}
-      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] p-5 space-y-4">
+      <CollapsibleSection
+        title="3. Pièces personnalisées de la variante"
+        subtitle="Sélectionner vos pièces inventées ou en créer de nouvelles"
+        badge={`${draft.pieces.length} choisie${draft.pieces.length > 1 ? 's' : ''}`}
+        icon={<Sparkles className="w-4 h-4 text-amber-400" />}
+        bodyClassName="p-4 sm:p-5 border-t border-slate-200 dark:border-slate-800 space-y-4"
+      >
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-          <div>
-            <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-              3. Pièces personnalisées de la variante
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Cochez vos pièces personnalisées pour les rendre disponibles dans cette variante, ou créez-en de nouvelles.
-            </p>
-          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Cochez vos pièces personnalisées pour les rendre disponibles dans cette variante, ou créez-en de nouvelles.
+          </p>
           <button
             type="button"
             onClick={onOpenPieceCreator}
@@ -585,13 +592,16 @@ export const VariantCreator: React.FC<VariantCreatorProps> = ({
             })}
           </div>
         )}
-      </section>
+      </CollapsibleSection>
 
       {/* 4. Règles générales */}
-      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] p-5 space-y-4">
-        <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-          4. Règles générales
-        </h2>
+      <CollapsibleSection
+        title="4. Règles générales & Moteur"
+        subtitle="Joueurs, équipes, pendule, captures et règles en français"
+        badge={`${draft.players} J · ${compiledRules.activeRules.length} règle${compiledRules.activeRules.length > 1 ? 's' : ''}`}
+        icon={<ShieldCheck className="w-4 h-4 text-violet-400" />}
+        bodyClassName="p-4 sm:p-5 border-t border-slate-200 dark:border-slate-800 space-y-4"
+      >
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <label className="block space-y-1">
@@ -1145,19 +1155,21 @@ export const VariantCreator: React.FC<VariantCreatorProps> = ({
             )}
           </div>
         )}
-      </section>
+      </CollapsibleSection>
 
       {/* 5. Mini-plateau de configuration des pièces */}
-      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] p-5 space-y-4">
+      <CollapsibleSection
+        title="5. Position de départ (Mini-plateau)"
+        subtitle="Placement initial des camps, pièces et vérification des directions"
+        badge={`${Object.keys(draft.setup || {}).length} pièce${Object.keys(draft.setup || {}).length > 1 ? 's' : ''}`}
+        icon={<LayoutGrid className="w-4 h-4 text-sky-400" />}
+        lockedOpen
+        bodyClassName="p-4 sm:p-5 border-t border-slate-200 dark:border-slate-800 space-y-4"
+      >
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-          <div>
-            <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-              5. Position de départ (Mini-plateau de configuration)
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Sélectionnez un camp et une pièce dans le bac, puis touchez une case pour placer (ou touchez une pièce posée pour la retirer).
-            </p>
-          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Sélectionnez un camp et une pièce dans le bac, puis touchez une case pour placer (ou touchez une pièce posée pour la retirer).
+          </p>
           <div className="flex gap-2">
             <button
               type="button"
@@ -1297,7 +1309,8 @@ export const VariantCreator: React.FC<VariantCreatorProps> = ({
             />
           </div>
         </div>
-      </section>
+      </CollapsibleSection>
+      </div>
 
       {/* Barre finale */}
       <div className="flex flex-wrap justify-end gap-3">

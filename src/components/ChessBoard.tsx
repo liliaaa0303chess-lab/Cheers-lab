@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   getPieceDisplaySymbol,
   normalizePieceRef,
@@ -8,6 +8,7 @@ import type {
   AppSettings,
   BoardConfig,
   PieceDef,
+  PieceTexture,
   PlayerSide,
 } from '../types/chess';
 import { ChessPieceArtwork } from './ChessPieceArtwork';
@@ -32,6 +33,7 @@ interface ChessBoardProps {
   lastMove?: { from: number; to: number } | null;
   inCheckSquares?: number[];
   viewerSide?: PlayerSide | null;
+  flipBoard?: boolean;
   compact?: boolean;
   fullscreen?: boolean;
   isMyTurnHighlight?: boolean;
@@ -58,16 +60,13 @@ interface SlideAnimState {
   active: boolean;
 }
 
-interface DragGhostState {
+interface DragGhostMeta {
   from: number;
-  clientX: number;
-  clientY: number;
-  hoverSquare: number | null;
   sizePx: number;
   pieceId?: string;
   symbol: string;
   side: PlayerSide;
-  texture: string;
+  texture: PieceTexture;
   lightColor?: string;
   darkColor?: string;
 }
@@ -84,7 +83,7 @@ function getSquareIdxAtPoint(clientX: number, clientY: number): number | null {
   return null;
 }
 
-export const ChessBoard: React.FC<ChessBoardProps> = ({
+const ChessBoardInner: React.FC<ChessBoardProps> = ({
   board,
   pieces,
   setupMap,
@@ -100,6 +99,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   lastMove = null,
   inCheckSquares = [],
   viewerSide = null,
+  flipBoard: flipBoardOverride,
   compact = false,
   fullscreen = false,
   isMyTurnHighlight = false,
@@ -110,8 +110,11 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   onBoardContextMenu,
   onCellClick,
 }) => {
-  const customMap: Record<string, PieceDef> = {};
-  for (const p of customPieces) customMap[p.id] = p;
+  const customMap = useMemo(() => {
+    const map: Record<string, PieceDef> = {};
+    for (const p of customPieces) map[p.id] = p;
+    return map;
+  }, [customPieces]);
 
   const effectiveTexture =
     opponentThemeOverride?.boardTexture ||
@@ -130,16 +133,21 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     settings?.boardDark ||
     '#788ba2';
 
-  const pieceTexture = settings?.pieceTexture || 'plain';
+  const pieceTexture: PieceTexture = settings?.pieceTexture || 'plain';
   const rows = Math.max(2, Math.min(16, board.rows || 8));
   const cols = Math.max(2, Math.min(16, board.cols || 8));
   const rotation = board.rotation || 0;
   const isDiagonalRotation = rotation % 90 !== 0;
-  const flipBoard = viewerSide === 'black';
+  const flipBoard = flipBoardOverride ?? (viewerSide === 'black');
 
   const [slideAnim, setSlideAnim] = useState<SlideAnimState | null>(null);
-  const [dragGhost, setDragGhost] = useState<DragGhostState | null>(null);
+  const [dragGhost, setDragGhost] = useState<DragGhostMeta | null>(null);
+  const [hoverSquare, setHoverSquare] = useState<number | null>(null);
+  const ghostElRef = useRef<HTMLDivElement | null>(null);
+  const dragPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const hoverSquareRef = useRef<number | null>(null);
   const lastMoveUidRef = useRef<string>('');
+  const justDraggedMoveKeyRef = useRef<string>('');
   const suppressNextClickRef = useRef(false);
 
   const selectedSquareRef = useRef(selectedSquare);
@@ -155,31 +163,40 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     startX: number;
     startY: number;
     moved: boolean;
-    meta: Omit<DragGhostState, 'from' | 'clientX' | 'clientY' | 'hoverSquare'>;
+    meta: DragGhostMeta;
   } | null>(null);
 
   useEffect(() => {
+    const positionGhostDom = (x: number, y: number, sizePx: number) => {
+      dragPosRef.current = { x, y };
+      const el = ghostElRef.current;
+      if (el) {
+        el.style.transform = `translate3d(${x - sizePx / 2}px, ${y - sizePx / 2}px, 0) scale(1.1)`;
+      }
+    };
+
     const handlePointerMove = (e: PointerEvent) => {
       const session = dragSessionRef.current;
       if (!session || e.pointerId !== session.pointerId) return;
 
       if (!session.moved) {
         const dist = Math.hypot(e.clientX - session.startX, e.clientY - session.startY);
-        if (dist < 6) return;
+        if (dist < 4) return;
         session.moved = true;
+        dragPosRef.current = { x: e.clientX, y: e.clientY };
+        setDragGhost(session.meta);
         if (selectedSquareRef.current !== session.from) {
           onCellClickRef.current?.(session.from);
         }
+      } else {
+        positionGhostDom(e.clientX, e.clientY, session.meta.sizePx);
       }
 
-      const hoverSquare = getSquareIdxAtPoint(e.clientX, e.clientY);
-      setDragGhost({
-        from: session.from,
-        clientX: e.clientX,
-        clientY: e.clientY,
-        hoverSquare,
-        ...session.meta,
-      });
+      const nextHover = getSquareIdxAtPoint(e.clientX, e.clientY);
+      if (nextHover !== hoverSquareRef.current) {
+        hoverSquareRef.current = nextHover;
+        setHoverSquare(nextHover);
+      }
     };
 
     const finishDrag = (e: PointerEvent, commitDrop: boolean) => {
@@ -188,6 +205,8 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       const wasMoved = session.moved;
       const fromSq = session.from;
       dragSessionRef.current = null;
+      hoverSquareRef.current = null;
+      setHoverSquare(null);
       setDragGhost(null);
 
       if (wasMoved) {
@@ -198,6 +217,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
         if (commitDrop) {
           const targetSq = getSquareIdxAtPoint(e.clientX, e.clientY);
           if (targetSq !== null && targetSq !== fromSq) {
+            justDraggedMoveKeyRef.current = `${fromSq}->${targetSq}`;
             onPieceDropRef.current?.(fromSq, targetSq);
           }
         }
@@ -230,6 +250,13 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     if (lastMoveUidRef.current === moveKey) return;
     lastMoveUidRef.current = moveKey;
 
+    if (justDraggedMoveKeyRef.current === `${lastMove.from}->${lastMove.to}`) {
+      justDraggedMoveKeyRef.current = '';
+      setSlideAnim(null);
+      return;
+    }
+    justDraggedMoveKeyRef.current = '';
+
     if (
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
@@ -261,7 +288,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
 
     const timer = setTimeout(() => {
       setSlideAnim((curr) => (curr && curr.sq === lastMove.to ? null : curr));
-    }, 185);
+    }, 240);
 
     return () => {
       cancelAnimationFrame(raf1);
@@ -275,11 +302,11 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     ? Math.min(340, Math.max(180, cols * 32))
     : Math.min(680, Math.max(280, cols * 66));
 
-  const legalSet = new Set(legalTargets);
-  const captureSet = new Set(captureTargets);
-  const powerSet = new Set(powerTargets);
-  const premoveTargetSet = new Set(premoveTargets);
-  const checkSet = new Set(inCheckSquares);
+  const legalSet = useMemo(() => new Set(legalTargets), [legalTargets]);
+  const captureSet = useMemo(() => new Set(captureTargets), [captureTargets]);
+  const powerSet = useMemo(() => new Set(powerTargets), [powerTargets]);
+  const premoveTargetSet = useMemo(() => new Set(premoveTargets), [premoveTargets]);
+  const checkSet = useMemo(() => new Set(inCheckSquares), [inCheckSquares]);
 
   const fontSizeClamp = fullscreen
     ? cols >= 13
@@ -365,7 +392,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
           const isLast = lastMove && (lastMove.from === i || lastMove.to === i);
           const isCheck = checkSet.has(i);
           const isDragOrigin = dragGhost?.from === i;
-          const isDragHover = dragGhost?.hoverSquare === i && dragGhost.from !== i;
+          const isDragHover = hoverSquare === i && dragGhost !== null && dragGhost.from !== i;
 
           // Resolve piece either from live GameState `pieces` or setupMap
           let renderPieceId: string | undefined;
@@ -462,6 +489,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                   startY: e.clientY,
                   moved: false,
                   meta: {
+                    from: i,
                     sizePx: Math.max(28, Math.min(rect.width, rect.height) * 0.92),
                     pieceId: renderPieceId,
                     symbol: renderSym,
@@ -552,11 +580,11 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                   } ${isDragOrigin ? 'opacity-20' : isInvisible ? 'opacity-45' : ''} ${
                     isFrozen ? 'ring-1 ring-cyan-300 rounded-full' : ''
                   }`}
-                  style={{
+                    style={{
                     transform: pieceTransform,
                     transition: isGlidingHere
                       ? slideAnim.active
-                        ? 'transform 155ms cubic-bezier(0.2, 0.9, 0.3, 1)'
+                        ? 'transform 210ms cubic-bezier(0.22, 1, 0.36, 1)'
                         : 'none'
                       : undefined,
                     willChange: isGlidingHere ? 'transform' : undefined,
@@ -589,16 +617,17 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
         })}
       </div>
 
-      {/* Floating GPU-composited drag ghost */}
+      {/* Floating GPU-composited drag ghost positioned directly without React re-renders */}
       {dragGhost && (
         <div
+          ref={ghostElRef}
           className={`fixed left-0 top-0 pointer-events-none z-[90] piece-tex-${dragGhost.texture}`}
           style={{
             width: `${dragGhost.sizePx}px`,
             height: `${dragGhost.sizePx}px`,
-            transform: `translate3d(${dragGhost.clientX - dragGhost.sizePx / 2}px, ${
-              dragGhost.clientY - dragGhost.sizePx / 2
-            }px, 0) scale(1.12)`,
+            transform: `translate3d(${dragPosRef.current.x - dragGhost.sizePx / 2}px, ${
+              dragPosRef.current.y - dragGhost.sizePx / 2
+            }px, 0) scale(1.1)`,
             willChange: 'transform',
           }}
         >
@@ -610,10 +639,12 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             lightColor={dragGhost.lightColor}
             darkColor={dragGhost.darkColor}
             mode="board"
-            className="w-full h-full drop-shadow-[0_8px_16px_rgba(0,0,0,0.65)]"
+            className="w-full h-full drop-shadow-[0_10px_18px_rgba(0,0,0,0.65)]"
           />
         </div>
       )}
     </div>
   );
 };
+
+export const ChessBoard = React.memo(ChessBoardInner);

@@ -78,11 +78,8 @@ export const STREAK_RANKS: StreakRank[] = [
 
 export function isStreakRewardDay(streak: number): boolean {
   const safe = Math.max(0, Math.trunc(streak || 0));
-  if (safe <= 0) return false;
-  if ([1, 3, 7, 14, 30, 60].includes(safe)) return true;
-  if (safe > 60 && safe < 120 && safe % 3 === 0) return true;
-  if (safe >= 120) return true;
-  return false;
+  if (safe < 10 || safe > 1000) return false;
+  return safe % 10 === 0;
 }
 
 export function getStreakRewardSummary(streak: number): {
@@ -94,79 +91,46 @@ export function getStreakRewardSummary(streak: number): {
   const rewardDay = isStreakRewardDay(safe);
   const coinsAwarded = 2 + (rewardDay ? 5 : 0);
 
-  if (safe === 1) {
-    return {
-      isRewardDay: true,
-      rewardLabel: 'Insigne ♙ Pion actif + 5 Pièces d’or',
-      coinsAwarded,
-    };
-  }
-  if (safe === 3) {
-    return {
-      isRewardDay: true,
-      rewardLabel: 'Insigne ♘ Cavalier lancé + 5 Pièces d’or',
-      coinsAwarded,
-    };
-  }
-  if (safe === 7) {
-    return {
-      isRewardDay: true,
-      rewardLabel: 'Insigne ♗ Fou fidèle + 5 Pièces d’or',
-      coinsAwarded,
-    };
-  }
-  if (safe === 14) {
-    return {
-      isRewardDay: true,
-      rewardLabel: 'Insigne ♖ Tour de garde + 5 Pièces d’or',
-      coinsAwarded,
-    };
-  }
   if (safe === 30) {
     return {
       isRewardDay: true,
-      rewardLabel: 'Insigne ♕ Dame impériale + Pièce secrète « Dame Éclipse » + 5 Pièces d’or',
+      rewardLabel: 'Palier des 10 jours (Jour 30 / 1000) : Pièce secrète « Dame Éclipse » + 5 Pièces d’or',
       coinsAwarded,
     };
   }
   if (safe === 60) {
     return {
       isRewardDay: true,
-      rewardLabel: 'Insigne ♔ Roi éternel + Pièce secrète « Roi Fantôme » + 5 Pièces d’or',
+      rewardLabel: 'Palier des 10 jours (Jour 60 / 1000) : Pièce secrète « Roi Fantôme » + 5 Pièces d’or',
       coinsAwarded,
     };
   }
-  if (safe > 60 && safe < 120) {
-    if (safe % 3 === 0) {
-      return {
-        isRewardDay: true,
-        rewardLabel: 'Sceau royal (tous les 3 jours) + 5 Pièces d’or',
-        coinsAwarded,
-      };
-    }
+  if (safe === 1000) {
+    return {
+      isRewardDay: true,
+      rewardLabel: 'Palier final (Jour 1000 / 1000) + 5 Pièces d’or — fin des récompenses tous les 10 jours !',
+      coinsAwarded,
+    };
+  }
+  if (rewardDay) {
+    return {
+      isRewardDay: true,
+      rewardLabel: `Récompense des 10 jours (Jour ${safe} / 1000) + 5 Pièces d’or`,
+      coinsAwarded,
+    };
+  }
+  if (safe > 1000) {
     return {
       isRewardDay: false,
-      rewardLabel: '+2 Pièces d’or du jour',
+      rewardLabel: 'Palier maximal de 1000 jours atteint (les récompenses tous les 10 jours s’arrêtent à 1000 j)',
       coinsAwarded,
     };
   }
-  if (safe === 120) {
-    return {
-      isRewardDay: true,
-      rewardLabel: 'Transformation ultime ✦ Le Premier Coup + 7 Pièces d’or/jour',
-      coinsAwarded,
-    };
-  }
-  if (safe > 120) {
-    return {
-      isRewardDay: true,
-      rewardLabel: 'Récompense quotidienne ✦ Le Premier Coup (+7 Pièces d’or)',
-      coinsAwarded,
-    };
-  }
+
+  const nextTen = Math.min(1000, Math.floor(safe / 10) * 10 + 10);
   return {
     isRewardDay: false,
-    rewardLabel: '+2 Pièces d’or du jour',
+    rewardLabel: `+2 Pièces d’or du jour · Prochaine récompense des 10 jours : Jour ${nextTen} / 1000`,
     coinsAwarded,
   };
 }

@@ -12,6 +12,7 @@ import { getPlayerLevel } from '../engine/eol';
 import type { Profile, Variant } from '../types/chess';
 import { getStreakRank } from '../utils/streaks';
 import { ChessPieceArtwork } from './ChessPieceArtwork';
+import { CollapsibleSection } from './CollapsibleSection';
 
 export type ScreenId =
   | 'home'
@@ -83,13 +84,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
     {
       id: 'library',
       title: 'Bibliothèque',
-      subtitle: 'Variantes créées ou dérivées, plateaux et pièces enregistrés',
+      subtitle: 'Variantes créées ou dérivées, plateaux, pièces et amis',
       icon: <Library className="w-5 h-5" />,
+    },
+    {
+      id: 'settings',
+      title: 'Profil & Paramètres',
+      subtitle: 'Thème, carte de combat, pièces d’or, Cloud et tutoriel',
+      icon: <Settings className="w-5 h-5" />,
     },
   ];
 
   return (
-    <div className="space-y-5 sm:space-y-8">
+    <div className="space-y-4 sm:space-y-6">
       {/* En-tête & résumé Profil ÉOL */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] p-4 sm:p-6">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4">
@@ -196,23 +203,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       </section>
 
-      {/* Les 5 sections principales + Paramètres */}
-      <section className="space-y-2.5 sm:space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base sm:text-lg font-semibold text-slate-900 dark:text-slate-100">
-            Accès rapide
-          </h2>
-          <button
-            type="button"
-            data-tutorial="home-settings"
-            onClick={() => onNavigate('settings')}
-            className="inline-flex items-center gap-1.5 text-sm text-slate-600 dark:text-slate-300 hover:text-sky-400 transition-colors min-h-[40px] px-2"
-          >
-            <Settings className="w-4 h-4" />
-            <span>Paramètres</span>
-          </button>
-        </div>
-
+      {/* Accès rapide (toujours ouvert) */}
+      <CollapsibleSection
+        title="Accès rapide"
+        subtitle="Créer, découvrir, jouer, historique, bibliothèque et paramètres"
+        badge="6 rubriques"
+        icon={<Compass className="w-4 h-4 text-sky-400" />}
+        lockedOpen
+      >
         <div
           data-tutorial="home-quick-grid"
           className="grid grid-cols-2 gap-2 sm:gap-3 rounded-xl"
@@ -223,10 +221,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
               type="button"
               data-tutorial={`home-${sec.id}`}
               onClick={() => onNavigate(sec.id)}
-              className={`group flex items-center sm:items-start gap-2.5 sm:gap-4 p-2.5 sm:p-4 rounded-xl border text-left transition-colors duration-150 ${
+              className={`group flex items-center sm:items-start gap-2.5 sm:gap-4 p-2.5 sm:p-4 rounded-xl border text-left transition-colors duration-150 min-h-[52px] ${
                 sec.primary
                   ? 'col-span-2 border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/15 dark:bg-sky-500/10'
-                  : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] hover:border-slate-300 dark:hover:border-slate-700'
+                  : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0f151f] hover:border-slate-300 dark:hover:border-slate-700'
               }`}
             >
               <span
@@ -249,19 +247,22 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </button>
           ))}
         </div>
-      </section>
+      </CollapsibleSection>
 
-      {/* Variantes prêtes à jouer */}
+      {/* Variantes prêtes à jouer (toujours ouvert) */}
       {recentVariants.length > 0 && (
-        <section className="space-y-3">
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-            Lancer rapidement une partie
-          </h2>
+        <CollapsibleSection
+          title="Lancer rapidement une partie"
+          subtitle="Vos variantes prêtes à jouer en un clic"
+          badge={`${Math.min(3, recentVariants.length)}`}
+          icon={<Play className="w-4 h-4 text-emerald-400" />}
+          lockedOpen
+        >
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {recentVariants.slice(0, 3).map((v) => (
               <div
                 key={v.id}
-                className="flex flex-col justify-between p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27]"
+                className="flex flex-col justify-between p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0f151f]"
               >
                 <div>
                   <h3 className="font-semibold text-slate-900 dark:text-slate-100 truncate">
@@ -284,7 +285,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </div>
             ))}
           </div>
-        </section>
+        </CollapsibleSection>
       )}
     </div>
   );

@@ -14,6 +14,7 @@ import {
   Lock,
   Palette,
   Play,
+  Share2,
   Star,
   Swords,
   Trash2,
@@ -44,6 +45,8 @@ interface LibraryViewProps {
   friends?: FriendEntry[];
   friendRequests?: FriendRequestEntry[];
   onlineStatusByUid?: Record<string, boolean>;
+  myFriendUid?: string;
+  myNickname?: string;
   onPlayVariant: (v: Variant) => void;
   onEditVariant: (v: Variant) => void;
   onDuplicateVariant: (v: Variant) => void;
@@ -64,7 +67,7 @@ interface LibraryViewProps {
   onNotify: (msg: string) => void;
 }
 
-type LibrarySectionId = 'variants' | 'boards' | 'pieces' | 'friends' | 'themes';
+type LibrarySectionId = 'boards' | 'pieces' | 'themes';
 
 function friendToBattleCard(
   f: FriendEntry,
@@ -96,6 +99,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   friends = [],
   friendRequests = [],
   onlineStatusByUid = {},
+  myFriendUid = '',
+  myNickname = '',
   onPlayVariant,
   onEditVariant,
   onDuplicateVariant,
@@ -115,10 +120,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onRemoveFriend,
   onNotify,
 }) => {
-  const [openSections, setOpenSections] = useState<Partial<Record<LibrarySectionId, boolean>>>({
-    variants: true,
-    friends: friendRequests.length > 0,
-  });
+  const [openSections, setOpenSections] = useState<Partial<Record<LibrarySectionId, boolean>>>({});
   const [challengeVariantByFriend, setChallengeVariantByFriend] = useState<Record<string, string>>(
     {}
   );
@@ -200,14 +202,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       </div>
 
       <div className="space-y-3">
-        {/* 1. Dépliant Variantes */}
+        {/* 1. Variantes (toujours ouvert) */}
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] overflow-hidden">
-          <button
-            type="button"
-            onClick={() => toggleSection('variants')}
-            aria-expanded={Boolean(openSections.variants)}
-            className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
-          >
+          <div className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left">
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-sky-500/10 border border-sky-500/25 flex items-center justify-center shrink-0">
                 <Layers className="w-4 h-4 text-sky-400" />
@@ -221,15 +218,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 </div>
               </div>
             </div>
-            <ChevronDown
-              className={`w-5 h-5 text-slate-400 shrink-0 transition-transform duration-200 ${
-                openSections.variants ? 'rotate-180 text-sky-400' : ''
-              }`}
-            />
-          </button>
+          </div>
 
-          {openSections.variants && (
-            <div className="px-5 pb-5 pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+          <div className="px-5 pb-5 pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
               {variants.length === 0 ? (
                 <p className="text-sm text-slate-500">Aucune variante enregistrée.</p>
               ) : (
@@ -335,8 +326,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   })}
                 </div>
               )}
-            </div>
-          )}
+          </div>
         </section>
 
         {/* 2. Dépliant Plateaux */}
@@ -575,14 +565,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           )}
         </section>
 
-        {/* 4. Dépliant Amis */}
+        {/* 4. Amis (toujours ouvert) */}
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] overflow-hidden">
-          <button
-            type="button"
-            onClick={() => toggleSection('friends')}
-            aria-expanded={Boolean(openSections.friends)}
-            className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
-          >
+          <div className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left">
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-violet-500/10 border border-violet-500/25 flex items-center justify-center shrink-0">
                 <Users className="w-4 h-4 text-violet-400" />
@@ -601,15 +586,80 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 </div>
               </div>
             </div>
-            <ChevronDown
-              className={`w-5 h-5 text-slate-400 shrink-0 transition-transform duration-200 ${
-                openSections.friends ? 'rotate-180 text-sky-400' : ''
-              }`}
-            />
-          </button>
+          </div>
 
-          {openSections.friends && (
-            <div className="px-5 pb-5 pt-4 border-t border-slate-200 dark:border-slate-800 space-y-5">
+          <div className="px-5 pb-5 pt-4 border-t border-slate-200 dark:border-slate-800 space-y-5">
+              {/* Lien & message d'invitation d'ami */}
+              {myFriendUid && (() => {
+                const inviteUrl = `${getPublicAppUrl()}/?friend=${encodeURIComponent(myFriendUid)}${
+                  myNickname ? `&name=${encodeURIComponent(myNickname)}` : ''
+                }`;
+                const inviteMessage = `Rejoins-moi sur Chess Lab ! Clique sur ce lien pour m’ajouter en ami et jouer ensemble : ${inviteUrl}`;
+                const copyText = async (text: string, okMsg: string) => {
+                  try {
+                    await navigator.clipboard.writeText(text);
+                    onNotify(okMsg);
+                  } catch {
+                    onNotify('Impossible de copier automatiquement.');
+                  }
+                };
+                const handleShareInvite = async () => {
+                  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+                    try {
+                      await navigator.share({
+                        title: 'Chess Lab — Invitation d’ami',
+                        text: inviteMessage,
+                        url: inviteUrl,
+                      });
+                      return;
+                    } catch (err) {
+                      if ((err as { name?: string })?.name === 'AbortError') return;
+                    }
+                  }
+                  await copyText(inviteMessage, 'Message d’invitation copié !');
+                };
+
+                return (
+                  <div className="rounded-xl border border-violet-500/30 bg-violet-500/5 p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs font-semibold text-violet-300 flex items-center gap-1.5">
+                        <Link2 className="w-3.5 h-3.5" />
+                        <span>Inviter un ami avec un lien</span>
+                      </div>
+                    </div>
+                    <p className="text-xs text-slate-300 bg-[#0f151f] border border-slate-800 rounded-lg px-3 py-2 select-all break-words">
+                      {inviteMessage}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void copyText(inviteMessage, 'Message d’invitation copié !')}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-violet-500 hover:bg-violet-400 text-slate-950 font-bold text-xs min-h-[44px]"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copier le message</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void copyText(inviteUrl, 'Lien d’ami copié !')}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-700 bg-[#0f151f] hover:border-sky-400 text-slate-200 font-semibold text-xs min-h-[44px]"
+                      >
+                        <Link2 className="w-3.5 h-3.5 text-sky-400" />
+                        <span>Copier le lien</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleShareInvite()}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-700 bg-[#0f151f] hover:border-emerald-400 text-slate-200 font-semibold text-xs min-h-[44px]"
+                      >
+                        <Share2 className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>Partager</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Demandes d'ami reçues */}
               {friendRequests.length > 0 && (
                 <div className="space-y-2">
@@ -748,8 +798,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   })}
                 </div>
               )}
-            </div>
-          )}
+          </div>
         </section>
 
         {/* 5. Dépliant Thèmes & textures enregistrés */}

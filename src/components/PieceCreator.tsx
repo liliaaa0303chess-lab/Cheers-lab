@@ -1,5 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeft, FlaskConical, Trash2, Edit3, Sparkles, CheckCircle2 } from 'lucide-react';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Compass,
+  Edit3,
+  FlaskConical,
+  Layers,
+  Sparkles,
+  Trash2,
+  Wand2,
+} from 'lucide-react';
 import {
   createInitialGameState,
   explainBlockedMove,
@@ -18,6 +28,7 @@ import type {
 } from '../types/chess';
 import { ChessBoard } from './ChessBoard';
 import { ChessPieceArtwork } from './ChessPieceArtwork';
+import { CollapsibleSection } from './CollapsibleSection';
 import { validateFamilyFriendlyText } from '../utils/moderation';
 import { safeUuid } from '../utils/safeId';
 
@@ -130,6 +141,13 @@ export const PieceCreator: React.FC<PieceCreatorProps> = ({
   const [placeMode, setPlaceMode] = useState<'self' | 'enemy'>('self');
   const [enemyPieceId, setEnemyPieceId] = useState<string>('builtin:P');
   const [testWithVariantRules, setTestWithVariantRules] = useState<boolean>(true);
+  const [openSections, setOpenSections] = useState<
+    Partial<Record<'method2' | 'saved', boolean>>
+  >({});
+
+  const toggleSection = (key: 'method2' | 'saved') => {
+    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   const boardForTest = currentVariant?.board || currentVariantBoard || makeDefaultBoard(8, 8);
 
@@ -245,7 +263,9 @@ export const PieceCreator: React.FC<PieceCreatorProps> = ({
       );
       setTestSquare(firstValid >= 0 ? firstValid : null);
     }
-    document.getElementById('piece-test-panel')?.scrollIntoView({ behavior: 'smooth' });
+    requestAnimationFrame(() => {
+      document.getElementById('piece-test-panel')?.scrollIntoView({ behavior: 'smooth' });
+    });
   };
 
   const handleTestCellClick = (index: number) => {
@@ -327,11 +347,11 @@ export const PieceCreator: React.FC<PieceCreatorProps> = ({
         {/* Formulaire de création */}
         <form
           onSubmit={handleSubmit}
-          className="lg:col-span-7 space-y-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] p-5"
+          className="lg:col-span-7 space-y-3"
         >
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between px-1">
             <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-              {form.id ? 'Modifier la pièce' : 'Nouvelle pièce'}
+              {form.id ? `Modifier : ${form.name || 'la pièce'}` : 'Nouvelle pièce'}
             </h2>
             {form.id && (
               <button
@@ -344,83 +364,94 @@ export const PieceCreator: React.FC<PieceCreatorProps> = ({
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-            <label className="sm:col-span-3 block space-y-1">
-              <span className="text-xs text-slate-500 dark:text-slate-400">Nom de la pièce</span>
-              <input
-                type="text"
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-                placeholder="Ex. Dragon, Sentinelle, Chimère"
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0f151f] px-3 py-2 text-sm"
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-xs text-slate-500 dark:text-slate-400">Visibilité</span>
-              <select
-                value={
-                  form.id && publicVariantPieceIds.includes(form.id)
-                    ? 'public'
-                    : form.visibility || 'private'
-                }
-                disabled={Boolean(form.id && publicVariantPieceIds.includes(form.id))}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    visibility: e.target.value === 'public' ? 'public' : 'private',
-                  })
-                }
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0f151f] px-3 py-2 text-sm disabled:opacity-60"
-              >
-                <option value="private">Privée</option>
-                <option value="public">Publique</option>
-              </select>
-            </label>
-          </div>
-          <div className="space-y-1.5">
-            <span className="text-xs text-slate-500 dark:text-slate-400 block">
-              Symbole visuel de la pièce
-            </span>
-            <div className="flex flex-wrap gap-2">
-              {SYMBOLS.map((s) => {
-                const active = canonicalSymbolKey(form.symbol) === s;
-                return (
-                  <button
-                    key={s}
-                    type="button"
-                    onClick={() => setForm({ ...form, symbol: s })}
-                    aria-label={`Choisir le symbole ${s}`}
-                    className={`w-11 h-11 rounded-xl border flex items-center justify-center p-1.5 transition-transform active:scale-95 ${
-                      active
-                        ? 'border-sky-500 bg-sky-500/20 ring-2 ring-sky-400/40'
-                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0f151f] hover:border-slate-400'
-                    }`}
-                  >
-                    <ChessPieceArtwork
-                      symbol={s}
-                      side="white"
-                      texture={form.texture}
-                      lightColor={form.light}
-                      darkColor={form.dark}
-                      mode="board"
-                      className="w-7 h-7"
-                    />
-                  </button>
-                );
-              })}
+          <CollapsibleSection
+            title="1. Identité & Apparence"
+            subtitle={form.name.trim() ? `${form.symbol} ${form.name}` : 'Nom, visibilité et symbole visuel'}
+            icon={<Sparkles className="w-4 h-4 text-sky-400" />}
+            lockedOpen
+            bodyClassName="p-4 border-t border-slate-200 dark:border-slate-800 space-y-4"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+              <label className="sm:col-span-3 block space-y-1">
+                <span className="text-xs text-slate-500 dark:text-slate-400">Nom de la pièce</span>
+                <input
+                  type="text"
+                  value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  placeholder="Ex. Dragon, Sentinelle, Chimère"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0f151f] px-3 py-2 text-sm"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs text-slate-500 dark:text-slate-400">Visibilité</span>
+                <select
+                  value={
+                    form.id && publicVariantPieceIds.includes(form.id)
+                      ? 'public'
+                      : form.visibility || 'private'
+                  }
+                  disabled={Boolean(form.id && publicVariantPieceIds.includes(form.id))}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      visibility: e.target.value === 'public' ? 'public' : 'private',
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0f151f] px-3 py-2 text-sm disabled:opacity-60"
+                >
+                  <option value="private">Privée</option>
+                  <option value="public">Publique</option>
+                </select>
+              </label>
             </div>
-          </div>
-          {form.id && publicVariantPieceIds.includes(form.id) && (
-            <p className="text-[11px] text-sky-400">
-              Cette pièce est utilisée dans une variante publique : elle reste automatiquement publique.
-            </p>
-          )}
+            <div className="space-y-1.5">
+              <span className="text-xs text-slate-500 dark:text-slate-400 block">
+                Symbole visuel de la pièce
+              </span>
+              <div className="flex flex-wrap gap-2">
+                {SYMBOLS.map((s) => {
+                  const active = canonicalSymbolKey(form.symbol) === s;
+                  return (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => setForm({ ...form, symbol: s })}
+                      aria-label={`Choisir le symbole ${s}`}
+                      className={`w-11 h-11 rounded-xl border flex items-center justify-center p-1.5 transition-transform active:scale-95 ${
+                        active
+                          ? 'border-sky-500 bg-sky-500/20 ring-2 ring-sky-400/40'
+                          : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0f151f] hover:border-slate-400'
+                      }`}
+                    >
+                      <ChessPieceArtwork
+                        symbol={s}
+                        side="white"
+                        texture={form.texture}
+                        lightColor={form.light}
+                        darkColor={form.dark}
+                        mode="board"
+                        className="w-7 h-7"
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            {form.id && publicVariantPieceIds.includes(form.id) && (
+              <p className="text-[11px] text-sky-400">
+                Cette pièce est utilisée dans une variante publique : elle reste automatiquement publique.
+              </p>
+            )}
+          </CollapsibleSection>
 
           {/* Méthode 1 : Combinaison de déplacements */}
-          <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
-            <div className="text-sm font-medium text-slate-800 dark:text-slate-200">
-              Méthode 1 — Combinaison de déplacements classiques
-            </div>
+          <CollapsibleSection
+            title="2. Déplacements classiques (combinaison)"
+            subtitle="Tour, Fou, Cavalier, Roi, Pion, portée et saut"
+            icon={<Compass className="w-4 h-4 text-emerald-400" />}
+            lockedOpen
+            bodyClassName="p-4 border-t border-slate-200 dark:border-slate-800 space-y-3"
+          >
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
               {(
                 [
@@ -534,14 +565,17 @@ export const PieceCreator: React.FC<PieceCreatorProps> = ({
                 <span>Ne peut pas capturer (pièce pacifique)</span>
               </label>
             </div>
-          </div>
+          </CollapsibleSection>
 
           {/* Méthode 2 : Création libre & Capacités spéciales */}
-          <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800">
-            <div className="text-sm font-medium text-slate-800 dark:text-slate-200">
-              Méthode 2 — Déplacements libres & Pouvoirs spéciaux
-            </div>
-
+          <CollapsibleSection
+            title="3. Déplacements libres & Pouvoirs spéciaux"
+            subtitle="Texte libre (Chameau, Amazone...), pouvoirs et texture"
+            icon={<Wand2 className="w-4 h-4 text-violet-400" />}
+            open={Boolean(openSections.method2)}
+            onToggle={() => toggleSection('method2')}
+            bodyClassName="p-4 border-t border-slate-200 dark:border-slate-800 space-y-3"
+          >
             <div className="space-y-1.5">
               <label className="block space-y-1">
                 <span className="text-xs text-slate-500 dark:text-slate-400">
@@ -696,7 +730,7 @@ export const PieceCreator: React.FC<PieceCreatorProps> = ({
                 </div>
               </div>
             )}
-          </div>
+          </CollapsibleSection>
 
           <div className="flex flex-wrap gap-2 pt-2">
             <button
@@ -724,20 +758,15 @@ export const PieceCreator: React.FC<PieceCreatorProps> = ({
         </form>
 
         {/* Mini-plateau de test exact + bibliothèque de pièces */}
-        <div className="lg:col-span-5 space-y-5">
-          <section
-            id="piece-test-panel"
-            className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] p-5 space-y-3"
+        <div className="lg:col-span-5 space-y-3" id="piece-test-panel">
+          <CollapsibleSection
+            title="Tester ma pièce"
+            subtitle="Essayer les coups et pouvoirs sur le plateau réel"
+            badge={`Plateau ${boardForTest.rows}×${boardForTest.cols}`}
+            icon={<FlaskConical className="w-4 h-4 text-emerald-400" />}
+            lockedOpen
+            bodyClassName="p-4 border-t border-slate-200 dark:border-slate-800 space-y-3"
           >
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-                Tester ma pièce
-              </h2>
-              <span className="text-xs text-slate-500 dark:text-slate-400 font-mono-num">
-                Plateau {boardForTest.rows}×{boardForTest.cols}
-              </span>
-            </div>
-
             {currentVariant && (
               <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
                 <input
@@ -850,13 +879,18 @@ export const PieceCreator: React.FC<PieceCreatorProps> = ({
                 </span>
               </div>
             )}
-          </section>
+          </CollapsibleSection>
 
           {/* Bibliothèque de pièces */}
-          <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] p-5 space-y-3">
-            <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-              Pièces enregistrées ({pieces.length})
-            </h2>
+          <CollapsibleSection
+            title="Pièces enregistrées"
+            subtitle="Tester, modifier ou supprimer vos pièces"
+            badge={`${pieces.length}`}
+            icon={<Layers className="w-4 h-4 text-sky-400" />}
+            open={Boolean(openSections.saved)}
+            onToggle={() => toggleSection('saved')}
+            bodyClassName="p-4 border-t border-slate-200 dark:border-slate-800"
+          >
             {pieces.length === 0 ? (
               <p className="text-sm text-slate-500">Aucune pièce personnalisée.</p>
             ) : (
@@ -910,7 +944,12 @@ export const PieceCreator: React.FC<PieceCreatorProps> = ({
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
-                        onClick={() => setTestingPieceId(p.id)}
+                        onClick={() => {
+                          setTestingPieceId(p.id);
+                          requestAnimationFrame(() => {
+                            document.getElementById('piece-test-panel')?.scrollIntoView({ behavior: 'smooth' });
+                          });
+                        }}
                         className="p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-emerald-500 min-h-[40px] min-w-[40px] flex items-center justify-center"
                         title="Tester"
                       >
@@ -918,7 +957,9 @@ export const PieceCreator: React.FC<PieceCreatorProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setForm(p)}
+                        onClick={() => {
+                          setForm(p);
+                        }}
                         className="p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-sky-500 min-h-[40px] min-w-[40px] flex items-center justify-center"
                         title="Modifier"
                       >
@@ -937,7 +978,7 @@ export const PieceCreator: React.FC<PieceCreatorProps> = ({
                 ))}
               </div>
             )}
-          </section>
+          </CollapsibleSection>
         </div>
       </div>
     </div>

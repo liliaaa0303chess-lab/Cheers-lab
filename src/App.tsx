@@ -169,6 +169,19 @@ export default function App() {
     variantId: string;
     nonce: number;
   } | null>(null);
+  const [pendingFriendLink, setPendingFriendLink] = useState<{
+    uid: string;
+    name?: string;
+  } | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    const friendUid = params.get('friend')?.trim();
+    if (!friendUid) return null;
+    return {
+      uid: friendUid,
+      name: params.get('name')?.trim() || undefined,
+    };
+  });
 
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -260,21 +273,53 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toastMsg]);
 
-  // Persist locally on every state change
+  // Debounced local persistence + flush on pagehide / visibilitychange
+  const sessionNavRef = useRef({
+    screen,
+    selectedPlayVariantId,
+    playInitialMode,
+    playInitialCompetitive,
+    variantDraft,
+  });
+  sessionNavRef.current = {
+    screen,
+    selectedPlayVariantId,
+    playInitialMode,
+    playInitialCompetitive,
+    variantDraft,
+  };
+  const lastPublicFetchRef = useRef<number>(0);
+
   useEffect(() => {
-    saveLocalState(state);
+    const t = setTimeout(() => {
+      saveLocalState(stateRef.current);
+    }, 400);
+    return () => clearTimeout(t);
   }, [state]);
 
-  // Persist current navigation screen & active draft in sessionStorage against mobile OS reloads
   useEffect(() => {
-    saveSessionNav({
-      screen,
-      selectedPlayVariantId,
-      playInitialMode,
-      playInitialCompetitive,
-      variantDraft,
-    });
+    const t = setTimeout(() => {
+      saveSessionNav(sessionNavRef.current);
+    }, 250);
+    return () => clearTimeout(t);
   }, [screen, selectedPlayVariantId, playInitialMode, playInitialCompetitive, variantDraft]);
+
+  useEffect(() => {
+    const flushNow = () => {
+      saveLocalState(stateRef.current);
+      saveSessionNav(sessionNavRef.current);
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flushNow();
+    };
+    window.addEventListener('pagehide', flushNow);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flushNow);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      flushNow();
+    };
+  }, []);
 
   // Sync theme dark/light & accent color (keep html/body background matched to prevent white flash)
   useEffect(() => {
@@ -726,6 +771,7 @@ export default function App() {
 
     const params = new URLSearchParams(window.location.search);
     const sharedRoom = params.get('room');
+    const sharedFriend = params.get('friend');
     if (sharedRoom && sharedRoom.trim()) {
       const cleanCode = sharedRoom.trim().toUpperCase().slice(0, 10);
       setInitialJoinRoomCode(cleanCode);
@@ -760,7 +806,7 @@ export default function App() {
           }
         });
       }
-    } else if (!sharedRoom && state.profile.nickname) {
+    } else if (!sharedRoom && !sharedFriend && state.profile.nickname) {
       const pendingOnline = loadActiveOnlineSession();
       if (pendingOnline && pendingOnline.userId === state.profile.id) {
         if (pendingOnline.variantId) {
@@ -788,10 +834,14 @@ export default function App() {
     };
   }, []);
 
-  // Refresh public variants when navigating to Home, Discover, or Play
+  // Refresh public variants when navigating to Home, Discover, or Play (throttled 15s)
   useEffect(() => {
     if (screen === 'discover' || screen === 'play' || screen === 'home') {
-      void fetchPublicVariants('').then(mergePublicIntoList);
+      const now = Date.now();
+      if (now - lastPublicFetchRef.current > 15_000) {
+        lastPublicFetchRef.current = now;
+        void fetchPublicVariants('').then(mergePublicIntoList);
+      }
     }
   }, [screen]);
 
@@ -1324,6 +1374,53 @@ export default function App() {
     }
     notify(`Demande d’ami envoyée à ${meta?.nickname || 'ce joueur'} !`);
   };
+
+  useEffect(() => {
+    if (!pendingFriendLink || !state.profile.nickname) return;
+    const { uid: targetUid, name: targetName } = pendingFriendLink;
+    setPendingFriendLink(null);
+
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('friend');
+      url.searchParams.delete('name');
+      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+    } catch {
+      // ignore history error
+    }
+
+    const isSelf =
+      targetUid === state.profile.id || (firebaseUser ? targetUid === firebaseUser.uid : false);
+    if (isSelf) {
+      notify('C’est votre propre lien d’ami !');
+      return;
+    }
+
+    setScreen('library');
+    const fallback: PublicPlayerProfile = {
+      uid: targetUid,
+      nickname: targetName || 'Joueur',
+      avatarColor: '#7ebcff',
+      avatarSymbol: '♔',
+      eol: 400,
+      gamesPlayed: 0,
+      wins: 0,
+      streakPieceSymbol: '♙',
+      battleCardStyle: 'classic',
+      isOnline: onlineStatusByUid[targetUid] ?? true,
+      loginStreak: 1,
+      bestLoginStreak: 1,
+      goldCoins: 0,
+      unlockedTitles: [],
+      publicVariants: publicVariants.filter((v) => v.creatorId === targetUid),
+      publicPieces: [],
+      publicBoards: [],
+    };
+    void handleOpenProfileByUid(targetUid, fallback);
+    if (!friendsWithOnlineStatus.some((f) => f.uid === targetUid)) {
+      void handleSendFriendRequest(targetUid, { nickname: targetName || 'ce joueur' });
+    }
+  }, [pendingFriendLink, state.profile.nickname, state.profile.id, firebaseUser?.uid]);
 
   const handleRespondFriendRequest = async (req: FriendRequestEntry, accept: boolean) => {
     setIncomingFriendRequests((prev) => prev.filter((r) => r.id !== req.id));
@@ -2085,6 +2182,8 @@ export default function App() {
             friends={friendsWithOnlineStatus}
             friendRequests={incomingFriendRequests}
             onlineStatusByUid={onlineStatusByUid}
+            myFriendUid={firebaseUser?.uid || state.profile.id}
+            myNickname={state.profile.nickname}
             onPlayVariant={(v) => {
               setSelectedPlayVariantId(v.id);
               setPlayInitialMode('ai');

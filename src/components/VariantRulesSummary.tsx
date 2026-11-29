@@ -30,17 +30,21 @@ export const VariantRulesSummary: React.FC<VariantRulesSummaryProps> = ({
   const familiarity = getFamiliarityInfo(priorGames);
   const isCreator = variant.creatorId === profile.id;
 
-  const pieceMap: Record<string, PieceDef> = {};
-  for (const p of customPieces) pieceMap[p.id] = p;
-  for (const p of variant.customPieceDefs || []) pieceMap[p.id] = p;
+  const pieceMap = useMemo(() => {
+    const map: Record<string, PieceDef> = {};
+    for (const p of customPieces) map[p.id] = p;
+    for (const p of variant.customPieceDefs || []) map[p.id] = p;
+    return map;
+  }, [customPieces, variant.customPieceDefs]);
 
-  const activeCustomPieces = (variant.pieces || [])
-    .map((id) => pieceMap[id])
-    .filter(Boolean);
+  const activeCustomPieces = useMemo(
+    () => (variant.pieces || []).map((id) => pieceMap[id]).filter(Boolean),
+    [variant.pieces, pieceMap]
+  );
 
   const compiled = useMemo(
     () => compileVariantRules(variant, Object.values(pieceMap)),
-    [variant, customPieces]
+    [variant, pieceMap]
   );
 
   const victoryLabels: Record<string, string> = {
