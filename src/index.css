@@ -158,3 +158,22 @@ h1, h2, h3, .font-display {
   animation: fade-in 220ms ease-out;
 }
 
+@keyframes firework-burst {
+  0% {
+    transform: translate(-50%, -50%) scale(0.25);
+    opacity: 0.95;
+  }
+  70% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.75);
+    opacity: 0;
+  }
+}
+
+.animate-firework-burst {
+  animation: firework-burst 1.6s ease-out infinite;
+  will-change: transform, opacity;
+}
+

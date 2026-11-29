@@ -46,6 +46,9 @@ interface ChessBoardProps {
     victoryCrownFrame?: boolean;
     boardGoldSheen?: boolean;
     turnAura?: boolean;
+    moveTrailCyan?: boolean;
+    auroraBorder?: boolean;
+    neonLegalDots?: boolean;
   };
   canDragSquare?: (index: number) => boolean;
   onPieceDrop?: (from: number, to: number) => void;
@@ -93,6 +96,8 @@ interface BoardSquareProps {
   captureSparks: boolean;
   checkPulse: boolean;
   powerShimmer: boolean;
+  moveTrailCyan: boolean;
+  neonLegalDots: boolean;
   renderPieceId?: string;
   renderSym: string | null;
   renderSide: PlayerSide;
@@ -142,6 +147,8 @@ const BoardSquare = React.memo<BoardSquareProps>(
     captureSparks,
     checkPulse,
     powerShimmer,
+    moveTrailCyan,
+    neonLegalDots,
     renderPieceId,
     renderSym,
     renderSide,
@@ -214,9 +221,11 @@ const BoardSquare = React.memo<BoardSquareProps>(
           isPremoveSq && !isSelected
             ? 'ring-2 ring-inset ring-cyan-400 bg-cyan-500/25!'
             : isLast && !isSelected
-              ? goldLastMove
-                ? 'ring-2 ring-inset ring-amber-400 shadow-[inset_0_0_12px_rgba(251,191,36,0.45)]'
-                : 'ring-2 ring-inset ring-sky-400/80'
+              ? moveTrailCyan
+                ? 'ring-2 ring-inset ring-cyan-300 shadow-[inset_0_0_14px_rgba(34,211,238,0.45)]'
+                : goldLastMove
+                  ? 'ring-2 ring-inset ring-amber-400 shadow-[inset_0_0_12px_rgba(251,191,36,0.45)]'
+                  : 'ring-2 ring-inset ring-sky-400/80'
               : ''
         } ${
           isCheck
@@ -237,7 +246,13 @@ const BoardSquare = React.memo<BoardSquareProps>(
         )}
 
         {isLegal && !renderSym && !isCapture && (
-          <span className="w-[28%] h-[28%] rounded-full bg-emerald-400/75 pointer-events-none" />
+          <span
+            className={`w-[28%] h-[28%] rounded-full pointer-events-none ${
+              neonLegalDots
+                ? 'bg-cyan-300/90 ring-2 ring-emerald-300/70 shadow-[0_0_8px_rgba(34,211,238,0.85)]'
+                : 'bg-emerald-400/75'
+            }`}
+          />
         )}
         {isCapture && (
           <span
@@ -684,6 +699,8 @@ const ChessBoardInner: React.FC<ChessBoardProps> = ({
   const captureSparks = Boolean(goldEffects?.captureSparks);
   const checkPulse = Boolean(goldEffects?.checkPulse);
   const powerShimmer = Boolean(goldEffects?.powerShimmer);
+  const moveTrailCyan = Boolean(goldEffects?.moveTrailCyan);
+  const neonLegalDots = Boolean(goldEffects?.neonLegalDots);
 
   return (
     <div
@@ -708,9 +725,11 @@ const ChessBoardInner: React.FC<ChessBoardProps> = ({
               ? goldEffects?.turnAura
                 ? 'border-2 border-amber-300 shadow-[0_0_30px_rgba(251,191,36,0.38)]'
                 : 'border-2 border-emerald-400 shadow-[0_0_26px_rgba(52,211,153,0.28)]'
-              : goldEffects?.boardGoldSheen
-                ? 'border-2 border-amber-500/55 shadow-[0_0_18px_rgba(245,158,11,0.2)]'
-                : 'border-2 border-[#4f6076] shadow-xl'
+              : goldEffects?.auroraBorder
+                ? 'border-2 border-cyan-400/70 shadow-[0_0_24px_rgba(56,189,248,0.26)]'
+                : goldEffects?.boardGoldSheen
+                  ? 'border-2 border-amber-500/55 shadow-[0_0_18px_rgba(245,158,11,0.2)]'
+                  : 'border-2 border-[#4f6076] shadow-xl'
         }`}
         style={{
           width: boardWidthStyle,
@@ -822,6 +841,8 @@ const ChessBoardInner: React.FC<ChessBoardProps> = ({
               captureSparks={captureSparks}
               checkPulse={checkPulse}
               powerShimmer={powerShimmer}
+              moveTrailCyan={moveTrailCyan}
+              neonLegalDots={neonLegalDots}
               renderPieceId={renderPieceId}
               renderSym={renderSym}
               renderSide={renderSide}

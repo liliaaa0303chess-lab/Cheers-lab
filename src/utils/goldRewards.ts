@@ -1,8 +1,11 @@
 import type { BattleCardStyle, PieceDef, Profile } from '../types/chess';
 
+export type GoldEffectCategory = 'visual' | 'sound' | 'victory';
+
 export interface GoldEffectMilestone {
   id: string;
   coinsRequired: number;
+  category: GoldEffectCategory;
   label: string;
   description: string;
 }
@@ -11,56 +14,156 @@ export const GOLD_EFFECT_MILESTONES: GoldEffectMilestone[] = [
   {
     id: 'confetti_win',
     coinsRequired: 10,
+    category: 'victory',
     label: 'Confettis de victoire',
-    description: 'Une pluie de confettis colorés éclate lorsque vous remportez une partie.',
+    description: 'Une pluie de confettis colorés éclate lorsque vous remportez une partie (normal & grand écran).',
   },
   {
     id: 'gold_last_move',
     coinsRequired: 20,
+    category: 'visual',
     label: 'Halo doré du dernier coup',
     description: 'Met en valeur votre dernier coup joué avec un liseré doré.',
   },
   {
     id: 'capture_sparks',
     coinsRequired: 30,
+    category: 'visual',
     label: 'Étincelles de capture',
     description: 'Affiche un éclat vif sur la case lorsqu’une pièce est capturée.',
   },
   {
     id: 'check_pulse',
     coinsRequired: 40,
+    category: 'visual',
     label: 'Onde d’échec',
     description: 'Anneau lumineux renforcé autour du Roi menacé.',
   },
   {
     id: 'power_shimmer',
     coinsRequired: 50,
+    category: 'visual',
     label: 'Lueur des pouvoirs',
     description: 'Reflet brillant sur les cases ciblées par un pouvoir spécial.',
   },
   {
     id: 'victory_crown_frame',
     coinsRequired: 60,
+    category: 'victory',
     label: 'Cadre de victoire royal',
     description: 'Bordure dorée autour de l’échiquier au moment de la victoire.',
   },
   {
     id: 'board_gold_sheen',
     coinsRequired: 70,
+    category: 'visual',
     label: 'Reflet doré d’échiquier',
     description: 'Subtile bordure ambrée sur l’ensemble de votre plateau.',
   },
   {
     id: 'turn_aura',
     coinsRequired: 80,
+    category: 'visual',
     label: 'Aura de tour actif',
     description: 'Halo émeraude et or plus marqué quand c’est à vous de jouer.',
   },
   {
     id: 'starburst_checkmate',
     coinsRequired: 90,
+    category: 'victory',
     label: 'Pluie d’étoiles sur mat',
-    description: 'Ajoute des étoiles dorées aux confettis lors d’un échec et mat.',
+    description: 'Ajoute des étoiles dorées aux confettis lors d’une victoire.',
+  },
+  {
+    id: 'sound_crystal_move',
+    coinsRequired: 120,
+    category: 'sound',
+    label: 'Son « Cristal Tactile »',
+    description: 'Son cristallin clair et raffiné à chaque déplacement de pièce.',
+  },
+  {
+    id: 'move_trail_cyan',
+    coinsRequired: 160,
+    category: 'visual',
+    label: 'Lueur de trajectoire',
+    description: 'Illumine les cases de départ et d’arrivée du dernier coup avec un reflet cyan-or.',
+  },
+  {
+    id: 'sound_imperial_capture',
+    coinsRequired: 200,
+    category: 'sound',
+    label: 'Son « Frappe Impériale »',
+    description: 'Impact profond et harmonique percutante lorsque vous capturez une pièce.',
+  },
+  {
+    id: 'sound_royal_check',
+    coinsRequired: 260,
+    category: 'sound',
+    label: 'Son « Alerte Royale »',
+    description: 'Accord dramatique à 3 notes lorsqu’un Roi est mis en échec.',
+  },
+  {
+    id: 'aurora_border',
+    coinsRequired: 320,
+    category: 'visual',
+    label: 'Bordure Aurore Boréale',
+    description: 'Contour lumineux émeraude et ciel autour de l’échiquier pendant vos parties.',
+  },
+  {
+    id: 'sound_fanfare_win',
+    coinsRequired: 380,
+    category: 'sound',
+    label: 'Fanfare de Victoire',
+    description: 'Arpège musical triomphal en 5 notes quand vous remportez la partie.',
+  },
+  {
+    id: 'sound_power_arcane',
+    coinsRequired: 450,
+    category: 'sound',
+    label: 'Son « Sortilège Arcane »',
+    description: 'Carillon magique ascendant lors de l’activation d’un pouvoir spécial.',
+  },
+  {
+    id: 'fireworks_win',
+    coinsRequired: 520,
+    category: 'victory',
+    label: 'Feux d’artifice de victoire',
+    description: 'Gerbes lumineuses qui éclatent en plus des confettis en normal et en grand écran.',
+  },
+  {
+    id: 'golden_trophy_rain',
+    coinsRequired: 600,
+    category: 'victory',
+    label: 'Pluie de Couronnes & Trophées',
+    description: 'Ajoute des couronnes (👑) et trophées (🏆) dorés dans la célébration de victoire.',
+  },
+  {
+    id: 'neon_legal_dots',
+    coinsRequired: 700,
+    category: 'visual',
+    label: 'Repères de coups lumineux',
+    description: 'Rend les cases de coups possibles plus nettes et éclatantes.',
+  },
+  {
+    id: 'banner_golden_glory',
+    coinsRequired: 800,
+    category: 'victory',
+    label: 'Pancarte « Gloire Dorée »',
+    description: 'Pare la pancarte de fin de partie gagnée d’un liseré doré royal.',
+  },
+  {
+    id: 'mythic_checkmate_flash',
+    coinsRequired: 900,
+    category: 'victory',
+    label: 'Éclat de Mat Mythique',
+    description: 'Halo doré radial spectaculaire derrière les confettis lors de la victoire.',
+  },
+  {
+    id: 'imperial_victory_aura',
+    coinsRequired: 1000,
+    category: 'victory',
+    label: 'Aura Impériale (1 000 🪙)',
+    description: 'Célébration maximale : double pluie dorée et halo royal en normal comme en grand écran.',
   },
 ];
 
@@ -229,12 +332,30 @@ export function getUnlockedGoldEffects(goldCoins: number): GoldEffectMilestone[]
   return GOLD_EFFECT_MILESTONES.filter((m) => safe >= m.coinsRequired);
 }
 
+export interface GoldSoundPacks {
+  crystalMove?: boolean;
+  imperialCapture?: boolean;
+  royalCheck?: boolean;
+  fanfareWin?: boolean;
+  powerArcane?: boolean;
+}
+
 export function isGoldEffectActive(profile: Profile, effectId: string): boolean {
   const coins = profile.goldCoins || 0;
   const milestone = GOLD_EFFECT_MILESTONES.find((m) => m.id === effectId);
   if (!milestone || coins < milestone.coinsRequired) return false;
   if (!Array.isArray(profile.goldEffectIds)) return true;
   return profile.goldEffectIds.includes(effectId);
+}
+
+export function getGoldSoundPacks(profile: Profile): GoldSoundPacks {
+  return {
+    crystalMove: isGoldEffectActive(profile, 'sound_crystal_move'),
+    imperialCapture: isGoldEffectActive(profile, 'sound_imperial_capture'),
+    royalCheck: isGoldEffectActive(profile, 'sound_royal_check'),
+    fanfareWin: isGoldEffectActive(profile, 'sound_fanfare_win'),
+    powerArcane: isGoldEffectActive(profile, 'sound_power_arcane'),
+  };
 }
 
 export function getUnlockedTitlesForProfile(profile: Profile): string[] {

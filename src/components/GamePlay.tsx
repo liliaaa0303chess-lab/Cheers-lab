@@ -81,7 +81,7 @@ import {
   saveActiveOnlineSession,
 } from '../utils/storage';
 import { getPublicAppUrl } from '../utils/appUrl';
-import { isGoldEffectActive } from '../utils/goldRewards';
+import { getGoldSoundPacks, isGoldEffectActive } from '../utils/goldRewards';
 import { BattleIntroOverlay, getBattleCardFromProfile } from './BattleCard';
 import { ChessBoard } from './ChessBoard';
 import { CollapsibleSection } from './CollapsibleSection';
@@ -361,13 +361,29 @@ export const GamePlay: React.FC<GamePlayProps> = ({
   const [engineBadge, setEngineBadge] = useState<'stockfish' | 'variant' | null>(null);
   const [lastEolBreakdown, setLastEolBreakdown] = useState<EolBreakdown | null>(null);
   const [endRatingHover, setEndRatingHover] = useState<number>(0);
+  const [showEndBanner, setShowEndBanner] = useState(false);
   const [battleIntroOpponent, setBattleIntroOpponent] = useState<BattleCardData | null>(null);
+
+  const goldSoundPacks = useMemo(() => getGoldSoundPacks(profile), [profile]);
 
   useEffect(() => {
     if (phase === 'lobby') {
       setLobbyOpenSections({});
+      setShowEndBanner(false);
     }
   }, [phase]);
+
+  useEffect(() => {
+    if (phase !== 'ended' || !gameState?.winner || mode === 'analysis') {
+      setShowEndBanner(false);
+      return;
+    }
+    setShowEndBanner(false);
+    const timer = window.setTimeout(() => {
+      setShowEndBanner(true);
+    }, 2000);
+    return () => window.clearTimeout(timer);
+  }, [phase, gameState?.winner, mode]);
 
   // Clocks
   const [clocks, setClocks] = useState<Record<PlayerSide, number>>({
@@ -608,6 +624,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     setRecordedMoves([]);
     setSelectedSquare(null);
     setLastEolBreakdown(null);
+    setShowEndBanner(false);
     setEngineBadge(null);
     gameRecordedRef.current = false;
     resetClocks(activeVariant);
@@ -790,9 +807,10 @@ export const GamePlay: React.FC<GamePlayProps> = ({
       gameState.winner === 'draw' ? 'draw' : didIWin ? 'win' : 'loss';
 
     playChessSound(
-      result === 'draw' ? 'draw' : 'win',
+      result === 'draw' ? 'draw' : result === 'loss' ? 'loss' : 'win',
       settings.sound,
-      settings.volume
+      settings.volume,
+      goldSoundPacks
     );
 
     const resolveOppStats = () => {
@@ -1099,13 +1117,13 @@ export const GamePlay: React.FC<GamePlayProps> = ({
       }
 
       if (next.inCheckSides.length > 0) {
-        playChessSound('check', settings.sound, settings.volume);
+        playChessSound('check', settings.sound, settings.volume, goldSoundPacks);
       } else if (move.isPower) {
-        playChessSound('power', settings.sound, settings.volume);
+        playChessSound('power', settings.sound, settings.volume, goldSoundPacks);
       } else if (move.captureIndex !== undefined) {
-        playChessSound('capture', settings.sound, settings.volume);
+        playChessSound('capture', settings.sound, settings.volume, goldSoundPacks);
       } else {
-        playChessSound('move', settings.sound, settings.volume);
+        playChessSound('move', settings.sound, settings.volume, goldSoundPacks);
       }
       setRecordedMoves((prev) => [...prev, toReplayMove(move)]);
       setGameState(next);
@@ -1348,11 +1366,11 @@ export const GamePlay: React.FC<GamePlayProps> = ({
           if (!prev || prev.winner) return prev;
           const next = applyMove(prev, move);
           if (next.inCheckSides.length > 0) {
-            playChessSound('check', settings.sound, settings.volume);
+            playChessSound('check', settings.sound, settings.volume, goldSoundPacks);
           } else if (move.captureIndex !== undefined) {
-            playChessSound('capture', settings.sound, settings.volume);
+            playChessSound('capture', settings.sound, settings.volume, goldSoundPacks);
           } else {
-            playChessSound('move', settings.sound, settings.volume);
+            playChessSound('move', settings.sound, settings.volume, goldSoundPacks);
           }
           return next;
         });
@@ -1779,13 +1797,13 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     setPremoveSelectedSquare(null);
 
     if (next.inCheckSides.length > 0) {
-      playChessSound('check', settings.sound, settings.volume);
+      playChessSound('check', settings.sound, settings.volume, goldSoundPacks);
     } else if (move.isPower) {
-      playChessSound('power', settings.sound, settings.volume);
+      playChessSound('power', settings.sound, settings.volume, goldSoundPacks);
     } else if (move.captureIndex !== undefined) {
-      playChessSound('capture', settings.sound, settings.volume);
+      playChessSound('capture', settings.sound, settings.volume, goldSoundPacks);
     } else {
-      playChessSound('move', settings.sound, settings.volume);
+      playChessSound('move', settings.sound, settings.volume, goldSoundPacks);
     }
 
     if (mode === 'online' && onlineWs && onlineRoomId) {
@@ -1950,7 +1968,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
       delete next.pieces[from];
       next.pieces[to] = moving;
       next.lastMove = { from, to };
-      playChessSound('move', settings.sound, settings.volume);
+      playChessSound('move', settings.sound, settings.volume, goldSoundPacks);
       setGameState(next);
       setSelectedSquare(null);
       return;
@@ -2019,7 +2037,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
           delete next.pieces[selectedSquare];
           next.pieces[index] = moving;
           next.lastMove = { from: selectedSquare, to: index };
-          playChessSound('move', settings.sound, settings.volume);
+          playChessSound('move', settings.sound, settings.volume, goldSoundPacks);
           setGameState(next);
           setSelectedSquare(null);
           return;
@@ -2040,7 +2058,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
           powerUsesLeft: 3,
         };
         setGameState(next);
-        playChessSound('move', settings.sound, settings.volume);
+        playChessSound('move', settings.sound, settings.volume, goldSoundPacks);
       }
       return;
     }
@@ -2308,6 +2326,9 @@ export const GamePlay: React.FC<GamePlayProps> = ({
       victoryCrownFrame: isGoldEffectActive(profile, 'victory_crown_frame'),
       boardGoldSheen: isGoldEffectActive(profile, 'board_gold_sheen'),
       turnAura: isGoldEffectActive(profile, 'turn_aura'),
+      moveTrailCyan: isGoldEffectActive(profile, 'move_trail_cyan'),
+      auroraBorder: isGoldEffectActive(profile, 'aurora_border'),
+      neonLegalDots: isGoldEffectActive(profile, 'neon_legal_dots'),
     }),
     [profile]
   );
@@ -2533,13 +2554,23 @@ export const GamePlay: React.FC<GamePlayProps> = ({
   );
 
   const renderBoardHidingOverlay = () => {
-    if (!endOutcome || !gameState) return null;
+    if (!endOutcome || !gameState || !showEndBanner) return null;
+    const goldenGlory =
+      endOutcome === 'win' && isGoldEffectActive(profile, 'banner_golden_glory');
     return (
-      <div className="absolute inset-0 z-30 rounded-xl bg-slate-950/95 backdrop-blur-md flex flex-col items-center justify-center p-5 sm:p-8 text-center space-y-4">
+      <div
+        className={`absolute inset-0 z-30 rounded-xl bg-slate-950/95 backdrop-blur-md flex flex-col items-center justify-center p-5 sm:p-8 text-center space-y-4 animate-fade-in ${
+          goldenGlory
+            ? 'border-2 border-amber-400/75 shadow-[inset_0_0_40px_rgba(251,191,36,0.2)]'
+            : ''
+        }`}
+      >
         <div
           className={`w-14 h-14 rounded-2xl flex items-center justify-center border ${
             endOutcome === 'win'
-              ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+              ? goldenGlory
+                ? 'bg-amber-500/25 border-amber-300 text-amber-200 shadow-[0_0_24px_rgba(251,191,36,0.45)]'
+                : 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
               : endOutcome === 'loss'
                 ? 'bg-rose-500/20 border-rose-400/50 text-rose-300'
                 : 'bg-amber-500/20 border-amber-400/50 text-amber-300'
@@ -3728,18 +3759,6 @@ export const GamePlay: React.FC<GamePlayProps> = ({
                   onFinish={() => setBattleIntroOpponent(null)}
                 />
               )}
-              <VictoryEffects
-                active={
-                  phase === 'ended' &&
-                  Boolean(gameState.winner && gameState.winner !== 'draw') &&
-                  areSidesAllied(gameState.compiledRules, gameState.winner as PlayerSide, effectiveMySide)
-                }
-                confettiEnabled={isGoldEffectActive(profile, 'confetti_win')}
-                starburstEnabled={isGoldEffectActive(profile, 'starburst_checkmate')}
-                signatureMateEnabled={
-                  (profile.goldCoins || 0) >= 100 && profile.gold100Choice === 'signature_mate'
-                }
-              />
             </div>
 
             {/* Bandeau joueur du bas */}
@@ -4018,8 +4037,8 @@ export const GamePlay: React.FC<GamePlayProps> = ({
               )}
             </div>
 
-            {phase === 'ended' && (
-              <div className="rounded-2xl border border-sky-500/40 bg-white dark:bg-[#151c27] p-5 space-y-4">
+            {phase === 'ended' && showEndBanner && (
+              <div className="rounded-2xl border border-sky-500/40 bg-white dark:bg-[#151c27] p-5 space-y-4 animate-fade-in">
                 <div>
                   <div className="text-xs font-medium text-sky-400">Fin de partie</div>
                   <h2 className="text-xl font-bold text-slate-900 dark:text-slate-50 mt-0.5">
@@ -4248,6 +4267,24 @@ export const GamePlay: React.FC<GamePlayProps> = ({
             </div>
           </div>
         </div>
+      )}
+      {/* Effets visuels & confettis de victoire actifs en normal ET en grand écran */}
+      {phase === 'ended' && gameState && (
+        <VictoryEffects
+          active={
+            Boolean(gameState.winner && gameState.winner !== 'draw') &&
+            areSidesAllied(gameState.compiledRules, gameState.winner as PlayerSide, effectiveMySide)
+          }
+          confettiEnabled={isGoldEffectActive(profile, 'confetti_win')}
+          starburstEnabled={isGoldEffectActive(profile, 'starburst_checkmate')}
+          signatureMateEnabled={
+            (profile.goldCoins || 0) >= 100 && profile.gold100Choice === 'signature_mate'
+          }
+          fireworksEnabled={isGoldEffectActive(profile, 'fireworks_win')}
+          goldenTrophyEnabled={isGoldEffectActive(profile, 'golden_trophy_rain')}
+          mythicFlashEnabled={isGoldEffectActive(profile, 'mythic_checkmate_flash')}
+          imperialAuraEnabled={isGoldEffectActive(profile, 'imperial_victory_aura')}
+        />
       )}
     </div>
   );

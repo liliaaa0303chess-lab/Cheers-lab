@@ -52,7 +52,7 @@ import {
 } from '../utils/goldRewards';
 import { validateFamilyFriendlyText } from '../utils/moderation';
 import { safeUuid } from '../utils/safeId';
-import { playChessSound } from '../utils/sound';
+import { playChessSound, playGoldRewardPreview } from '../utils/sound';
 import { getUnlockedRankSymbols } from '../utils/streaks';
 import { BattleCard, getBattleCardFromProfile } from './BattleCard';
 import { ChessPieceArtwork } from './ChessPieceArtwork';
@@ -1026,60 +1026,118 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </span>
               </div>
 
-              {/* Effets débloqués tous les 10 (10 à 90) */}
-              <div className="space-y-2">
+              {/* Effets visuels, sonores et de victoire (10 à 1 000 🪙) */}
+              <div className="space-y-2.5">
                 <div className="text-xs font-semibold text-slate-300">
-                  Effets visuels débloqués (tous les 10 jusqu’à 90)
+                  Récompenses visuelles, sonores & victoire débloquées ({unlockedEffects.length} / {GOLD_EFFECT_MILESTONES.length})
                 </div>
                 {unlockedEffects.length === 0 ? (
                   <p className="text-xs text-slate-500">
-                    Aucun effet visuel débloqué pour l’instant.
+                    Aucune récompense débloquée pour l’instant (premier palier à 10 🪙).
                   </p>
                 ) : (
                   <div className="space-y-2">
                     {unlockedEffects.map((eff) => {
                       const active = isGoldEffectActive(profile, eff.id);
+                      const catLabel =
+                        eff.category === 'sound'
+                          ? 'Son'
+                          : eff.category === 'victory'
+                            ? 'Victoire'
+                            : 'Visuel';
+                      const catClasses =
+                        eff.category === 'sound'
+                          ? 'border-sky-500/40 bg-sky-500/10 text-sky-300'
+                          : eff.category === 'victory'
+                            ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                            : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300';
                       return (
-                        <label
+                        <div
                           key={eff.id}
-                          className={`flex items-start gap-2.5 p-3 rounded-xl border text-xs cursor-pointer ${
+                          className={`flex items-start justify-between gap-2.5 p-3 rounded-xl border text-xs ${
                             active
                               ? 'border-amber-500/40 bg-amber-500/10'
                               : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0f151f]'
                           }`}
                         >
-                          <input
-                            type="checkbox"
-                            checked={active}
-                            onChange={(e) => {
-                              const base = Array.isArray(profile.goldEffectIds)
-                                ? profile.goldEffectIds
-                                : GOLD_EFFECT_MILESTONES.filter(
-                                    (m) => goldCoins >= m.coinsRequired
-                                  ).map((m) => m.id);
-                              const nextIds = e.target.checked
-                                ? Array.from(new Set([...base, eff.id]))
-                                : base.filter((id) => id !== eff.id);
-                              onUpdateProfile({ ...profile, goldEffectIds: nextIds });
-                            }}
-                            className="accent-amber-400 mt-0.5"
-                          />
-                          <div>
-                            <div className="font-semibold text-slate-900 dark:text-slate-100">
-                              {eff.label}{' '}
-                              <span className="font-mono-num text-amber-400">
-                                ({eff.coinsRequired} 🪙)
-                              </span>
+                          <label className="flex items-start gap-2.5 flex-1 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={active}
+                              onChange={(e) => {
+                                const base = Array.isArray(profile.goldEffectIds)
+                                  ? profile.goldEffectIds
+                                  : GOLD_EFFECT_MILESTONES.filter(
+                                      (m) => goldCoins >= m.coinsRequired
+                                    ).map((m) => m.id);
+                                const nextIds = e.target.checked
+                                  ? Array.from(new Set([...base, eff.id]))
+                                  : base.filter((id) => id !== eff.id);
+                                onUpdateProfile({ ...profile, goldEffectIds: nextIds });
+                              }}
+                              className="accent-amber-400 mt-0.5"
+                            />
+                            <div>
+                              <div className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5 flex-wrap">
+                                <span>{eff.label}</span>
+                                <span className={`px-1.5 py-0.5 rounded-md border text-[10px] font-semibold ${catClasses}`}>
+                                  {catLabel}
+                                </span>
+                                <span className="font-mono-num text-amber-400">
+                                  ({eff.coinsRequired} 🪙)
+                                </span>
+                              </div>
+                              <div className="text-slate-500 dark:text-slate-400 mt-0.5">
+                                {eff.description}
+                              </div>
                             </div>
-                            <div className="text-slate-500 dark:text-slate-400 mt-0.5">
-                              {eff.description}
-                            </div>
-                          </div>
-                        </label>
+                          </label>
+                          {eff.category === 'sound' && (
+                            <button
+                              type="button"
+                              onClick={() => playGoldRewardPreview(eff.id, settings.volume)}
+                              className="px-2.5 py-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 font-semibold text-[11px] shrink-0"
+                            >
+                              Tester
+                            </button>
+                          )}
+                        </div>
                       );
                     })}
                   </div>
                 )}
+
+                {(() => {
+                  const upcoming = GOLD_EFFECT_MILESTONES.filter(
+                    (m) => goldCoins < m.coinsRequired
+                  ).slice(0, 3);
+                  if (upcoming.length === 0) return null;
+                  return (
+                    <div className="pt-2 space-y-1.5">
+                      <div className="text-[11px] font-semibold text-slate-400">
+                        Prochaines récompenses à débloquer :
+                      </div>
+                      <div className="space-y-1.5">
+                        {upcoming.map((up) => (
+                          <div
+                            key={up.id}
+                            className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800/80 bg-slate-50/70 dark:bg-[#0c111a] text-xs opacity-80"
+                          >
+                            <div className="min-w-0">
+                              <span className="font-semibold text-slate-300">{up.label}</span>
+                              <span className="text-slate-500 ml-1.5">
+                                ({up.category === 'sound' ? 'Son' : up.category === 'victory' ? 'Victoire' : 'Visuel'})
+                              </span>
+                            </div>
+                            <span className="font-mono-num text-amber-400 font-semibold shrink-0">
+                              {up.coinsRequired} 🪙
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Palier 100 : choix exclusif */}
