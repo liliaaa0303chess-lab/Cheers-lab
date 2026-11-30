@@ -10,10 +10,65 @@ import type {
   VariantRuleConfig,
 } from '../types/chess';
 
+export function rotateVisualDirToGrid(
+  visDr: number,
+  visDc: number,
+  rotationDeg = 0
+): [number, number] {
+  const normAngle = ((Number(rotationDeg) || 0) % 360 + 360) % 360;
+  if (normAngle === 0) return [visDr, visDc];
+  const rad = (normAngle * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  // Inverse of CSS rotate(theta deg) clockwise: screenX = visDc, screenY = visDr
+  const gx = visDc * cos + visDr * sin;
+  const gy = -visDc * sin + visDr * cos;
+  const snap = (v: number) => (Math.abs(v) < 0.35 ? 0 : v > 0 ? 1 : -1);
+  return [snap(gy), snap(gx)];
+}
+
 export interface DetectedRuleBadge {
   label: string;
   source: 'structured' | 'text' | 'board' | 'piece';
   category: 'movement' | 'capture' | 'special' | 'victory' | 'general';
+}
+
+export type LocationZone =
+  | { kind: 'coords'; squares: number[]; rawCoords: string[] }
+  | { kind: 'center' }
+  | { kind: 'corners' }
+  | { kind: 'edge' }
+  | { kind: 'light_squares' }
+  | { kind: 'dark_squares' }
+  | { kind: 'opposite_rank' }
+  | { kind: 'enemy_half' }
+  | { kind: 'rank'; rank1Based: number }
+  | { kind: 'file'; colIndex: number };
+
+export type LocationTriggerOutcome =
+  | { kind: 'win' }
+  | { kind: 'lose' }
+  | { kind: 'promote'; targetPieceId: string }
+  | { kind: 'teleport_to'; targetZone: LocationZone }
+  | { kind: 'teleport_random' }
+  | { kind: 'double_action' }
+  | { kind: 'shield' }
+  | { kind: 'freeze'; turns: number }
+  | { kind: 'destroy' }
+  | { kind: 'explode' }
+  | { kind: 'convert_side' }
+  | { kind: 'duplicate' }
+  | { kind: 'grant_moves'; templatePieceIds: string[] }
+  | { kind: 'become_immobile' }
+  | { kind: 'end_turn' }
+  | { kind: 'forbid_entry' };
+
+export interface LocationTriggerRule {
+  id: string;
+  pieceFilter: string;
+  zone: LocationZone;
+  outcome: LocationTriggerOutcome;
+  label: string;
 }
 
 export interface CompiledVariantRules {
@@ -39,6 +94,7 @@ export interface CompiledVariantRules {
   replacePieceMoves: Record<string, string[]>;
   specialGrantPieceMoves: Record<string, string[]>;
   pieceMaxSteps: Record<string, number>;
+  pieceSlideRange: Record<string, number>;
   noSidewaysPieces: string[];
   strictlyForwardPieces: string[];
   onlyLightSquarePieces: string[];
@@ -55,6 +111,21 @@ export interface CompiledVariantRules {
   kamikazeOnCapture: boolean;
   atomicCapture: boolean;
   protectedByAllyUncapturable: boolean;
+  adjacentKingProtected: boolean;
+  unmovedProtected: boolean;
+  noCaptureEdge: boolean;
+  noCaptureCenter: boolean;
+  noImmediateRecapture: boolean;
+  rifleCapturePieces: string[];
+  swapAllyPieces: string[];
+  convertOnCapturePieces: string[];
+  pawnCaptureSideways: boolean;
+  pawnMoveSideways: boolean;
+  progressiveActions: boolean;
+  bareKingLoses: boolean;
+  loseAllPawnsLoses: boolean;
+  centerHillWin: boolean;
+  eliminateAllOverride: boolean;
   captureValueRule: 'none' | 'equal_or_weaker' | 'strictly_weaker' | 'same_piece_only' | 'not_same_piece';
   actionsPerTurnOverride: number; // 0 = use variant.actions
   captureTargetOverride: number; // 0 = use variant.captureTarget
@@ -101,6 +172,7 @@ export interface CompiledVariantRules {
     effectsCycle?: SpecialCellEffectType[];
     label: string;
   }[];
+  locationTriggers: LocationTriggerRule[];
   hasAnyCustomEnforcement: boolean;
   activeRules: DetectedRuleBadge[];
   unrecognizedSentences: string[];
@@ -251,16 +323,38 @@ function buildPieceKeywordMap(customPieces: PieceDef[]): { keyword: string; piec
     { keyword: 'pawn', pieceId: 'builtin:P' },
   ];
 
+  const customNames = new Set<string>();
   for (const cp of customPieces) {
     const cleanName = normalizeFr(cp.name);
     if (cleanName.length >= 2) {
+      customNames.add(cleanName);
       base.push({ keyword: `${cleanName}s`, pieceId: cp.id });
       base.push({ keyword: cleanName, pieceId: cp.id });
     }
   }
 
-  // Sort longest first so "sentinelles" matches before "tour", etc.
-  return base.sort((a, b) => b.keyword.length - a.keyword.length);
+  const extraAliases: { keyword: string; pieceId: string }[] = [
+    { keyword: 'chevaliers', pieceId: 'builtin:N' },
+    { keyword: 'chevalier', pieceId: 'builtin:N' },
+    { keyword: 'chateaux', pieceId: 'builtin:R' },
+    { keyword: 'chateau', pieceId: 'builtin:R' },
+    { keyword: 'couronnes', pieceId: 'builtin:K' },
+    { keyword: 'couronne', pieceId: 'builtin:K' },
+  ];
+  for (const alias of extraAliases) {
+    if (!customNames.has(alias.keyword) && !customNames.has(alias.keyword.replace(/s$/, ''))) {
+      base.push(alias);
+    }
+  }
+
+  // Sort longest first so "sentinelles" matches before "tour", and prefer custom pieces on length ties
+  return base.sort((a, b) => {
+    const lenDiff = b.keyword.length - a.keyword.length;
+    if (lenDiff !== 0) return lenDiff;
+    const aCustom = a.pieceId.startsWith('builtin:') ? 1 : 0;
+    const bCustom = b.pieceId.startsWith('builtin:') ? 1 : 0;
+    return aCustom - bCustom;
+  });
 }
 
 function escapeRegex(s: string): string {
@@ -446,25 +540,51 @@ function extractPieceRefs(
 }
 
 function parseFrenchNumber(wordOrDigits: string): number | null {
-  const clean = normalizeFr(wordOrDigits);
+  const clean = normalizeFr(wordOrDigits).replace(/-/g, ' ').trim();
   const numMap: Record<string, number> = {
+    zero: 0,
     un: 1,
     une: 1,
     premier: 1,
     premiere: 1,
+    unique: 1,
+    seul: 1,
+    seule: 1,
     deux: 2,
     deuxieme: 2,
+    double: 2,
     trois: 3,
     troisieme: 3,
+    triple: 3,
     quatre: 4,
     quatrieme: 4,
+    quadruple: 4,
     cinq: 5,
     cinquieme: 5,
     six: 6,
+    sixieme: 6,
     sept: 7,
+    septieme: 7,
     huit: 8,
+    huitieme: 8,
     neuf: 9,
+    neuvieme: 9,
     dix: 10,
+    dixieme: 10,
+    onze: 11,
+    onzieme: 11,
+    douze: 12,
+    douzieme: 12,
+    treize: 13,
+    quatorze: 14,
+    quinze: 15,
+    seize: 16,
+    'dix sept': 17,
+    'dix huit': 18,
+    'dix neuf': 19,
+    vingt: 20,
+    trente: 30,
+    cinquante: 50,
   };
   if (numMap[clean] !== undefined) return numMap[clean];
   const digits = clean.match(/\d+/);
@@ -478,12 +598,59 @@ export function resolveEffectiveSpecialEffect(board: BoardConfig): SpecialCellEf
   const clean = normalizeFr(board.specialEffect || '');
   if (!clean) return 'none';
   if (clean.includes('teleport') || clean.includes('portail')) return 'teleport';
-  if (clean.includes('promou') || clean.includes('promotion') || clean.includes('en dame')) return 'promote';
-  if (clean.includes('bouclier') || clean.includes('shield')) return 'shield';
-  if (clean.includes('+1 action') || clean.includes('double action') || clean.includes('rejou')) return 'double_action';
-  if (clean.includes('gele') || clean.includes('gel') || clean.includes('paralyse') || clean.includes('bloque la piece')) return 'freeze';
-  if (clean.includes('piege') || clean.includes('detrui')) return 'trap';
-  if (clean.includes('roi') && (clean.includes('gagn') || clean.includes('victoire') || clean.includes('royale'))) return 'king_hill';
+  if (
+    clean.includes('promou') ||
+    clean.includes('promotion') ||
+    clean.includes('en dame') ||
+    clean.includes('evolut') ||
+    clean.includes('devien') ||
+    clean.includes('transform')
+  ) {
+    return 'promote';
+  }
+  if (
+    clean.includes('bouclier') ||
+    clean.includes('shield') ||
+    clean.includes('soin') ||
+    clean.includes('immunis')
+  ) {
+    return 'shield';
+  }
+  if (
+    clean.includes('+1 action') ||
+    clean.includes('double action') ||
+    clean.includes('rejou') ||
+    clean.includes('coup bonus')
+  ) {
+    return 'double_action';
+  }
+  if (
+    clean.includes('gele') ||
+    clean.includes('gel') ||
+    clean.includes('glace') ||
+    clean.includes('givre') ||
+    clean.includes('paralyse') ||
+    clean.includes('immobilis') ||
+    clean.includes('bloque la piece')
+  ) {
+    return 'freeze';
+  }
+  if (
+    clean.includes('piege') ||
+    clean.includes('detrui') ||
+    clean.includes('bombe') ||
+    clean.includes('mine') ||
+    clean.includes('mortel')
+  ) {
+    return 'trap';
+  }
+  if (
+    clean.includes('trone') ||
+    clean.includes('colline') ||
+    (clean.includes('roi') && (clean.includes('gagn') || clean.includes('victoire') || clean.includes('royale')))
+  ) {
+    return 'king_hill';
+  }
   return 'none';
 }
 
@@ -751,6 +918,13 @@ function isStandardBoilerplate(cleanSentence: string): boolean {
   ) {
     return true;
   }
+  if (
+    /^(?:parties?\s+de\s+\d+\s*(?:min|minutes?)|jeu\s+a\s+\d+\s+joueurs|le\s+pat\s+est\s+(?:nul|une\s+nulle)|l'echec\s+et\s+mat\s+(?:fait\s+gagner|donne\s+la\s+victoire)|les\s+blancs\s+commencent|chacun\s+joue\s+a\s+son\s+tour|regles?\s+(?:normales?|classiques?|standards?))$/.test(
+      cleanSentence
+    )
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -766,7 +940,7 @@ function splitCompoundRuleClauses(text: string): string[] {
     .filter(Boolean);
 
   const verbDetector =
-    /(?:\bne\s+(?:peut|peuvent|mange|mangent|bouffe|bouffent|capture|capturent|prend|prennent|bouge|bougent|recule|reculent|saute|sautent|va|vont)|\bn'(?:a|ont)\s+(?:pas\s+)?le\s+droit|\ba\s+le\s+droit|\bont\s+le\s+droit|\binterdit|\bobligatoire|\bpas\s+de\b|\bsans\s+(?:roque|promotion|en\s+passant|double|echec)|\buniquement\b|\bseulement\b|\bgagne|\bvictoire|\bproteg|\binvulnerable|\bimmunise|\bportee\b|\bpeut\s+(?:sauter|reculer|bouger|manger|capturer)|\bpeuvent\s+(?:sauter|reculer|bouger|manger|capturer)|\brejoue|\bdevient|\bdeviennent|\bexplose|\bdetrui|\bimmobile|\bsont\s+immobiles|\bmange|\bcapture|\bbouge|\bse\s+deplace|\bsont\s+(?:en\s+)?equipe|\bsont\s+allies?|\bfont\s+equipe|\bjouent\s+ensemble|\bcontre\b|\bvs\.?\b|\b(?:avancent?|avancer|vont|va|attaquent?|se\s+dirigent?|se\s+deplacent?|marchent?|poussent?|partent?|montent?|monter|descendent?|descendre)\s+(?:vers|en|a|au|de)\b|\b(?:montent|descendent)\b|\b(?:vers\s+(?:le\s+haut|le\s+bas|la\s+droite|la\s+gauche|le\s+nord|le\s+sud|l'est|l'ouest)|en\s+haut|en\s+bas|a\s+droite|a\s+gauche)\b)/;
+    /(?:\bne\s+(?:peut|peuvent|mange|mangent|bouffe|bouffent|capture|capturent|prend|prennent|bouge|bougent|recule|reculent|saute|sautent|va|vont)|\bn'(?:a|ont)\s+(?:pas\s+)?le\s+droit|\ba\s+le\s+droit|\bont\s+le\s+droit|\binterdit|\bobligatoire|\bpas\s+de\b|\bsans\s+(?:roque|promotion|en\s+passant|double|echec)|\buniquement\b|\bseulement\b|\bgagne(?:nt)?\b|\bvictoire|\bproteg|\binvulnerable|\bimmunise|\bportee\b|\bpeut\s+(?:aussi\s+|sauter|reculer|bouger|manger|capturer|avancer|echanger|permuter|tirer|convertir)|\bpeuvent\s+(?:aussi\s+|sauter|reculer|bouger|manger|capturer|avancer|echanger|permuter|tirer|convertir)|\brejoue|\bdevient|\bdeviennent|\bexplose|\bdetrui|\bimmobile|\bsont\s+immobiles|\bmange|\bcapture|\bbouge|\bse\s+deplace|\bechang|\bpermut|\bconverti|\btire\b|\bsont\s+(?:en\s+)?equipe|\bsont\s+allies?|\bfont\s+equipe|\bjouent\s+ensemble|\bcontre\b|\bvs\.?\b|\b(?:avancent?|avancer|vont|va|attaquent?|se\s+dirigent?|se\s+deplacent?|marchent?|poussent?|partent?|montent?|monter|descendent?|descendre)\s+(?:vers|en|a|au|de)\b|\b(?:montent|descendent)\b|\b(?:vers\s+(?:le\s+haut|le\s+bas|la\s+droite|la\s+gauche|le\s+nord|le\s+sud|l'est|l'ouest)|en\s+haut|en\s+bas|a\s+droite|a\s+gauche)\b)/;
 
   const out: string[] = [];
   for (const part of initial) {
@@ -787,12 +961,21 @@ function splitCompoundRuleClauses(text: string): string[] {
           );
         const isTrailingCondition =
           /^(?:sauf|hormis|excepte|a\s+moins|si\b|s'|quand\b|lorsque\b)/.test(normNext);
+        const endsWithMoveToLocation =
+          /\b(?:va|vont|aller|arrive(?:r|nt)?|atteint|atteignent|atteindre|entre(?:r|nt)?|passe(?:r|nt)?|atterri(?:r|t|ssent)|monte(?:r|nt)?|descend(?:re|ent)?|marche(?:r|nt)?|se\s+deplace(?:r|nt)?|s'arrete(?:r|nt)?|tombe(?:r|nt)?)\s+(?:a|au|aux|en|sur|dans|vers)\b[^,;]*$/.test(
+            normCur
+          );
+        const startsWithLocationOutcome =
+          /^(?:(?:il|elle|ils|elles|on|ca|cela|la\s+piece|ce\s+pion|cette\s+piece)\b|.*?\b(?:devient|deviennent|se\s+transforme|gagne|perd|victoire|rejoue|teleporte|gele|paralyse|bouclier|detruit|meurt|explose|duplique|immobile|change\s+de\s+camp|action\s+bonus|termine\s+le\s+tour)\b)/.test(
+            normNext
+          );
         const insideParens =
           (current.match(/\(/g)?.length || 0) > (current.match(/\)/g)?.length || 0);
         if (
           !insideParens &&
           !isLeadingCondition &&
           !isTrailingCondition &&
+          !(endsWithMoveToLocation && startsWithLocationOutcome) &&
           verbDetector.test(normCur) &&
           verbDetector.test(normNext)
         ) {
@@ -828,9 +1011,9 @@ function extractNounException(clean: string): {
 }
 
 function hasProhibitivePolarity(clean: string): boolean {
-  const hasNegSubject = /\b(?:aucune?s?|nul(?:le)?s?|personne|pas\s+une?)\b/.test(clean);
+  const hasNegSubject = /\b(?:aucune?s?|nul(?:le)?s?|personne|rien|nulle\s+part|pas\s+une?)\b/.test(clean);
   const hasNegVerb =
-    /\b(?:ne\s+(?:peut|peuvent|doit|doivent|sait|savent|mange|mangent|bouffe|bouffent|capture|capturent|prend|prennent|va|vont|bouge|bougent|recule|reculent|saute|sautent)\s+(?:pas|jamais|plus|aucunement)|n'(?:a|ont)\s+(?:pas|jamais|aucun)\b|interdit|interdiction|prohibe|defense\s+de|impossible\s+de|pas\s+le\s+droit|pas\s+de\s+recul|sans\s+(?:pouvoir|reculer)|immobiles?|ne\s+(?:bouge|bougent)\s+(?:pas|jamais|plus)|invulnerables?|immunises?|incapturables?|protege(?:e|s|es)?)\b/.test(
+    /\b(?:ne\s+(?:peut|peuvent|doit|doivent|sait|savent|mange|mangent|bouffe|bouffent|capture|capturent|prend|prennent|va|vont|bouge|bougent|recule|reculent|saute|sautent|se\s+deplace|se\s+deplacent)\s+(?:pas|jamais|plus|aucunement|rien)|n'(?:a|ont)\s+(?:pas|jamais|aucun)\b|n'(?:est|sont)\s+pas\s+autorise(?:e|s|es)?|interdit|interdiction|prohibe|defense\s+de|impossible\s+de|incapables?\s+de|pas\s+le\s+droit|pas\s+de\s+recul|sans\s+(?:pouvoir|droit\s+de|reculer)|immobiles?|reste(?:nt)?\s+(?:immobiles?|fixes?|sur\s+place)|invulnerables?|immunises?|incapturables?|protege(?:e|s|es)?)\b/.test(
       clean
     );
   return hasNegSubject || hasNegVerb;
@@ -873,6 +1056,7 @@ export function compileVariantRules(
   const replacePieceMoves: Record<string, string[]> = {};
   const specialGrantPieceMoves: Record<string, string[]> = {};
   const pieceMaxSteps: Record<string, number> = {};
+  const pieceSlideRange: Record<string, number> = {};
   const noSidewaysPieces = new Set<string>(rc.noSidewaysPieces || []);
   const strictlyForwardPieces = new Set<string>(rc.strictlyForwardPieces || []);
   const onlyLightSquarePieces = new Set<string>();
@@ -889,6 +1073,21 @@ export function compileVariantRules(
   let kamikazeOnCapture = false;
   let atomicCapture = false;
   let protectedByAllyUncapturable = false;
+  let adjacentKingProtected = false;
+  let unmovedProtected = false;
+  let noCaptureEdge = false;
+  let noCaptureCenter = false;
+  let noImmediateRecapture = false;
+  const rifleCapturePieces = new Set<string>();
+  const swapAllyPieces = new Set<string>();
+  const convertOnCapturePieces = new Set<string>();
+  let pawnCaptureSideways = false;
+  let pawnMoveSideways = false;
+  let progressiveActions = false;
+  let bareKingLoses = false;
+  let loseAllPawnsLoses = false;
+  let centerHillWin = false;
+  let eliminateAllOverride = false;
   let captureValueRule: CompiledVariantRules['captureValueRule'] = 'none';
   let actionsPerTurnOverride = 0;
   let captureTargetOverride = 0;
@@ -923,6 +1122,7 @@ export function compileVariantRules(
   let allowPieceDrops = Boolean(rc.allowPieceDrops);
   const pieceEvolutionOnCaptures: CompiledVariantRules['pieceEvolutionOnCaptures'] = [];
   const timedRules: CompiledVariantRules['timedRules'] = [];
+  const locationTriggers: LocationTriggerRule[] = [];
 
   if (rc.teamAssignments) {
     const byNum = new Map<number, PlayerSide[]>();
@@ -1081,6 +1281,25 @@ export function compileVariantRules(
   const captureVerbPattern =
     /\b(?:manger|mangent|bouffer|bouffent|capturer|capturent|prendre|prennent|eliminer|eliminent|tuer|tuent|detruire|detruisent|ecraser|ecrasent)\b/;
 
+  let lastSubjectRefs: string[] = [];
+  const resolveSubjectRefs = (
+    subjectFrag: string,
+    fullClause?: string
+  ): string[] => {
+    const direct = extractPieceRefs(subjectFrag, keywordMap);
+    if (direct.length > 0 && !direct.includes('all')) {
+      return direct;
+    }
+    const cleanFrag = normalizeFr(subjectFrag);
+    const hasPronoun = /\b(?:il|elle|ils|elles|ceux-ci|celles-ci|celui-ci|celle-ci)\b/.test(
+      cleanFrag || normalizeFr(fullClause || '')
+    );
+    if (direct.length === 0 && hasPronoun && lastSubjectRefs.length > 0) {
+      return lastSubjectRefs;
+    }
+    return direct;
+  };
+
   for (const { raw: rawSentence, fromRules } of combinedClauses) {
     const clean = normalizeFr(rawSentence);
     if (!clean || isStandardBoilerplate(clean)) continue;
@@ -1091,20 +1310,348 @@ export function compileVariantRules(
     const isExclusiveStart =
       /^\s*(?:seul(?:e|s|es)?|uniquement|seulement|il\s+n'y\s+a\s+que)\b/.test(mainClause);
 
+    const leadFragment = mainClause.split(
+      /\b(?:ne\s+(?:peut|peuvent)|n'a|n'ont|a\s+le\s+droit|ont\s+le\s+droit|peut|peuvent|mange|mangent|capture|capturent|se\s+deplace|se\s+deplacent|bouge|bougent|est|sont|gagne|gagnent|convertit|convertissent|echange|echangent|va|vont|arrive|arrivent|atteint|atteignent)\b/
+    )[0];
+    const leadDirectRefs = extractPieceRefs(leadFragment, keywordMap);
+
+    // 0. Location-triggered rules ("tel pièce va à tel endroit, et il se passe tel truc" — without requiring special squares)
+    const parseZoneFromFragment = (frag: string): LocationZone | null => {
+      const f = normalizeFr(frag);
+      if (!f || /\bcases?\s+speciales?\b/.test(f)) return null;
+
+      // Explicit board coordinates (e.g. "e4", "d4 ou e5", "a1 et h8")
+      const coordRe = /\b([a-z])(\d{1,2})\b/g;
+      const squares: number[] = [];
+      const rawCoords: string[] = [];
+      let cm: RegExpExecArray | null;
+      while ((cm = coordRe.exec(f)) !== null) {
+        const prefix = f.slice(Math.max(0, cm.index - 8), cm.index);
+        if (/\b(?:joueur|equipe|camp)\s*$/.test(prefix)) continue;
+        const tok = `${cm[1]}${cm[2]}`;
+        const sqIdx = parseBoardCoord(tok, variant.board);
+        if (sqIdx !== null && !squares.includes(sqIdx)) {
+          squares.push(sqIdx);
+          rawCoords.push(tok);
+        }
+      }
+      if (squares.length > 0) {
+        return { kind: 'coords', squares, rawCoords };
+      }
+
+      if (/\b(?:centre|milieu|cases?\s+centrales?)\b/.test(f)) return { kind: 'center' };
+      if (/\bcoins?\b/.test(f)) return { kind: 'corners' };
+      if (/\b(?:bords?|bordures?)\b/.test(f)) return { kind: 'edge' };
+      if (/\bcases?\s+(?:blanches?|claires?)\b/.test(f)) return { kind: 'light_squares' };
+      if (/\bcases?\s+(?:noires?|foncees?)\b/.test(f)) return { kind: 'dark_squares' };
+      if (/\b(?:derniere\s+(?:rangee|ligne)|bout\s+du\s+plateau|autre\s+cote)\b/.test(f)) {
+        return { kind: 'opposite_rank' };
+      }
+      if (/\b(?:camp\s+(?:adverse|ennemi)|moitie\s+(?:adverse|ennemie)|chez\s+l'adversaire|chez\s+l'ennemi)\b/.test(f)) {
+        return { kind: 'enemy_half' };
+      }
+      const rankMatch = f.match(/(?:rangee|ligne)\s+(\d+)\b|\b(\d+)e?\s+(?:rangee|ligne)\b/);
+      if (rankMatch) {
+        const rankNum = parseInt(rankMatch[1] || rankMatch[2], 10);
+        if (rankNum >= 1 && rankNum <= variant.board.rows) {
+          return { kind: 'rank', rank1Based: rankNum };
+        }
+      }
+      const fileMatch = f.match(/\bcolonne\s+([a-z])\b/);
+      if (fileMatch) {
+        const colIdx = fileMatch[1].charCodeAt(0) - 97;
+        if (colIdx >= 0 && colIdx < variant.board.cols) {
+          return { kind: 'file', colIndex: colIdx };
+        }
+      }
+      return null;
+    };
+
+    const parseOutcomeFromFragment = (frag: string): LocationTriggerOutcome | null => {
+      const f = normalizeFr(frag);
+      if (!f) return null;
+
+      if (/\b(?:bouclier|shield|protege(?:e|s)?|invulnerable|immunise(?:e|s)?|armure)\b/.test(f)) {
+        return { kind: 'shield' };
+      }
+
+      const grantMatch =
+        f.match(
+          /(?:gagne(?:nt)?|recoi(?:t|vent)|obtien(?:t|nent)|acquiert|acquierent|a\s+aussi|ont\s+aussi)\s+(?:les?\s+)?(?:deplacements?|mouvements?|pouvoirs?|coups?)\s+(?:d'un|d'une|de\s+la|de\s+l'|du|des|comme)\s+(.+)/
+        ) ||
+        f.match(
+          /(?:bouge(?:nt)?|se\s+deplace(?:nt)?|joue(?:nt)?)\s+(?:aussi\s+)?comme\s+(?:un|une|le|la|les)?\s*(.+)/
+        );
+      if (grantMatch) {
+        const tmpls = extractPieceRefs(grantMatch[1], keywordMap).filter(
+          (r) => r !== 'all' && r !== 'custom' && r !== 'builtin'
+        );
+        if (tmpls.length > 0) {
+          return { kind: 'grant_moves', templatePieceIds: tmpls };
+        }
+      }
+
+      if (
+        /\b(?:rejoue(?:nt)?|joue(?:nt)?\s+(?:encore|a\s+nouveau|deux\s+fois)|action\s+bonus|\+1\s+(?:action|coup)|gagne(?:nt)?\s+(?:une?\s+)?(?:action|coup)\s+(?:bonus|supplementaire)|double\s+action)\b/.test(
+          f
+        )
+      ) {
+        return { kind: 'double_action' };
+      }
+
+      if (
+        /\b(?:devien(?:t|nent)\s+immobile|reste(?:nt)?\s+(?:immobile|bloque|sur\s+place)|ne\s+(?:peut|peuvent)\s+plus\s+(?:bouger|se\s+deplacer)|est\s+immobile\s+a\s+jamais|immobilise(?:e|s)?\s+definitivement)\b/.test(
+          f
+        )
+      ) {
+        return { kind: 'become_immobile' };
+      }
+
+      if (/\b(?:fin\s+du\s+tour|termine(?:nt)?\s+le\s+tour|passe(?:nt)?\s+directement\s+le\s+tour)\b/.test(f)) {
+        return { kind: 'end_turn' };
+      }
+
+      if (
+        /\b(?:change(?:nt)?\s+de\s+camp|trahi(?:t|ssent)|passe(?:nt)?\s+(?:dans\s+le\s+camp\s+adverse|a\s+l'ennemi|chez\s+l'adversaire)|rejoin(?:t|gnent)\s+(?:l'adversaire|l'ennemi|le\s+camp\s+adverse)|est\s+converti|devien(?:t|nent)\s+(?:ennemi|adverse|allie\s+de\s+l'adversaire))\b/.test(
+          f
+        )
+      ) {
+        return { kind: 'convert_side' };
+      }
+
+      if (/\b(?:explose(?:nt)?|detone(?:nt)?|fait\s+tout\s+exploser|explosion)\b/.test(f)) {
+        return { kind: 'explode' };
+      }
+
+      if (
+        /\b(?:est\s+detruit|sont\s+detruits|detruit(?:e|s)?|meur(?:t|ent)|disparai(?:t|ssent)|elimine(?:e|s)?|piege|tombe\s+dans\s+un\s+piege|est\s+supprime)\b/.test(
+          f
+        )
+      ) {
+        return { kind: 'destroy' };
+      }
+
+      if (
+        /\b(?:gele(?:e|s)?|est\s+gele|paralyse(?:e|s)?|etourdi(?:e|s)?|bloque(?:e|s)?\s+(?:pendant|pour)\s+\d+|passe(?:nt)?\s+son\s+tour|ne\s+(?:peut|peuvent)\s+pas\s+bouger\s+pendant)\b/.test(
+          f
+        )
+      ) {
+        const turnsMatch = f.match(/pendant\s+(\d+|un|une|deux|trois|quatre)\s+tours?/);
+        const nTurns = turnsMatch ? Math.max(1, parseFrenchNumber(turnsMatch[1]) || 1) : 1;
+        return { kind: 'freeze', turns: nTurns + 1 };
+      }
+
+      if (/\b(?:teleporte(?:nt)?|est\s+teleporte|renvoye(?:e|s)?)\b/.test(f)) {
+        const afterTp = f.split(/\b(?:teleporte(?:nt)?|renvoye(?:e|s)?)\b/)[1] || '';
+        const targetZone = parseZoneFromFragment(afterTp);
+        if (targetZone) {
+          return { kind: 'teleport_to', targetZone };
+        }
+        return { kind: 'teleport_random' };
+      }
+
+      if (
+        /\b(?:se\s+duplique(?:nt)?|duplique(?:e|s)?|se\s+dedouble(?:nt)?|cree(?:nt)?\s+un\s+clone|clone)\b/.test(
+          f
+        )
+      ) {
+        return { kind: 'duplicate' };
+      }
+
+      const promoMatch = f.match(
+        /\b(?:se\s+transforme(?:nt)?\s+en|devien(?:t|nent)|promu(?:e|s)?\s+en|evolue(?:nt)?\s+en|se\s+change(?:nt)?\s+en)\s+(?:un|une|le|la)?\s*(.+)/
+      );
+      if (promoMatch) {
+        const promoRefs = extractPieceRefs(promoMatch[1], keywordMap).filter(
+          (r) => r !== 'all' && r !== 'custom' && r !== 'builtin'
+        );
+        if (promoRefs.length > 0) {
+          return { kind: 'promote', targetPieceId: promoRefs[0] };
+        }
+      }
+
+      if (/\b(?:perd(?:ent)?(?:\s+la\s+partie)?|defaite|elimine\s+le\s+joueur|fait\s+perdre)\b/.test(f)) {
+        return { kind: 'lose' };
+      }
+
+      if (/\b(?:gagne(?:nt)?(?:\s+la\s+partie)?|remporte(?:nt)?(?:\s+la\s+partie)?|victoire|fait\s+gagner)\b/.test(f)) {
+        return { kind: 'win' };
+      }
+
+      return null;
+    };
+
+    let locationTriggerMatched = false;
+    const isEligibleForLocationTrigger =
+      !clean.includes('case speciale') &&
+      !clean.includes('cases speciales') &&
+      !/\bvers\s+(?:le\s+haut|le\s+bas|la\s+droite|la\s+gauche|le\s+nord|le\s+sud|l'est|l'ouest)\b/.test(
+        clean
+      ) &&
+      !captureVerbPattern.test(clean);
+
+    if (isEligibleForLocationTrigger) {
+      // A) Zone entry prohibition ("Aucun pion ne peut aller sur e4", "Les tours ne peuvent pas aller au centre")
+      const banMatch = mainClause.match(
+        /^(.*?)\b(?:ne\s+(?:peut|peuvent)(?:\s+(?:pas|jamais))?|ne\s+(?:va|vont|entre(?:nt)?|marche(?:nt)?)\s+(?:pas|jamais)|n'a\s+(?:pas\s+)?le\s+droit|n'ont\s+(?:pas\s+)?le\s+droit|interdit\s+(?:d'|de\s+)|interdiction\s+(?:d'|de\s+))\s*(?:d')?(?:aller|entrer|marcher|acceder|s'arreter|se\s+placer|se\s+poser|finir)?\s*(?:a|au|aux|en|sur|dans|vers)\s+(.+)$/
+      );
+      if (banMatch && isProhibitive) {
+        const zone = parseZoneFromFragment(banMatch[2]);
+        if (zone && zone.kind !== 'light_squares' && zone.kind !== 'dark_squares') {
+          const subjRefs = resolveSubjectRefs(banMatch[1], mainClause);
+          const filters = subjRefs.length > 0 ? subjRefs : ['all'];
+          locationTriggerMatched = true;
+          sentenceMatched = true;
+          for (const pf of filters) {
+            const label = formatLocationTriggerLabel(
+              pf,
+              zone,
+              { kind: 'forbid_entry' },
+              allCustomPieces,
+              variant.board
+            );
+            locationTriggers.push({
+              id: `loc_${locationTriggers.length + 1}`,
+              pieceFilter: pf,
+              zone,
+              outcome: { kind: 'forbid_entry' },
+              label,
+            });
+            activeRules.push({ label, source: 'text', category: 'movement' });
+          }
+        }
+      }
+
+      // B) Conditional / sequential location trigger: "Si/Quand X va en Y, Z" OR "X va en Y et Z" OR "X qui arrive en Y Z"
+      if (!locationTriggerMatched) {
+        const moveLocVerbRe =
+          /\b(?:qui\s+)?(?:va|vont|aller|arrive(?:r|nt)?|atteint|atteignent|atteindre|entre(?:r|nt)?|passe(?:r|nt)?|atterri(?:r|t|ssent)|monte(?:r|nt)?|descend(?:re|ent)?|marche(?:r|nt)?|se\s+deplace(?:r|nt)?|s'arrete(?:r|nt)?|tombe(?:r|nt)?|est\s+place(?:e|s)?|est)\s+(?:a|au|aux|en|sur|dans|vers)\b/;
+        const stripLeadCond = (s: string) =>
+          s.replace(
+            /^(?:si|quand|lorsque|lorsqu'|des\s+que|des\s+qu'|apres\s+que|apres\s+qu'|une\s+fois\s+que|a\s+chaque\s+fois\s+que)\s+/,
+            ''
+          ).trim();
+
+        const tryDirectSplit = (clauseStr: string) => {
+          const body = stripLeadCond(clauseStr);
+          const m = body.match(moveLocVerbRe);
+          if (!m || m.index === undefined) return null;
+          const subjPart = body.slice(0, m.index).trim();
+          const rest = body.slice(m.index + m[0].length).trim();
+
+          // 1. Try strong separators: ",", "=>", "->", "alors"
+          const strongSepRe = /\s*(?:,|=>|->|\balors\b)\s*/;
+          const strongIdx = rest.search(strongSepRe);
+          if (strongIdx > 0) {
+            const sepMatch = rest.slice(strongIdx).match(strongSepRe)!;
+            const locCandidate = rest.slice(0, strongIdx).trim();
+            const conseqCandidate = rest.slice(strongIdx + sepMatch[0].length).trim();
+            const z = parseZoneFromFragment(locCandidate);
+            const o = parseOutcomeFromFragment(conseqCandidate);
+            if (z && o) return { subjPart, zone: z, outcome: o };
+          }
+
+          // 2. Try "et" / "puis" separator
+          const softSepRe = /\s+(?:et|puis)\s+/;
+          const softMatch = rest.match(softSepRe);
+          if (softMatch && softMatch.index !== undefined && softMatch.index > 0) {
+            const locCandidate = rest.slice(0, softMatch.index).trim();
+            const conseqCandidate = rest.slice(softMatch.index + softMatch[0].length).trim();
+            const z = parseZoneFromFragment(locCandidate);
+            const o = parseOutcomeFromFragment(conseqCandidate);
+            if (z && o) return { subjPart, zone: z, outcome: o };
+          }
+
+          // 3. Relative / inline outcome without connector: "Un pion qui arrive en e4 devient une dame"
+          const inlineOutcomeRe =
+            /\s+(?=(?:devient|deviennent|se\s+transforme|promu|evolue|se\s+change|gagne|perd|remporte|victoire|rejoue|joue\s+encore|teleporte|est\s+teleporte|gele|est\s+gele|paralyse|recoit|obtient|acquiert|detruit|est\s+detruit|meurt|meurent|disparait|explose|se\s+duplique|duplique|change\s+de\s+camp|trahit|rejoint|bouge\s+(?:aussi\s+)?comme|reste\s+immobile|termine\s+le\s+tour)\b)/;
+          const inlineMatch = rest.match(inlineOutcomeRe);
+          if (inlineMatch && inlineMatch.index !== undefined && inlineMatch.index > 0) {
+            const locCandidate = rest.slice(0, inlineMatch.index).trim();
+            const conseqCandidate = rest.slice(inlineMatch.index).trim();
+            const z = parseZoneFromFragment(locCandidate);
+            const o = parseOutcomeFromFragment(conseqCandidate);
+            if (z && o) return { subjPart, zone: z, outcome: o };
+          }
+
+          return null;
+        };
+
+        let parsedLoc = tryDirectSplit(mainClause);
+
+        // C) Reversed order: "On gagne si le roi va dans un coin" / "Un pion devient dame quand il arrive en e4"
+        if (!parsedLoc) {
+          const revMatch = mainClause.match(/^(.+?)\s+\b(?:si|quand|lorsque|lorsqu'|des\s+que|des\s+qu')\s+(.+)$/);
+          if (revMatch) {
+            const outcomeCandidate = revMatch[1].trim();
+            const condCandidate = revMatch[2].trim();
+            const o = parseOutcomeFromFragment(outcomeCandidate);
+            const m = condCandidate.match(moveLocVerbRe);
+            if (o && m && m.index !== undefined) {
+              const condSubj = condCandidate.slice(0, m.index).trim();
+              const locStr = condCandidate.slice(m.index + m[0].length).trim();
+              const z = parseZoneFromFragment(locStr);
+              if (z) {
+                const outcomeSubjRefs = extractPieceRefs(outcomeCandidate, keywordMap);
+                const condSubjRefs = extractPieceRefs(condSubj, keywordMap);
+                const bestSubjText =
+                  condSubjRefs.length > 0 && !condSubjRefs.includes('all')
+                    ? condSubj
+                    : outcomeSubjRefs.length > 0
+                      ? outcomeCandidate
+                      : condSubj;
+                parsedLoc = { subjPart: bestSubjText, zone: z, outcome: o };
+              }
+            }
+          }
+        }
+
+        if (parsedLoc) {
+          const subjRefs = resolveSubjectRefs(parsedLoc.subjPart, mainClause);
+          const filters = subjRefs.length > 0 ? subjRefs : ['all'];
+          locationTriggerMatched = true;
+          sentenceMatched = true;
+          for (const pf of filters) {
+            const label = formatLocationTriggerLabel(
+              pf,
+              parsedLoc.zone,
+              parsedLoc.outcome,
+              allCustomPieces,
+              variant.board
+            );
+            locationTriggers.push({
+              id: `loc_${locationTriggers.length + 1}`,
+              pieceFilter: pf,
+              zone: parsedLoc.zone,
+              outcome: parsedLoc.outcome,
+              label,
+            });
+            const cat: DetectedRuleBadge['category'] =
+              parsedLoc.outcome.kind === 'win' || parsedLoc.outcome.kind === 'lose'
+                ? 'victory'
+                : 'special';
+            activeRules.push({ label, source: 'text', category: cat });
+          }
+        }
+      }
+    }
+
     const hasBackwardKeyword =
-      /\b(?:reculer|recule|reculent|reculant|reculons|recul|en\s+arriere|vers\s+l'arriere|marche\s+arriere)\b/.test(
+      !locationTriggerMatched &&
+      (/\b(?:reculer|recule|reculent|reculant|reculons|recul|en\s+arriere|vers\s+l'arriere|marche\s+arriere)\b/.test(
         mainClause
       ) ||
-      /(?:ne\s+(?:peut|peuvent)\s+qu'avancer|avancent?\s+uniquement|uniquement\s+vers\s+l'avant|seulement\s+vers\s+l'avant)/.test(
-        mainClause
-      );
+        /(?:ne\s+(?:peut|peuvent)\s+qu'avancer|avancent?\s+uniquement|uniquement\s+vers\s+l'avant|seulement\s+vers\s+l'avant)/.test(
+          mainClause
+        ));
     const hasCaptureVerbInMain = captureVerbPattern.test(mainClause);
 
+    if (!locationTriggerMatched) {
     // 1. Backward restriction OR backward-capture-only restriction OR permission
     if (hasBackwardKeyword && hasCaptureVerbInMain && isProhibitive) {
       sentenceMatched = true;
       const subjectPart = mainClause.split(captureVerbPattern)[0];
-      const refs = extractPieceRefs(subjectPart, keywordMap);
+      const refs = resolveSubjectRefs(subjectPart, mainClause);
       if (refs.length === 0 || refs.includes('all')) {
         noBackwardCaptureAll = true;
         activeRules.push({
@@ -1155,7 +1702,7 @@ export function compileVariantRules(
         const subjectPart = mainClause.split(
           /\b(?:ne\s+(?:peut|peuvent)|n'a|n'ont|a\s+le\s+droit|ont\s+le\s+droit|peut|peuvent|interdit|interdiction|impossible|recul|uniquement|seulement|avancent)\b/
         )[0];
-        const refs = extractPieceRefs(subjectPart, keywordMap);
+        const refs = resolveSubjectRefs(subjectPart, mainClause);
 
         if (refs.length === 0 || refs.includes('all')) {
           noBackwardAll = true;
@@ -1249,14 +1796,52 @@ export function compileVariantRules(
     }
 
     if (
-      /\bpions?\b/.test(clean) &&
-      (/\b(?:2|deux)\s+cases\s+(?:a\s+tout\s+moment|tout\s+le\s+temps|toujours|a\s+chaque\s+coup)\b/.test(clean) ||
-        /\btoujours\s+(?:avancer|bouger)\s+de\s+(?:2|deux)\s+cases\b/.test(clean))
+      (/\bpions?\b/.test(clean) &&
+        (/\b(?:2|deux)\s+cases\s+(?:a\s+tout\s+moment|tout\s+le\s+temps|toujours|a\s+chaque\s+coup)\b/.test(clean) ||
+          /\btoujours\s+(?:avancer|bouger)\s+de\s+(?:2|deux)\s+cases\b/.test(clean) ||
+          /\bpions?\s+(?:peuvent|peut)\s+toujours\s+(?:avancer|bouger)\s+de\s+(?:2|deux)\s+cases\b/.test(clean))) ||
+      /\bdouble\s+pas\s+(?:est\s+)?toujours\s+autorise\b/.test(clean)
     ) {
       sentenceMatched = true;
       alwaysPawnDoubleStep = true;
       activeRules.push({
         label: 'Les pions peuvent avancer de 2 cases à tout moment',
+        source: 'text',
+        category: 'movement',
+      });
+    }
+
+    const pawnSubjectInClauseOrCtx =
+      /\bpions?\b/.test(mainClause) ||
+      (leadDirectRefs.length === 0 && lastSubjectRefs.includes('builtin:P'));
+
+    if (
+      pawnSubjectInClauseOrCtx &&
+      !isProhibitive &&
+      /\b(?:manger?|mangent|capturer?|capturent|prendre|prennent)\b/.test(mainClause) &&
+      /\b(?:lateralement|sur\s+les\s+cotes|horizontalement|de\s+cote)\b/.test(mainClause)
+    ) {
+      sentenceMatched = true;
+      pawnCaptureSideways = true;
+      activeRules.push({
+        label: 'Les pions peuvent capturer latéralement',
+        source: 'text',
+        category: 'capture',
+      });
+    }
+
+    if (
+      pawnSubjectInClauseOrCtx &&
+      !isProhibitive &&
+      /\b(?:avancer?|avancent|marcher?|marchent|bouger?|bougent|se\s+deplacer?|se\s+deplacent)\b/.test(
+        mainClause
+      ) &&
+      /\b(?:lateralement|sur\s+les\s+cotes|horizontalement|de\s+cote)\b/.test(mainClause)
+    ) {
+      sentenceMatched = true;
+      pawnMoveSideways = true;
+      activeRules.push({
+        label: 'Les pions peuvent aussi se déplacer latéralement',
         source: 'text',
         category: 'movement',
       });
@@ -1278,12 +1863,12 @@ export function compileVariantRules(
 
     // 2. Immobility, sideways, diagonal, orthogonal, jump bans & permissions
     if (
-      /\b(?:immobiles?|ne\s+(?:peut|peuvent)\s+(?:pas|jamais)\s+(?:bouger|se\s+deplacer)|aucun\s+deplacement)\b/.test(
+      /\b(?:immobiles?|ne\s+(?:peut|peuvent)\s+(?:pas|jamais)\s+(?:bouger|se\s+deplacer)|ne\s+(?:bouge|bougent|se\s+deplace|se\s+deplacent)\s+(?:pas|jamais)|reste(?:nt)?\s+(?:immobiles?|fixes?|sur\s+place)|aucun\s+deplacement)\b/.test(
         mainClause
       )
     ) {
       sentenceMatched = true;
-      const refs = extractPieceRefs(mainClause, keywordMap);
+      const refs = resolveSubjectRefs(mainClause, mainClause);
       const targets = refs.length > 0 ? refs : ['all'];
       for (const t of targets) {
         immobilePieces.add(t);
@@ -1355,7 +1940,7 @@ export function compileVariantRules(
       /\b(?:sauter|passer\s+par[- ]dessus|traverser\s+les\s+pieces)\b/.test(mainClause)
     ) {
       sentenceMatched = true;
-      const refs = extractPieceRefs(mainClause, keywordMap);
+      const refs = resolveSubjectRefs(mainClause, mainClause);
       if (isProhibitive) {
         const targets = refs.length > 0 ? refs : ['all'];
         for (const t of targets) {
@@ -1393,22 +1978,19 @@ export function compileVariantRules(
 
     // 2c. Piece movement mimicry OR replacement OR special-square-only mimicry
     const mimicMatch = mainClause.match(
-      /^(.*?)\b(?:se\s+deplace(?:nt)?|bouge(?:nt)?|marche(?:nt)?|a\s+les\s+deplacements?|ont\s+les\s+deplacements?|a\s+le\s+mouvement|ont\s+le\s+mouvement|peut\s+bouger|peuvent\s+bouger)\s+(?:(aussi|uniquement|seulement)\s+)?(?:comme|a\s+la\s+facon\s+d'un|a\s+la\s+place\s+comme|d'un|d'une|de\s+la|du|des)\s+(.+)$/
+      /^(.*?)\b(?:(?:peut|peuvent|sait|savent)\s+)?(?:(?:aussi|egalement|en\s+plus|uniquement|seulement|exclusivement)\s+)?(?:se\s+deplace(?:r|nt)?|bouge(?:r|nt)?|marche(?:r|nt)?|joue(?:r|nt)?|a|ont|gagne(?:r|nt)?|recoi(?:t|vent)|obtien(?:t|nent)|possede(?:nt)?)\s+(?:(?:aussi|egalement|en\s+plus|uniquement|seulement|exclusivement)\s+)?(?:(?:les?\s+)?(?:deplacements?|mouvements?|coups?)\s+)?(?:comme|a\s+la\s+facon\s+d'un|a\s+la\s+place\s+comme|d'un|d'une|de\s+la|de\s+l'|du|des)\s+(.+)$/
     );
     if (mimicMatch) {
       const leftTxt = mimicMatch[1];
-      const modeWord = mimicMatch[2] || '';
-      const rightTxt = mimicMatch[3];
+      const rightTxt = mimicMatch[2];
       const onSpecialCond =
         /\bsur\s+(?:une|la|les)\s+cases?\s+speciales?\b/.test(clean) && !mimicMatch[0].includes('sauf');
-      const subjRefs = extractPieceRefs(leftTxt, keywordMap);
+      const subjRefs = resolveSubjectRefs(leftTxt, mainClause);
       const templateRefs = extractPieceRefs(rightTxt, keywordMap);
       if (subjRefs.length > 0 && templateRefs.length > 0) {
         sentenceMatched = true;
         const isReplacement =
-          modeWord === 'uniquement' ||
-          modeWord === 'seulement' ||
-          /\b(?:a\s+la\s+place|au\s+lieu)\b/.test(clean);
+          /\b(?:uniquement|seulement|exclusivement|a\s+la\s+place|au\s+lieu)\b/.test(mainClause);
         for (const s of subjRefs) {
           const targetMap = onSpecialCond
             ? specialGrantPieceMoves
@@ -1430,6 +2012,138 @@ export function compileVariantRules(
           });
         }
       }
+    }
+
+    // 2f. New tactical abilities: Rifle capture, Ally swap, Vampiric conversion, Protections, Zone capture bans, Recapture ban
+    if (
+      /\b(?:capture(?:r|nt)?\s+a\s+distance|tir(?:e|er|ent)\s+a\s+distance|mange(?:r|nt)?\s+sans\s+(?:se\s+deplacer|bouger)|capture(?:r|nt)?\s+sans\s+(?:se\s+deplacer|bouger)|mode\s+sniper|\bsniper\b)\b/.test(
+        mainClause
+      ) &&
+      !isProhibitive
+    ) {
+      sentenceMatched = true;
+      const refs = resolveSubjectRefs(mainClause, mainClause);
+      const targets = refs.length > 0 ? refs : ['all'];
+      for (const t of targets) {
+        rifleCapturePieces.add(t);
+        activeRules.push({
+          label: `${getPieceFilterLabel(t, allCustomPieces)} : capture à distance (sans bouger)`,
+          source: 'text',
+          category: 'capture',
+        });
+      }
+    }
+
+    if (
+      /\b(?:echang(?:e|er|ent)\s+(?:sa|leur|de)\s+place\s+avec\s+(?:un|une|des|les)?\s*(?:allie|piece\s+alliee|coequipier|voisin)|permut(?:e|er|ent)\s+avec\s+(?:un|une|des|les)?\s*(?:allie|piece\s+alliee))\b/.test(
+        mainClause
+      ) &&
+      !isProhibitive
+    ) {
+      sentenceMatched = true;
+      const subjectPart = mainClause.split(/\b(?:echang|permut)\b/)[0];
+      const refs = resolveSubjectRefs(subjectPart, mainClause);
+      const targets = refs.length > 0 ? refs : ['all'];
+      for (const t of targets) {
+        swapAllyPieces.add(t);
+        activeRules.push({
+          label: `${getPieceFilterLabel(t, allCustomPieces)} : peut échanger sa place avec une pièce alliée adjacente`,
+          source: 'text',
+          category: 'movement',
+        });
+      }
+    }
+
+    if (
+      /\b(?:converti(?:t|r|ssent)\s+(?:les?\s+)?pieces?\s+(?:capturee?s?|mangee?s?)|(?:les?\s+)?pieces?\s+(?:capturee?s?|mangee?s?|prises?)\s+(?:changent\s+de\s+camp|rejoignent\s+(?:votre|son|leur)\s+camp|deviennent\s+alliee?s?)|mode\s+(?:vampire|infection|conversion)|captures?\s+vampiriques?)\b/.test(
+        clean
+      )
+    ) {
+      sentenceMatched = true;
+      const beforeConvert = mainClause.split(/\b(?:converti|mode\s+vampire|captures?\s+vampiriques?|changent|rejoignent)\b/)[0];
+      const refs = resolveSubjectRefs(beforeConvert, mainClause);
+      const targets =
+        refs.length > 0 && !/\b(?:mode|pieces?\s+(?:capturee?s?|mangee?s?))\b/.test(beforeConvert)
+          ? refs
+          : ['all'];
+      for (const t of targets) {
+        convertOnCapturePieces.add(t);
+        activeRules.push({
+          label: `${getPieceFilterLabel(t, allCustomPieces)} : convertit les pièces capturées dans son camp`,
+          source: 'text',
+          category: 'capture',
+        });
+      }
+    }
+
+    if (
+      /\b(?:pieces?\s+(?:adjacentes?|voisines?|autour|a\s+cote)\s+(?:du|au)\s+roi\s+(?:sont\s+)?(?:protegee?s?|incapturables?|invulnerables?)|aura\s+protectrice\s+du\s+roi|le\s+roi\s+protege\s+(?:ses\s+voisins|les\s+pieces\s+adjacentes?))\b/.test(
+        clean
+      )
+    ) {
+      sentenceMatched = true;
+      adjacentKingProtected = true;
+      activeRules.push({
+        label: 'Les pièces adjacentes à leur Roi sont protégées',
+        source: 'text',
+        category: 'capture',
+      });
+    }
+
+    if (
+      /\b(?:(?:une?\s+)?pieces?\s+qui\s+n'(?:a|ont)\s+pas\s+(?:encore\s+)?bouge\s+(?:est|sont)\s+(?:protegee?s?|invulnerables?|incapturables?)|ne\s+(?:peut|peuvent)\s+pas\s+(?:capturer|manger|prendre)\s+(?:une?\s+)?pieces?\s+qui\s+n'(?:a|ont)\s+pas\s+bouge|invulnerables?\s+avant\s+d'avoir\s+bouge)\b/.test(
+        clean
+      )
+    ) {
+      sentenceMatched = true;
+      unmovedProtected = true;
+      activeRules.push({
+        label: 'Une pièce qui n’a pas encore bougé ne peut pas être capturée',
+        source: 'text',
+        category: 'capture',
+      });
+    }
+
+    if (
+      /\b(?:pas\s+de|aucune?|interdit\s+de)\s+(?:capture|prise|manger)[^.]*\b(?:sur\s+(?:les?|le)\s+bords?|en\s+bordure|sur\s+la\s+bordure)\b/.test(
+        clean
+      )
+    ) {
+      sentenceMatched = true;
+      noCaptureEdge = true;
+      activeRules.push({
+        label: 'Aucune capture autorisée sur les bords du plateau',
+        source: 'text',
+        category: 'capture',
+      });
+    }
+
+    if (
+      /\b(?:pas\s+de|aucune?|interdit\s+de)\s+(?:capture|prise|manger)[^.]*\bau\s+centre\b|\bcentre\s+(?:est\s+)?(?:une\s+)?zone\s+(?:pacifique|neutre|protegee)\b/.test(
+        clean
+      )
+    ) {
+      sentenceMatched = true;
+      noCaptureCenter = true;
+      activeRules.push({
+        label: 'Aucune capture autorisée au centre du plateau',
+        source: 'text',
+        category: 'capture',
+      });
+    }
+
+    if (
+      /\b(?:pas\s+de\s+re-?capture\s+immediate|interdit\s+de\s+reprendre\s+(?:immediatement|tout\s+de\s+suite)|pas\s+de\s+reprise\s+immediate)\b/.test(
+        clean
+      )
+    ) {
+      sentenceMatched = true;
+      noImmediateRecapture = true;
+      activeRules.push({
+        label: 'Re-capture immédiate sur la même case interdite',
+        source: 'text',
+        category: 'capture',
+      });
     }
 
     // 2d. Square color restrictions (cases blanches / cases noires)
@@ -1991,7 +2705,7 @@ export function compileVariantRules(
           condRaw = `${condSplit[2]}${condSplit[3]}`;
         }
 
-        const attackerRefs = extractPieceRefs(leftPart, keywordMap);
+        const attackerRefs = resolveSubjectRefs(leftPart, clean);
         const finalAttackers = attackerRefs.length > 0 ? attackerRefs : ['all'];
 
         const targetRefs = extractPieceRefs(targetRaw, keywordMap);
@@ -2410,22 +3124,93 @@ export function compileVariantRules(
       });
     }
 
-    // 10. Global OR per-piece range limit, actions per turn, capture target
+    // 9b. Additional Victory Conditions (Bare King / Lose All Pawns / Center Hill / Eliminate All / Multi-king)
+    if (
+      /\b(?:depouillement|roi\s+seul\s+perd|si\s+un\s+(?:camp|joueur)\s+n'a\s+plus\s+que\s+son\s+roi[^.]*perd|gagner\s+en\s+ne\s+laissant\s+que\s+le\s+roi)\b/.test(
+        clean
+      )
+    ) {
+      sentenceMatched = true;
+      bareKingLoses = true;
+      activeRules.push({
+        label: 'Dépouillement : un camp réduit à son Roi seul perd',
+        source: 'text',
+        category: 'victory',
+      });
+    }
+
+    if (
+      /\b(?:gagner\s+en\s+(?:mangeant|capturant)\s+tous\s+les\s+pions|perdre\s+tous\s+ses\s+pions\s+fait\s+perdre|plus\s+(?:aucun|de)\s+pion\s+(?:fait\s+perdre|perd)|extinction\s+des\s+pions)\b/.test(
+        clean
+      )
+    ) {
+      sentenceMatched = true;
+      loseAllPawnsLoses = true;
+      activeRules.push({
+        label: 'Extinction des pions : perdre tous ses pions fait perdre',
+        source: 'text',
+        category: 'victory',
+      });
+    }
+
+    if (
+      /\b(?:amener|placer|atteindre|aller\s+au)\s+(?:le\s+|son\s+)?roi\s+(?:au|sur\s+le)\s+centre[^.]*(?:gagne|victoire)|\broi\s+au\s+centre\s*(?:=|fait\s+gagner|donne\s+la\s+victoire)\b/.test(
+        clean
+      )
+    ) {
+      sentenceMatched = true;
+      centerHillWin = true;
+      activeRules.push({
+        label: 'Roi au centre : amener son Roi au centre fait gagner',
+        source: 'text',
+        category: 'victory',
+      });
+    }
+
+    if (
+      /\b(?:il\s+faut\s+(?:capturer|manger|eliminer)\s+toutes\s+les\s+pieces|capture\s+totale|pas\s+de\s+victoire\s+par\s+mat[^.]*toutes\s+les\s+pieces|aucune\s+piece\s+restante\s+pour\s+gagner)\b/.test(
+        clean
+      )
+    ) {
+      sentenceMatched = true;
+      eliminateAllOverride = true;
+      noCheckRestriction = true;
+      activeRules.push({
+        label: 'Capture totale : éliminer toutes les pièces adverses pour gagner',
+        source: 'text',
+        category: 'victory',
+      });
+    }
+
+    if (
+      /\b(?:il\s+faut\s+(?:capturer|manger|eliminer)\s+tous\s+les\s+rois|tous\s+les\s+rois\s+(?:doivent\s+tomber|pour\s+gagner))\b/.test(
+        clean
+      )
+    ) {
+      sentenceMatched = true;
+      activeRules.push({
+        label: 'Rois multiples : tous les rois adverses doivent être capturés',
+        source: 'text',
+        category: 'victory',
+      });
+    }
+
+    // 10. Global OR per-piece range limit/expansion, progressive/custom actions per turn, capture target
     const maxRangeMatch =
       mainClause.match(
-        /(?:portee\s+(?:maximale|max)?|maximum|max|limite(?:e|s)?\s+a|ne\s+(?:peut|peuvent)\s+(?:avancer|bouger|se\s+deplacer)\s+que\s+de|pas\s+plus\s+de)\s*(?:de\s+)?(\d+|un|une|deux|trois|quatre|cinq|six|sept|huit)\s+cases?/
+        /(?:portee\s+(?:maximale|max)|maximum|max|limite(?:e|s)?\s+a|ne\s+(?:peut|peuvent)\s+(?:avancer|bouger|se\s+deplacer)\s+que\s+de|pas\s+plus\s+de)\s*(?:de\s+)?(\d+|un|une|deux|trois|quatre|cinq|six|sept|huit|neuf|dix)\s+cases?/
       ) ||
       mainClause.match(
-        /(?:avancer|bouger|se\s+deplacer)\s+(?:de\s+)?(\d+|un|une|deux|trois|quatre|cinq|six|sept|huit)\s+cases?\s*(?:max|maximum)/
+        /(?:avancer|bouger|se\s+deplacer)\s+(?:de\s+)?(\d+|un|une|deux|trois|quatre|cinq|six|sept|huit|neuf|dix)\s+cases?\s*(?:max|maximum)/
       );
     if (maxRangeMatch) {
       const n = parseFrenchNumber(maxRangeMatch[1]);
       if (n && n > 0) {
         sentenceMatched = true;
         const clamped = Math.max(1, Math.min(16, n));
-        const subjRefs = extractPieceRefs(
+        const subjRefs = resolveSubjectRefs(
           mainClause.split(maxRangeMatch[0])[0] || mainClause,
-          keywordMap
+          mainClause
         );
         if (subjRefs.length > 0 && !subjRefs.includes('all')) {
           for (const sr of subjRefs) {
@@ -2445,16 +3230,61 @@ export function compileVariantRules(
           });
         }
       }
+    } else if (!sentenceMatched) {
+      const expandRangeMatch =
+        mainClause.match(
+          /(?:peut|peuvent)\s+(?:aussi\s+)?(?:avancer|bouger|se\s+deplacer|glisser)\s+(?:jusqu'a|de)\s+(\d+|deux|trois|quatre|cinq|six|sept|huit|neuf|dix)\s+cases?/
+        ) ||
+        mainClause.match(
+          /\ba\s+une\s+portee\s+de\s+(\d+|deux|trois|quatre|cinq|six|sept|huit|neuf|dix)\s+cases?\b/
+        );
+      if (expandRangeMatch && !isProhibitive) {
+        const n = parseFrenchNumber(expandRangeMatch[1]);
+        if (n && n >= 2) {
+          const clamped = Math.max(2, Math.min(16, n));
+          const subjRefs = resolveSubjectRefs(
+            mainClause.split(expandRangeMatch[0])[0] || mainClause,
+            mainClause
+          );
+          if (subjRefs.length > 0 && !subjRefs.includes('all')) {
+            sentenceMatched = true;
+            for (const sr of subjRefs) {
+              pieceSlideRange[sr] = Math.max(pieceSlideRange[sr] || 0, clamped);
+              activeRules.push({
+                label: `Portée étendue (${getPieceFilterLabel(sr, allCustomPieces)}) : jusqu'à ${clamped} cases`,
+                source: 'text',
+                category: 'movement',
+              });
+            }
+          }
+        }
+      }
     }
 
-    const actionsMatch = mainClause.match(
-      /(\d+|deux|trois|quatre|cinq)\s+(?:coups|actions)\s+par\s+tour\b/
-    );
+    if (
+      /\b(?:echecs?\s+progressifs?|mode\s+progressif|chaque\s+tour\s+(?:donne|ajoute)\s+(?:1|une)\s+action\s+(?:de\s+plus|supplementaire))\b/.test(
+        clean
+      )
+    ) {
+      sentenceMatched = true;
+      progressiveActions = true;
+      activeRules.push({
+        label: 'Échecs progressifs : +1 action par tour écoulé',
+        source: 'text',
+        category: 'general',
+      });
+    }
+
+    const actionsMatch =
+      mainClause.match(/(\d+|deux|trois|quatre|cinq|six)\s+(?:coups|actions)\s+par\s+tour\b/) ||
+      mainClause.match(
+        /\bchaque\s+(?:joueur|camp)\s+(?:a|joue)\s+(\d+|deux|trois|quatre|cinq|six)\s+(?:coups|actions)\b/
+      );
     if (actionsMatch) {
       const n = parseFrenchNumber(actionsMatch[1]);
       if (n && n >= 1) {
         sentenceMatched = true;
-        actionsPerTurnOverride = Math.min(5, n);
+        actionsPerTurnOverride = Math.min(6, n);
         activeRules.push({
           label: `${actionsPerTurnOverride} action(s) par tour`,
           source: 'text',
@@ -2472,10 +3302,10 @@ export function compileVariantRules(
     }
 
     const capTargetMatch = mainClause.match(
-      /(?:gagner\s+(?:avec|en\s+capturant|en\s+mangeant)|(?:apres|avec)\s+(?:\d+|deux|trois|quatre|cinq|six|sept|huit|dix)\s+captures?[^.]*(?:gagne|victoire)|(?:capturer|manger)\s+(\d+|deux|trois|quatre|cinq|six|sept|huit|dix)\s+pieces?)/
+      /(?:gagner\s+(?:avec|en\s+capturant|en\s+mangeant)|(?:apres|avec)\s+(?:\d+|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|quinze|vingt)\s+captures?[^.]*(?:gagne|victoire)|(?:capturer|manger)\s+(?:\d+|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|quinze|vingt)\s+pieces?)/
     );
     const capTargetNumMatch = mainClause.match(
-      /(?:gagner\s+(?:avec|en\s+capturant|en\s+mangeant)|(?:apres|avec)|(?:capturer|manger))\s+(\d+|deux|trois|quatre|cinq|six|sept|huit|dix)\s+(?:pieces?|captures?)/
+      /(?:gagner\s+(?:avec|en\s+capturant|en\s+mangeant)|(?:apres|avec)|(?:capturer|manger))\s+(\d+|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|quinze|vingt)\s+(?:pieces?|captures?)/
     );
     if (capTargetMatch && capTargetNumMatch) {
       const n = parseFrenchNumber(capTargetNumMatch[1]);
@@ -2593,42 +3423,79 @@ export function compileVariantRules(
       }
     }
 
-    // 12. Side & Team movement direction parsing ("les rouges avancent vers le bas", "l'équipe 1 monte vers le haut", etc.)
+    // 12. Side & Team movement direction parsing ("les rouges avancent vers le bas", "les blancs avancent en diagonale", rotation 45°, etc.)
+    const boardRotation = Number(variant.board?.rotation || 0);
+    const isBoardDiagonalRot = (((boardRotation % 90) + 90) % 90) !== 0;
+
     const parseCardinalDir = (seg: string): [number, number] | null => {
+      // Directions diagonales explicites (prioritaires avant haut/bas/gauche/droite simples)
+      if (
+        /\b(?:haut[-\s]*(?:a\s+)?gauche|nord[-\s]*ouest|coin\s+(?:haut|superieur)\s+gauche|en\s+diagonale\s+(?:vers\s+le\s+)?haut[-\s]*gauche)\b/.test(
+          seg
+        )
+      ) {
+        return [-1, -1];
+      }
+      if (
+        /\b(?:haut[-\s]*(?:a\s+)?droite|nord[-\s]*est|coin\s+(?:haut|superieur)\s+droit|en\s+diagonale\s+(?:vers\s+le\s+)?haut[-\s]*droite)\b/.test(
+          seg
+        )
+      ) {
+        return [-1, 1];
+      }
+      if (
+        /\b(?:bas[-\s]*(?:a\s+)?droite|sud[-\s]*est|coin\s+(?:bas|inferieur)\s+droit|en\s+diagonale\s+(?:vers\s+le\s+)?bas[-\s]*droite)\b/.test(
+          seg
+        )
+      ) {
+        return [1, 1];
+      }
+      if (
+        /\b(?:bas[-\s]*(?:a\s+)?gauche|sud[-\s]*ouest|coin\s+(?:bas|inferieur)\s+gauche|en\s+diagonale\s+(?:vers\s+le\s+)?bas[-\s]*gauche)\b/.test(
+          seg
+        )
+      ) {
+        return [1, -1];
+      }
       if (
         /\b(?:vers\s+le\s+haut|en\s+haut|vers\s+haut|au\s+nord|vers\s+le\s+nord|du\s+bas\s+vers\s+le\s+haut)\b|\b(?:montent|monter|monte)\b/.test(
           seg
         )
       ) {
-        return [-1, 0];
+        return rotateVisualDirToGrid(-1, 0, boardRotation);
       }
       if (
         /\b(?:vers\s+le\s+bas|en\s+bas|vers\s+bas|au\s+sud|vers\s+le\s+sud|du\s+haut\s+vers\s+le\s+bas)\b|\b(?:descendent|descendre|descend)\b/.test(
           seg
         )
       ) {
-        return [1, 0];
+        return rotateVisualDirToGrid(1, 0, boardRotation);
       }
       if (
         /\b(?:vers\s+la\s+droite|a\s+droite|vers\s+droite|a\s+l'est|vers\s+l'est|de\s+gauche\s+a\s+droite)\b/.test(
           seg
         )
       ) {
-        return [0, 1];
+        return rotateVisualDirToGrid(0, 1, boardRotation);
       }
       if (
         /\b(?:vers\s+la\s+gauche|a\s+gauche|vers\s+gauche|a\s+l'ouest|vers\s+l'ouest|de\s+droite\s+a\s+gauche)\b/.test(
           seg
         )
       ) {
-        return [0, -1];
+        return rotateVisualDirToGrid(0, -1, boardRotation);
       }
       return null;
     };
 
+    const mentionsSideDiagonalRule =
+      !/\bpions?\b/.test(mainClause) &&
+      /\b(?:en\s+diagonale|diagonale(?:ment)?)\b/.test(mainClause) &&
+      /\b(?:avanc\w*|march\w*|se\s+deplac\w*|sens|directions?|vont|attaqu\w*)\b/.test(mainClause);
+
     const dirMatchCheck = parseCardinalDir(mainClause);
     if (
-      dirMatchCheck &&
+      (dirMatchCheck || mentionsSideDiagonalRule) &&
       !/\b(?:tourne|rotation|plateau|case\s+speciale|roi\s+de\s+la\s+colline)\b/.test(mainClause)
     ) {
       // Split on commas/semicolons first, and only split on "et" when the left side ALREADY specifies a cardinal direction
@@ -2648,7 +3515,7 @@ export function compileVariantRules(
         for (let idx = 1; idx < etParts.length; idx++) {
           const nextPart = etParts[idx];
           if (
-            parseCardinalDir(acc) &&
+            (parseCardinalDir(acc) || /\b(?:en\s+diagonale|diagonalement)\b/.test(acc)) &&
             /\b(?:blanc|noir|rouge|bleu|vert|dore|jaune|or|equipe|team|groupe|allie)\b/.test(
               nextPart
             )
@@ -2664,9 +3531,13 @@ export function compileVariantRules(
       const segmentsToInspect = subSegs.length > 1 ? subSegs : [mainClause];
       let matchedDirClause = false;
 
+      const defaultVisualForSide = (s: PlayerSide): [number, number] =>
+        s === 'black' || s === 'gold' ? [1, 0] : s === 'red' ? [0, 1] : s === 'blue' ? [0, -1] : [-1, 0];
+
       for (const seg of segmentsToInspect) {
         const segDir = parseCardinalDir(seg);
-        if (!segDir) continue;
+        const segIsGenericDiag = !segDir && !/\bpions?\b/.test(seg) && /\b(?:en\s+diagonale|diagonalement)\b/.test(seg);
+        if (!segDir && !segIsGenericDiag) continue;
         const segSides = extractSideMentionsInOrder(seg);
         const teamRefMatch = seg.match(/\b(?:equipe|team|groupe)\s*(\d+|[a-c])\b/);
         const mentionsAllies = /\b(?:equipe|allies?|coequipiers?)\b/.test(seg);
@@ -2674,12 +3545,19 @@ export function compileVariantRules(
         if (segSides.length > 0) {
           matchedDirClause = true;
           for (const s of segSides) {
-            sideDirectionOverrides[s] = segDir;
+            const resolvedDir: [number, number] =
+              segDir ||
+              rotateVisualDirToGrid(
+                defaultVisualForSide(s)[0],
+                defaultVisualForSide(s)[1],
+                isBoardDiagonalRot ? boardRotation : 45
+              );
+            sideDirectionOverrides[s] = resolvedDir;
             if (mentionsAllies) {
-              pendingAllyDirectionSources.push({ side: s, dir: segDir });
+              pendingAllyDirectionSources.push({ side: s, dir: resolvedDir });
             }
           }
-        } else if (teamRefMatch) {
+        } else if (teamRefMatch && segDir) {
           const rawTok = teamRefMatch[1];
           const teamNum =
             rawTok === 'a' ? 1 : rawTok === 'b' ? 2 : rawTok === 'c' ? 3 : parseInt(rawTok, 10);
@@ -2693,6 +3571,11 @@ export function compileVariantRules(
       if (matchedDirClause) {
         sentenceMatched = true;
       }
+    }
+    }
+
+    if (leadDirectRefs.length > 0 && !leadDirectRefs.includes('all')) {
+      lastSubjectRefs = leadDirectRefs;
     }
 
     // Ignore pure explanatory descriptions of already-configured board/pieces (like starter variants)
@@ -2817,6 +3700,10 @@ export function compileVariantRules(
     if (d[0] === 1 && d[1] === 0) return 'vers le bas ↓';
     if (d[0] === 0 && d[1] === 1) return 'vers la droite →';
     if (d[0] === 0 && d[1] === -1) return 'vers la gauche ←';
+    if (d[0] === -1 && d[1] === -1) return 'en diagonale ↖';
+    if (d[0] === -1 && d[1] === 1) return 'en diagonale ↗';
+    if (d[0] === 1 && d[1] === 1) return 'en diagonale ↘';
+    if (d[0] === 1 && d[1] === -1) return 'en diagonale ↙';
     return `[${d[0]}, ${d[1]}]`;
   };
   for (const [sideKey, dirVec] of Object.entries(sideDirectionOverrides) as [
@@ -2853,6 +3740,7 @@ export function compileVariantRules(
     Object.keys(replacePieceMoves).length > 0 ||
     Object.keys(specialGrantPieceMoves).length > 0 ||
     Object.keys(pieceMaxSteps).length > 0 ||
+    Object.keys(pieceSlideRange).length > 0 ||
     noSidewaysPieces.size > 0 ||
     strictlyForwardPieces.size > 0 ||
     onlyLightSquarePieces.size > 0 ||
@@ -2867,6 +3755,21 @@ export function compileVariantRules(
     kamikazeOnCapture ||
     atomicCapture ||
     protectedByAllyUncapturable ||
+    adjacentKingProtected ||
+    unmovedProtected ||
+    noCaptureEdge ||
+    noCaptureCenter ||
+    noImmediateRecapture ||
+    rifleCapturePieces.size > 0 ||
+    swapAllyPieces.size > 0 ||
+    convertOnCapturePieces.size > 0 ||
+    pawnCaptureSideways ||
+    pawnMoveSideways ||
+    progressiveActions ||
+    bareKingLoses ||
+    loseAllPawnsLoses ||
+    centerHillWin ||
+    eliminateAllOverride ||
     captureValueRule !== 'none' ||
     actionsPerTurnOverride > 0 ||
     captureTargetOverride > 0 ||
@@ -2895,6 +3798,7 @@ export function compileVariantRules(
     allowPieceDrops ||
     pieceEvolutionOnCaptures.length > 0 ||
     timedRules.length > 0 ||
+    locationTriggers.length > 0 ||
     teams.length > 0 ||
     Object.keys(sideDirectionOverrides).length > 0 ||
     unrecognizedSentences.length > 0;
@@ -2922,6 +3826,7 @@ export function compileVariantRules(
     replacePieceMoves,
     specialGrantPieceMoves,
     pieceMaxSteps,
+    pieceSlideRange,
     noSidewaysPieces: Array.from(noSidewaysPieces),
     strictlyForwardPieces: Array.from(strictlyForwardPieces),
     onlyLightSquarePieces: Array.from(onlyLightSquarePieces),
@@ -2938,6 +3843,21 @@ export function compileVariantRules(
     kamikazeOnCapture,
     atomicCapture,
     protectedByAllyUncapturable,
+    adjacentKingProtected,
+    unmovedProtected,
+    noCaptureEdge,
+    noCaptureCenter,
+    noImmediateRecapture,
+    rifleCapturePieces: Array.from(rifleCapturePieces),
+    swapAllyPieces: Array.from(swapAllyPieces),
+    convertOnCapturePieces: Array.from(convertOnCapturePieces),
+    pawnCaptureSideways,
+    pawnMoveSideways,
+    progressiveActions,
+    bareKingLoses,
+    loseAllPawnsLoses,
+    centerHillWin,
+    eliminateAllOverride,
     captureValueRule,
     actionsPerTurnOverride,
     captureTargetOverride,
@@ -2970,6 +3890,7 @@ export function compileVariantRules(
     allowPieceDrops,
     pieceEvolutionOnCaptures,
     timedRules,
+    locationTriggers,
     hasAnyCustomEnforcement,
     activeRules,
     unrecognizedSentences,
@@ -3142,6 +4063,9 @@ export function canPieceCaptureTarget(
     attackerValue?: number;
     victimValue?: number;
     isVictimDefended?: boolean;
+    isVictimAdjacentToKing?: boolean;
+    isVictimUnmoved?: boolean;
+    lastCaptureSquare?: number | null;
     isBackwardMove?: boolean;
     attackerSide?: PlayerSide;
     victimSide?: PlayerSide;
@@ -3201,6 +4125,56 @@ export function canPieceCaptureTarget(
       allowed: false,
       reason: 'Pièce défendue : une pièce protégée par une alliée ne peut pas être capturée.',
     };
+  }
+
+  if (compiled.adjacentKingProtected && options?.isVictimAdjacentToKing) {
+    return {
+      allowed: false,
+      reason: 'Pièce protégée par la proximité de son Roi.',
+    };
+  }
+
+  if (compiled.unmovedProtected && options?.isVictimUnmoved) {
+    return {
+      allowed: false,
+      reason: 'Pièce invulnérable tant qu’elle n’a pas encore bougé.',
+    };
+  }
+
+  if (
+    compiled.noImmediateRecapture &&
+    options?.lastCaptureSquare !== undefined &&
+    options?.lastCaptureSquare !== null &&
+    options.lastCaptureSquare === victimSquare
+  ) {
+    return {
+      allowed: false,
+      reason: 'Re-capture immédiate interdite sur cette case.',
+    };
+  }
+
+  if (compiled.noCaptureEdge) {
+    const r = Math.floor(victimSquare / board.cols);
+    const c = victimSquare % board.cols;
+    if (r === 0 || r === board.rows - 1 || c === 0 || c === board.cols - 1) {
+      return {
+        allowed: false,
+        reason: 'Aucune capture autorisée sur les bords du plateau.',
+      };
+    }
+  }
+
+  if (compiled.noCaptureCenter) {
+    const r = Math.floor(victimSquare / board.cols);
+    const c = victimSquare % board.cols;
+    const centerR = (board.rows - 1) / 2;
+    const centerC = (board.cols - 1) / 2;
+    if (Math.abs(r - centerR) <= 0.6 && Math.abs(c - centerC) <= 0.6) {
+      return {
+        allowed: false,
+        reason: 'Aucune capture autorisée au centre du plateau.',
+      };
+    }
   }
 
   if (compiled.captureValueRule === 'same_piece_only' && attackerPieceId !== victimPieceId) {
@@ -3287,3 +4261,166 @@ export function canPieceCaptureTarget(
 
   return { allowed: true };
 }
+
+export function parseBoardCoord(coordStr: string, board: BoardConfig): number | null {
+  const m = coordStr.trim().toLowerCase().match(/^([a-z])(\d{1,2})$/);
+  if (!m) return null;
+  const col = m[1].charCodeAt(0) - 97;
+  const rank = parseInt(m[2], 10);
+  if (col < 0 || col >= board.cols || rank < 1 || rank > board.rows) return null;
+  const r = board.rows - rank;
+  const idx = r * board.cols + col;
+  if (board.cells[idx] === 0) return null;
+  return idx;
+}
+
+export function doesSquareMatchLocationZone(
+  zone: LocationZone,
+  square: number,
+  board: BoardConfig,
+  side?: PlayerSide,
+  forwardDir?: [number, number]
+): boolean {
+  const { rows, cols, cells } = board;
+  if (square < 0 || square >= rows * cols || cells[square] === 0) return false;
+  const r = Math.floor(square / cols);
+  const c = square % cols;
+  const defaultFwd: [number, number] =
+    side === 'black'
+      ? [1, 0]
+      : side === 'red'
+        ? [0, 1]
+        : side === 'blue'
+          ? [0, -1]
+          : [-1, 0];
+  const [fdr, fdc] = forwardDir || defaultFwd;
+
+  switch (zone.kind) {
+    case 'coords':
+      return zone.squares.includes(square);
+    case 'center': {
+      const centerR = (rows - 1) / 2;
+      const centerC = (cols - 1) / 2;
+      return Math.abs(r - centerR) <= 0.6 && Math.abs(c - centerC) <= 0.6;
+    }
+    case 'corners':
+      return (r === 0 || r === rows - 1) && (c === 0 || c === cols - 1);
+    case 'edge':
+      return r === 0 || r === rows - 1 || c === 0 || c === cols - 1;
+    case 'light_squares':
+      return (r + c) % 2 === 0;
+    case 'dark_squares':
+      return (r + c) % 2 === 1;
+    case 'opposite_rank': {
+      let nr = r + fdr;
+      let nc = c + fdc;
+      while (nr >= 0 && nr < rows && nc >= 0 && nc < cols) {
+        if (cells[nr * cols + nc] !== 0) return false;
+        nr += fdr;
+        nc += fdc;
+      }
+      return true;
+    }
+    case 'enemy_half':
+      if (fdr !== 0 && fdc !== 0) {
+        return (r - (rows - 1) / 2) * fdr + (c - (cols - 1) / 2) * fdc > 0;
+      }
+      if (fdr < 0) return r < rows / 2;
+      if (fdr > 0) return r >= rows / 2;
+      if (fdc > 0) return c >= cols / 2;
+      return c < cols / 2;
+    case 'rank':
+      return rows - r === zone.rank1Based;
+    case 'file':
+      return c === zone.colIndex;
+  }
+}
+
+export function formatLocationZoneLabel(zone: LocationZone): string {
+  switch (zone.kind) {
+    case 'coords':
+      return zone.rawCoords.join(', ');
+    case 'center':
+      return 'le centre';
+    case 'corners':
+      return 'un coin';
+    case 'edge':
+      return 'le bord';
+    case 'light_squares':
+      return 'une case blanche';
+    case 'dark_squares':
+      return 'une case noire';
+    case 'opposite_rank':
+      return 'la dernière rangée';
+    case 'enemy_half':
+      return 'le camp adverse';
+    case 'rank':
+      return `la rangée ${zone.rank1Based}`;
+    case 'file':
+      return `la colonne ${String.fromCharCode(97 + zone.colIndex)}`;
+  }
+}
+
+export function formatLocationTriggerLabel(
+  pieceFilter: string,
+  zone: LocationZone,
+  outcome: LocationTriggerOutcome,
+  customPieces: PieceDef[] = [],
+  _board?: BoardConfig
+): string {
+  const pieceTxt = getPieceFilterLabel(pieceFilter, customPieces);
+  const zoneTxt = formatLocationZoneLabel(zone);
+  let outTxt = '';
+  switch (outcome.kind) {
+    case 'win':
+      outTxt = 'victoire immédiate';
+      break;
+    case 'lose':
+      outTxt = 'défaite immédiate';
+      break;
+    case 'promote':
+      outTxt = `se transforme en ${getPieceFilterLabel(outcome.targetPieceId, customPieces)}`;
+      break;
+    case 'teleport_to':
+      outTxt = `se téléporte vers ${formatLocationZoneLabel(outcome.targetZone)}`;
+      break;
+    case 'teleport_random':
+      outTxt = 'se téléporte aléatoirement';
+      break;
+    case 'double_action':
+      outTxt = '+1 action bonus (rejoue)';
+      break;
+    case 'shield':
+      outTxt = 'reçoit un bouclier';
+      break;
+    case 'freeze':
+      outTxt = `gèle pendant ${Math.max(1, outcome.turns - 1)} tour(s)`;
+      break;
+    case 'destroy':
+      outTxt = 'est détruite';
+      break;
+    case 'explode':
+      outTxt = 'explose (zone 3×3)';
+      break;
+    case 'convert_side':
+      outTxt = 'change de camp';
+      break;
+    case 'duplicate':
+      outTxt = 'se duplique';
+      break;
+    case 'grant_moves':
+      outTxt = `gagne les déplacements : ${outcome.templatePieceIds.map((id) => getPieceFilterLabel(id, customPieces)).join(', ')}`;
+      break;
+    case 'become_immobile':
+      outTxt = 'devient immobile';
+      break;
+    case 'end_turn':
+      outTxt = 'met fin au tour';
+      break;
+    case 'forbid_entry':
+      outTxt = 'accès interdit';
+      break;
+  }
+  return `${pieceTxt} → ${zoneTxt} : ${outTxt}`;
+}
+

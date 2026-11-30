@@ -5,11 +5,13 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
+  Copy,
   Hammer,
   Maximize2,
   Minimize2,
   Pause,
   Play,
+  RotateCw,
   Star,
   Swords,
   User,
@@ -20,8 +22,11 @@ import {
 import {
   applyMove,
   createInitialGameState,
+  getPieceValue,
+  isKingPiece,
   type GameState,
 } from '../engine/chessEngine';
+import { areSidesAllied } from '../engine/ruleParser';
 import type {
   AppSettings,
   FriendEntry,
@@ -62,6 +67,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const [editingRating, setEditingRating] = useState(false);
   const [replayStep, setReplayStep] = useState<number>(0);
   const [replayPlaying, setReplayPlaying] = useState(false);
+  const [replaySpeed, setReplaySpeed] = useState<0.5 | 1 | 2>(1);
+  const [replayFlipped, setReplayFlipped] = useState(false);
+  const [copiedMoves, setCopiedMoves] = useState(false);
   const [showReplayBoard, setShowReplayBoard] = useState(false);
   const [isReplayFullscreen, setIsReplayFullscreen] = useState(false);
   const [openOpponentMenuId, setOpenOpponentMenuId] = useState<string | null>(null);
@@ -115,25 +123,92 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       setReplayPlaying(false);
       return;
     }
+    const intervalMs = replaySpeed === 2 ? 400 : replaySpeed === 0.5 ? 1500 : 850;
     const timer = setTimeout(() => {
       setReplayStep((s) => Math.min(replaySnapshots.length - 1, s + 1));
-    }, 850);
+    }, intervalMs);
     return () => clearTimeout(timer);
-  }, [replayPlaying, replayStep, replaySnapshots.length]);
+  }, [replayPlaying, replayStep, replaySnapshots.length, replaySpeed]);
 
   const currentReplayState =
     replaySnapshots.length > 0
       ? replaySnapshots[Math.min(replayStep, replaySnapshots.length - 1)]
       : null;
 
+  const replayMaterial = useMemo(() => {
+    if (!currentReplayState || !selectedRecord) return null;
+    const mySide = selectedRecord.playerSide || 'white';
+    let alliedPts = 0;
+    let enemyPts = 0;
+    for (const p of Object.values(currentReplayState.pieces)) {
+      if (isKingPiece(p.pieceId, currentReplayState.customPieceMap)) continue;
+      const pts = getPieceValue(p.pieceId, currentReplayState.customPieceMap) / 100;
+      if (areSidesAllied(currentReplayState.compiledRules, p.side, mySide)) {
+        alliedPts += pts;
+      } else {
+        enemyPts += pts;
+      }
+    }
+    const diff = Math.round((alliedPts - enemyPts) * 10) / 10;
+    const total = alliedPts + enemyPts;
+    const alliedShare = total > 0 ? Math.max(12, Math.min(88, (alliedPts / total) * 100)) : 50;
+    return { alliedPts: Math.round(alliedPts * 10) / 10, enemyPts: Math.round(enemyPts * 10) / 10, diff, alliedShare };
+  }, [currentReplayState, selectedRecord]);
+
   useEffect(() => {
-    if (!isReplayFullscreen) return;
+    const activeReplay = Boolean(
+      selectedRecord && replaySnapshots.length > 0 && (showReplayBoard || isReplayFullscreen)
+    );
+    if (!activeReplay) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setIsReplayFullscreen(false);
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === 'Escape' && isReplayFullscreen) {
+        setIsReplayFullscreen(false);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setReplayPlaying(false);
+        setReplayStep((s) => Math.max(0, s - 1));
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        setReplayPlaying(false);
+        setReplayStep((s) => Math.min(replaySnapshots.length - 1, s + 1));
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        setReplayPlaying(false);
+        setReplayStep(0);
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        setReplayPlaying(false);
+        setReplayStep(replaySnapshots.length - 1);
+      } else if (e.key === ' ') {
+        e.preventDefault();
+        if (replayStep >= replaySnapshots.length - 1) {
+          setReplayStep(0);
+          setReplayPlaying(true);
+        } else {
+          setReplayPlaying((p) => !p);
+        }
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isReplayFullscreen]);
+  }, [selectedRecord, showReplayBoard, isReplayFullscreen, replaySnapshots.length, replayStep]);
+
+  const handleCopyReplayMoves = () => {
+    const movesList = replaySnapshots[replaySnapshots.length - 1]?.moveHistory || [];
+    if (movesList.length === 0) return;
+    const formatted = movesList.map((m, idx) => `${idx + 1}. ${m}`).join('  ');
+    navigator.clipboard?.writeText(formatted).then(() => {
+      setCopiedMoves(true);
+      window.setTimeout(() => setCopiedMoves(false), 1800);
+    }).catch(() => {});
+  };
 
   return (
     <div className="space-y-6">
@@ -181,6 +256,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                         setEditingRating(false);
                         setReplayPlaying(false);
                         setReplayStep(0);
+                        setReplayFlipped(false);
+                        setCopiedMoves(false);
                         setIsReplayFullscreen(false);
                         setShowReplayBoard(hasReplay);
                       }}
@@ -191,6 +268,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                           setEditingRating(false);
                           setReplayPlaying(false);
                           setReplayStep(0);
+                          setReplayFlipped(false);
+                          setCopiedMoves(false);
                           setIsReplayFullscreen(false);
                           setShowReplayBoard(hasReplay);
                         }
@@ -395,17 +474,45 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                   >
                     {showReplayBoard ? 'Masquer l’échiquier de replay' : 'Revoir la partie sur l’échiquier'}
                   </button>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     {showReplayBoard && (
-                      <button
-                        type="button"
-                        onClick={() => setIsReplayFullscreen(true)}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:border-sky-400 text-xs font-semibold text-slate-700 dark:text-slate-200 min-h-[36px]"
-                        aria-label="Afficher le replay en grand écran"
-                      >
-                        <Maximize2 className="w-3.5 h-3.5 text-sky-400" />
-                        <span>Grand écran</span>
-                      </button>
+                      <>
+                        <div className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 overflow-hidden text-[11px] font-mono-num">
+                          {([0.5, 1, 2] as const).map((spd) => (
+                            <button
+                              key={spd}
+                              type="button"
+                              onClick={() => setReplaySpeed(spd)}
+                              className={`px-2 py-1.5 min-h-[34px] transition-colors ${
+                                replaySpeed === spd
+                                  ? 'bg-sky-500 text-slate-950 font-bold'
+                                  : 'bg-white dark:bg-[#151c27] text-slate-600 dark:text-slate-300'
+                              }`}
+                              title={`Vitesse ${spd}×`}
+                            >
+                              {spd}×
+                            </button>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setReplayFlipped((f) => !f)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:border-sky-400 text-xs font-semibold text-slate-700 dark:text-slate-200 min-h-[34px]"
+                          title="Retourner l'échiquier"
+                        >
+                          <RotateCw className="w-3.5 h-3.5 text-sky-400" />
+                          <span className="hidden sm:inline">Pivoter</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setIsReplayFullscreen(true)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:border-sky-400 text-xs font-semibold text-slate-700 dark:text-slate-200 min-h-[34px]"
+                          aria-label="Afficher le replay en grand écran"
+                        >
+                          <Maximize2 className="w-3.5 h-3.5 text-sky-400" />
+                          <span>Grand écran</span>
+                        </button>
+                      </>
                     )}
                     <span className="text-xs font-mono-num text-slate-400">
                       Coup {replayStep} / {replaySnapshots.length - 1}
@@ -415,6 +522,36 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
 
                 {showReplayBoard && (
                   <>
+                    {replayMaterial && (
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
+                          <span>Votre camp : {replayMaterial.alliedPts}</span>
+                          <span
+                            className={
+                              replayMaterial.diff > 0
+                                ? 'text-emerald-400 font-semibold'
+                                : replayMaterial.diff < 0
+                                  ? 'text-rose-400 font-semibold'
+                                  : 'text-slate-400'
+                            }
+                          >
+                            {replayMaterial.diff > 0
+                              ? `+${replayMaterial.diff} matériel`
+                              : replayMaterial.diff < 0
+                                ? `${replayMaterial.diff} matériel`
+                                : 'Équilibre matériel'}
+                          </span>
+                          <span>Adversaire : {replayMaterial.enemyPts}</span>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-rose-500/35 overflow-hidden">
+                          <div
+                            className="h-full bg-emerald-400 transition-all duration-200"
+                            style={{ width: `${replayMaterial.alliedShare}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
                     <ChessBoard
                       board={currentReplayState.board}
                       pieces={currentReplayState.pieces}
@@ -425,6 +562,11 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                       settings={settings}
                       lastMove={currentReplayState.lastMove}
                       viewerSide={selectedRecord.playerSide || 'white'}
+                      flipBoard={
+                        replayFlipped
+                          ? (selectedRecord.playerSide || 'white') !== 'black'
+                          : (selectedRecord.playerSide || 'white') === 'black'
+                      }
                       compact
                     />
 
@@ -505,31 +647,53 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                       </button>
                     </div>
 
-                    {currentReplayState.moveHistory.length > 0 && (
-                      <div className="max-h-28 overflow-y-auto flex flex-wrap gap-1 pt-1">
-                        {replaySnapshots[replaySnapshots.length - 1].moveHistory.map(
-                          (notation, idx) => {
-                            const moveNum = idx + 1;
-                            const isActive = replayStep === moveNum;
-                            return (
-                              <button
-                                key={idx}
-                                type="button"
-                                onClick={() => {
-                                  setReplayPlaying(false);
-                                  setReplayStep(moveNum);
-                                }}
-                                className={`px-2 py-1 rounded text-xs font-mono-num border transition-colors ${
-                                  isActive
-                                    ? 'border-sky-400 bg-sky-500/20 text-sky-300 font-semibold'
-                                    : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-slate-500'
-                                }`}
-                              >
-                                {moveNum}. {notation}
-                              </button>
-                            );
-                          }
-                        )}
+                    {replaySnapshots[replaySnapshots.length - 1].moveHistory.length > 0 && (
+                      <div className="space-y-1.5 pt-1">
+                        <div className="flex items-center justify-between text-[11px] text-slate-400">
+                          <span>Raccourcis : ← → Espace</span>
+                          <button
+                            type="button"
+                            onClick={handleCopyReplayMoves}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 hover:border-sky-400 text-slate-600 dark:text-slate-300"
+                          >
+                            {copiedMoves ? (
+                              <>
+                                <Check className="w-3 h-3 text-emerald-400" />
+                                <span className="text-emerald-400">Copié</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" />
+                                <span>Copier les coups</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                        <div className="max-h-28 overflow-y-auto flex flex-wrap gap-1">
+                          {replaySnapshots[replaySnapshots.length - 1].moveHistory.map(
+                            (notation, idx) => {
+                              const moveNum = idx + 1;
+                              const isActive = replayStep === moveNum;
+                              return (
+                                <button
+                                  key={idx}
+                                  type="button"
+                                  onClick={() => {
+                                    setReplayPlaying(false);
+                                    setReplayStep(moveNum);
+                                  }}
+                                  className={`px-2 py-1 rounded text-xs font-mono-num border transition-colors ${
+                                    isActive
+                                      ? 'border-sky-400 bg-sky-500/20 text-sky-300 font-semibold'
+                                      : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-slate-500'
+                                  }`}
+                                >
+                                  {moveNum}. {notation}
+                                </button>
+                              );
+                            }
+                          )}
+                        </div>
                       </div>
                     )}
                   </>
@@ -743,7 +907,31 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 {selectedRecord.variantName}
               </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="inline-flex rounded-xl border border-slate-700 overflow-hidden text-xs font-mono-num">
+                {([0.5, 1, 2] as const).map((spd) => (
+                  <button
+                    key={spd}
+                    type="button"
+                    onClick={() => setReplaySpeed(spd)}
+                    className={`px-2.5 py-2 min-h-[44px] transition-colors ${
+                      replaySpeed === spd
+                        ? 'bg-sky-500 text-slate-950 font-bold'
+                        : 'bg-[#151c27] text-slate-300'
+                    }`}
+                  >
+                    {spd}×
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => setReplayFlipped((f) => !f)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-700 bg-[#151c27] hover:border-sky-400 text-xs font-semibold min-h-[44px]"
+              >
+                <RotateCw className="w-4 h-4 text-sky-400" />
+                <span className="hidden sm:inline">Pivoter</span>
+              </button>
               <span className="text-xs font-mono-num text-slate-300 px-2.5 py-1.5 rounded-lg border border-slate-800 bg-[#0f151f]">
                 Coup {replayStep} / {replaySnapshots.length - 1}
               </span>
@@ -769,16 +957,32 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               settings={settings}
               lastMove={currentReplayState.lastMove}
               viewerSide={selectedRecord.playerSide || 'white'}
+              flipBoard={
+                replayFlipped
+                  ? (selectedRecord.playerSide || 'white') !== 'black'
+                  : (selectedRecord.playerSide || 'white') === 'black'
+              }
               fullscreen
             />
           </div>
 
           <div className="flex flex-col items-center gap-2 max-w-2xl w-full mx-auto">
-            {replayStep > 0 && currentReplayState.lastMove?.description && (
-              <div className="text-xs font-mono-num text-sky-300 bg-[#0f151f] border border-slate-800 px-3 py-1 rounded-lg">
-                Coup {replayStep} : {currentReplayState.lastMove.description}
-              </div>
-            )}
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {replayStep > 0 && currentReplayState.lastMove?.description && (
+                <div className="text-xs font-mono-num text-sky-300 bg-[#0f151f] border border-slate-800 px-3 py-1 rounded-lg">
+                  Coup {replayStep} : {currentReplayState.lastMove.description}
+                </div>
+              )}
+              {replayMaterial && (
+                <div className="text-xs font-mono-num bg-[#0f151f] border border-slate-800 px-3 py-1 rounded-lg text-slate-300">
+                  {replayMaterial.diff > 0
+                    ? `+${replayMaterial.diff} matériel`
+                    : replayMaterial.diff < 0
+                      ? `${replayMaterial.diff} matériel`
+                      : 'Matériel égal'}
+                </div>
+              )}
+            </div>
             <div className="flex items-center justify-center gap-2">
               <button
                 type="button"

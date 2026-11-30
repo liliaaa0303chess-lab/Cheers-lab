@@ -14,13 +14,20 @@ import {
   LayoutGrid,
 } from 'lucide-react';
 import {
+  applyMove,
+  createInitialGameState,
+  getCurrentTurnSide,
   getForwardDirection,
+  getLegalMovesForSquare,
+  getSpecialPowerMoves,
   inferSideForwardDirections,
   makeDefaultBoard,
   makeStandardSetup,
   normalizePieceRef,
   PLAYER_SIDES,
   SIDE_LABELS,
+  type GameState,
+  type LegalMove,
 } from '../engine/chessEngine';
 import { computeControlledDifficulty, DIFFICULTY_COEFFICIENTS } from '../engine/eol';
 import {
@@ -119,6 +126,11 @@ export const VariantCreator: React.FC<VariantCreatorProps> = ({
   const [capAttacker, setCapAttacker] = useState<PieceTargetFilter>('builtin:B');
   const [capCondition, setCapCondition] = useState<CaptureRestrictionCondition>('attacker_on_special');
   const [capTarget, setCapTarget] = useState<PieceTargetFilter>('builtin:N');
+  const [boardInteractMode, setBoardInteractMode] = useState<'setup' | 'test'>('setup');
+  const [testFreeTurn, setTestFreeTurn] = useState<boolean>(true);
+  const [testState, setTestState] = useState<GameState | null>(null);
+  const [testSelectedSq, setTestSelectedSq] = useState<number | null>(null);
+  const [testStatusMsg, setTestStatusMsg] = useState<string | null>(null);
 
   const activeSides = useMemo(
     () => PLAYER_SIDES.slice(0, Math.max(2, Math.min(6, draft.players || 2))),
@@ -190,7 +202,134 @@ export const VariantCreator: React.FC<VariantCreatorProps> = ({
     onChangeDraft({ ...draft, pieces: nextPieces });
   };
 
+  const buildTestGameState = () => createInitialGameState(draft, pieces);
+
+  const testDraftFingerprint = useMemo(
+    () =>
+      JSON.stringify({
+        b: draft.board,
+        s: draft.setup,
+        r: draft.rules,
+        rc: draft.ruleConstraints,
+        p: draft.players,
+        a: draft.actions,
+        v: draft.victoryType,
+        ct: draft.captureTarget,
+        pc: draft.pieces,
+      }),
+    [draft]
+  );
+
+  React.useEffect(() => {
+    if (boardInteractMode === 'test') {
+      setTestState(createInitialGameState(draft, pieces));
+      setTestSelectedSq(null);
+      setTestStatusMsg(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boardInteractMode, testDraftFingerprint, pieces]);
+
+  const testMoveComputation = useMemo(() => {
+    if (boardInteractMode !== 'test' || !testState || testSelectedSq === null) {
+      return {
+        legalMoves: [] as LegalMove[],
+        powerMoves: [] as LegalMove[],
+        legalTargets: [] as number[],
+        captureTargets: [] as number[],
+        powerTargets: [] as number[],
+      };
+    }
+    const piece = testState.pieces[testSelectedSq];
+    if (!piece) {
+      return {
+        legalMoves: [] as LegalMove[],
+        powerMoves: [] as LegalMove[],
+        legalTargets: [] as number[],
+        captureTargets: [] as number[],
+        powerTargets: [] as number[],
+      };
+    }
+    const evalState =
+      testFreeTurn && piece.side !== getCurrentTurnSide(testState)
+        ? {
+            ...testState,
+            turnIndex: Math.max(0, testState.activeSides.indexOf(piece.side)),
+          }
+        : testState;
+    const legalMoves = getLegalMovesForSquare(evalState, testSelectedSq);
+    const powerMoves = getSpecialPowerMoves(evalState, testSelectedSq);
+    const legalTargets: number[] = [];
+    const captureTargets: number[] = [];
+    for (const m of legalMoves) {
+      if (m.captureIndex !== undefined) {
+        captureTargets.push(m.to);
+      } else {
+        legalTargets.push(m.to);
+      }
+    }
+    const powerTargets = powerMoves.map((m) => m.powerTarget ?? m.to);
+    return { legalMoves, powerMoves, legalTargets, captureTargets, powerTargets };
+  }, [boardInteractMode, testState, testSelectedSq, testFreeTurn]);
+
+  const handleTestCellClick = (index: number) => {
+    if (!testState) return;
+    if (testState.winner) {
+      setTestStatusMsg(`Fin de simulation : ${testState.endReason || 'partie terminée'}.`);
+      return;
+    }
+
+    if (testSelectedSq !== null) {
+      if (testSelectedSq === index) {
+        setTestSelectedSq(null);
+        return;
+      }
+      const matchedPower = testMoveComputation.powerMoves.find(
+        (m) => (m.powerTarget ?? m.to) === index
+      );
+      const matchedMove =
+        matchedPower || testMoveComputation.legalMoves.find((m) => m.to === index);
+      if (matchedMove) {
+        const movingPiece = testState.pieces[testSelectedSq];
+        const baseForApply =
+          testFreeTurn && movingPiece && movingPiece.side !== getCurrentTurnSide(testState)
+            ? {
+                ...testState,
+                turnIndex: Math.max(0, testState.activeSides.indexOf(movingPiece.side)),
+              }
+            : testState;
+        const nextState = applyMove(baseForApply, matchedMove);
+        setTestState(nextState);
+        setTestSelectedSq(null);
+        setTestStatusMsg(
+          nextState.endReason
+            ? `${matchedMove.description || 'Coup joué'} · ${nextState.endReason}`
+            : matchedMove.description || 'Coup joué sur le simulateur.'
+        );
+        return;
+      }
+    }
+
+    const clickedPiece = testState.pieces[index];
+    if (clickedPiece) {
+      const turnSide = getCurrentTurnSide(testState);
+      if (!testFreeTurn && clickedPiece.side !== turnSide) {
+        setTestStatusMsg(
+          `C’est au tour des ${SIDE_LABELS[turnSide]} (activez « Trait libre » pour tester n’importe quel camp).`
+        );
+        return;
+      }
+      setTestSelectedSq(index);
+      return;
+    }
+
+    setTestSelectedSq(null);
+  };
+
   const handleSetupCellClick = (index: number) => {
+    if (boardInteractMode === 'test') {
+      handleTestCellClick(index);
+      return;
+    }
     if (draft.board.cells[index] === 0 || draft.board.blocked?.includes(index)) {
       onNotify('Impossible de placer une pièce sur une case supprimée ou bloquée.');
       return;
@@ -1113,7 +1252,8 @@ export const VariantCreator: React.FC<VariantCreatorProps> = ({
 
         {/* Retour en direct du moteur sur les règles comprises */}
         {(compiledRules.activeRules.length > 0 ||
-          compiledRules.unrecognizedSentences.length > 0) && (
+          compiledRules.unrecognizedSentences.length > 0 ||
+          draft.rules.trim().length > 0) && (
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111823] p-4 space-y-2.5">
             {compiledRules.activeRules.length > 0 && (
               <div className="space-y-1.5">
@@ -1133,6 +1273,13 @@ export const VariantCreator: React.FC<VariantCreatorProps> = ({
                     </span>
                   ))}
                 </div>
+              </div>
+            )}
+
+            {draft.rules.trim().length > 0 && compiledRules.unrecognizedSentences.length === 0 && (
+              <div className="flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span>Toutes les phrases du champ texte sont reconnues par le moteur.</span>
               </div>
             )}
 
@@ -1159,32 +1306,94 @@ export const VariantCreator: React.FC<VariantCreatorProps> = ({
       {/* 5. Mini-plateau de configuration des pièces */}
       <CollapsibleSection
         title="5. Position de départ (Mini-plateau)"
-        subtitle="Placement initial des camps, pièces et vérification des directions"
+        subtitle="Placement initial des camps, test direct des déplacements et vérification des directions"
         badge={`${Object.keys(draft.setup || {}).length} pièce${Object.keys(draft.setup || {}).length > 1 ? 's' : ''}`}
         icon={<LayoutGrid className="w-4 h-4 text-sky-400" />}
         bodyClassName="p-4 sm:p-5 border-t border-slate-200 dark:border-slate-800 space-y-4"
       >
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Sélectionnez un camp et une pièce dans le bac, puis touchez une case pour placer (ou touchez une pièce posée pour la retirer).
-          </p>
-          <div className="flex gap-2">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+          <div className="inline-flex rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-[#0f151f] p-1 self-start">
             <button
               type="button"
-              onClick={handleResetStandardSetup}
-              className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium min-h-[40px]"
+              onClick={() => setBoardInteractMode('setup')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors min-h-[36px] ${
+                boardInteractMode === 'setup'
+                  ? 'bg-sky-500 text-slate-950 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
             >
-              Position par défaut
+              Placer les pièces
             </button>
             <button
               type="button"
-              onClick={() => onChangeDraft({ ...draft, setup: {} })}
-              className="px-3 py-2 rounded-lg border border-rose-500/40 text-rose-400 text-xs font-medium min-h-[40px]"
+              onClick={() => {
+                setTestState(buildTestGameState());
+                setTestSelectedSq(null);
+                setTestStatusMsg(null);
+                setBoardInteractMode('test');
+              }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors min-h-[36px] inline-flex items-center gap-1.5 ${
+                boardInteractMode === 'test'
+                  ? 'bg-emerald-500 text-slate-950 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
             >
-              Vider
+              <Play className="w-3.5 h-3.5" />
+              <span>Tester les coups</span>
             </button>
           </div>
+
+          {boardInteractMode === 'setup' ? (
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={handleResetStandardSetup}
+                className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium min-h-[40px]"
+              >
+                Position par défaut
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeDraft({ ...draft, setup: {} })}
+                className="px-3 py-2 rounded-lg border border-rose-500/40 text-rose-400 text-xs font-medium min-h-[40px]"
+              >
+                Vider
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setTestFreeTurn((v) => !v)}
+                className={`px-3 py-1.5 rounded-lg border text-xs font-semibold min-h-[38px] ${
+                  testFreeTurn
+                    ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                    : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {testFreeTurn ? 'Trait libre (tous camps)' : 'Tour par tour strict'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTestState(buildTestGameState());
+                  setTestSelectedSq(null);
+                  setTestStatusMsg('Plateau de test réinitialisé.');
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium min-h-[38px]"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Réinitialiser</span>
+              </button>
+            </div>
+          )}
         </div>
+
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          {boardInteractMode === 'setup'
+            ? 'Sélectionnez un camp et une pièce dans le bac, puis touchez une case pour placer (ou touchez une pièce posée pour la retirer).'
+            : 'Cliquez sur n’importe quelle pièce pour visualiser ses coups légaux, captures, pouvoirs et déclencheurs de règles directement sur l’échiquier.'}
+        </p>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* Bac des camps et pièces */}
@@ -1296,15 +1505,55 @@ export const VariantCreator: React.FC<VariantCreatorProps> = ({
             )}
           </div>
 
-          {/* Échiquier de placement */}
-          <div className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100/60 dark:bg-[#0d121a] p-3">
+          {/* Échiquier de placement / test */}
+          <div className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100/60 dark:bg-[#0d121a] p-3 space-y-2.5">
+            {boardInteractMode === 'test' && testState && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-[#131b27] text-xs">
+                <div className="font-semibold text-slate-700 dark:text-slate-200">
+                  {testState.winner
+                    ? `Fin : ${testState.endReason || 'terminé'}`
+                    : `Trait : ${SIDE_LABELS[getCurrentTurnSide(testState)]} · ${testState.moveHistory.length} coup${testState.moveHistory.length > 1 ? 's' : ''}`}
+                </div>
+                {testSelectedSq !== null && (
+                  <div className="text-slate-500 dark:text-slate-400 font-mono-num">
+                    {testMoveComputation.legalTargets.length} dépl. ·{' '}
+                    {testMoveComputation.captureTargets.length} capt.
+                    {testMoveComputation.powerTargets.length > 0
+                      ? ` · ${testMoveComputation.powerTargets.length} pouv.`
+                      : ''}
+                  </div>
+                )}
+              </div>
+            )}
             <ChessBoard
-              board={draft.board}
-              setupMap={draft.setup}
+              board={boardInteractMode === 'test' && testState ? testState.board : draft.board}
+              pieces={boardInteractMode === 'test' && testState ? testState.pieces : undefined}
+              setupMap={boardInteractMode === 'setup' ? draft.setup : undefined}
               customPieces={pieces}
               settings={settings}
+              selectedSquare={boardInteractMode === 'test' ? testSelectedSq : null}
+              legalTargets={boardInteractMode === 'test' ? testMoveComputation.legalTargets : []}
+              captureTargets={boardInteractMode === 'test' ? testMoveComputation.captureTargets : []}
+              powerTargets={boardInteractMode === 'test' ? testMoveComputation.powerTargets : []}
+              lastMove={boardInteractMode === 'test' && testState ? testState.lastMove : undefined}
+              inCheckSquares={
+                boardInteractMode === 'test' && testState
+                  ? Object.entries(testState.pieces)
+                      .filter(
+                        ([, p]) =>
+                          testState.inCheckSides.includes(p.side) &&
+                          (p.pieceId === 'builtin:K' || pieces.find((cp) => cp.id === p.pieceId)?.moves.king)
+                      )
+                      .map(([k]) => Number(k))
+                  : []
+              }
               onCellClick={handleSetupCellClick}
             />
+            {boardInteractMode === 'test' && testStatusMsg && (
+              <div className="px-3 py-1.5 rounded-lg bg-sky-500/10 border border-sky-500/25 text-xs text-sky-700 dark:text-sky-300">
+                {testStatusMsg}
+              </div>
+            )}
           </div>
         </div>
       </CollapsibleSection>

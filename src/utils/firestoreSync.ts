@@ -30,6 +30,7 @@ import type {
   Variant,
   VariantComment,
 } from '../types/chess';
+import { getBotChallengeProgress } from './botChallenge';
 import { getUnlockedTitlesForProfile, resolveEquippedTitle } from './goldRewards';
 import { safeUuid } from './safeId';
 import { getStreakRank } from './streaks';
@@ -166,7 +167,7 @@ export async function syncUserProfileToFirestore(
     for (const [k, arr] of Object.entries(profile.botChallenges).slice(0, 16)) {
       if (Array.isArray(arr)) {
         const cleaned = Array.from(
-          new Set(arr.map((n) => Math.trunc(Number(n))).filter((n) => n >= 1 && n <= 8))
+          new Set(arr.map((n) => Math.trunc(Number(n))).filter((n) => n >= 1 && n <= 20))
         ).sort((a, b) => a - b);
         if (cleaned.length > 0) {
           botChallenges[sanitizeId(k, 'var')] = cleaned;
@@ -174,11 +175,17 @@ export async function syncUserProfileToFirestore(
       }
     }
   }
-  const botRebellionUnlocked = Boolean(profile.botRebellionUnlocked);
+  const botProg = getBotChallengeProgress(profile);
+  const botRebellionUnlocked = Boolean(profile.botRebellionUnlocked || botProg.is8Complete);
+  const botRebellion16Unlocked = Boolean(profile.botRebellion16Unlocked || botProg.is16Complete);
+  const botRespectUnlocked = Boolean(profile.botRespectUnlocked || botProg.is20Complete);
 
   const goldCoins = Math.max(0, Math.min(1000000, Math.trunc(profile.goldCoins || 0)));
   const goldEffectIds = Array.isArray(profile.goldEffectIds)
-    ? profile.goldEffectIds.slice(0, 32).map((id) => clampStr(String(id), 48))
+    ? Array.from(new Set(profile.goldEffectIds.map((id) => clampStr(String(id), 64)))).slice(0, 256)
+    : undefined;
+  const disabledGoldEffects = Array.isArray(profile.disabledGoldEffects)
+    ? Array.from(new Set(profile.disabledGoldEffects.map((id) => clampStr(String(id), 64)))).slice(0, 256)
     : undefined;
   const gold100Choice =
     profile.gold100Choice === 'board_piece' || profile.gold100Choice === 'signature_mate'
@@ -189,7 +196,7 @@ export async function syncUserProfileToFirestore(
     : null;
   const customGoldTitle = clampStr(profile.customGoldTitle || '', 48);
   const unlockedTitles = getUnlockedTitlesForProfile(profile)
-    .slice(0, 16)
+    .slice(-16)
     .map((t) => clampStr(t, 48));
   const equippedTitle = resolveEquippedTitle(profile) ?? null;
   const { current: rank } = getStreakRank(Math.max(1, loginStreak));
@@ -213,8 +220,11 @@ export async function syncUserProfileToFirestore(
     lastStreakDate,
     botChallenges,
     botRebellionUnlocked,
+    botRebellion16Unlocked,
+    botRespectUnlocked,
     goldCoins,
     ...(goldEffectIds ? { goldEffectIds } : {}),
+    ...(disabledGoldEffects ? { disabledGoldEffects } : {}),
     gold100Choice,
     gold1000Choice,
     customGoldTitle,
@@ -315,6 +325,9 @@ export async function loadUserProfileFromFirestore(
       goldEffectIds: Array.isArray(d.goldEffectIds)
         ? (d.goldEffectIds as string[])
         : undefined,
+      disabledGoldEffects: Array.isArray(d.disabledGoldEffects)
+        ? (d.disabledGoldEffects as string[])
+        : undefined,
       gold100Choice:
         d.gold100Choice === 'board_piece' || d.gold100Choice === 'signature_mate'
           ? d.gold100Choice
@@ -333,6 +346,80 @@ export async function loadUserProfileFromFirestore(
           : undefined,
       botRebellionUnlocked:
         typeof d.botRebellionUnlocked === 'boolean' ? d.botRebellionUnlocked : undefined,
+      botRebellion16Unlocked:
+        typeof d.botRebellion16Unlocked === 'boolean'
+          ? d.botRebellion16Unlocked ||
+            (d.botChallenges && typeof d.botChallenges === 'object'
+              ? getBotChallengeProgress({
+                  id: '',
+                  nickname: '',
+                  avatarColor: '',
+                  avatarSymbol: '',
+                  eol: 400,
+                  gamesPlayed: 0,
+                  wins: 0,
+                  draws: 0,
+                  losses: 0,
+                  discoveredVariants: [],
+                  variantPlayCounts: {},
+                  botChallenges: d.botChallenges as Record<string, number[]>,
+                  createdAt: '',
+                }).is16Complete
+              : false)
+          : d.botChallenges && typeof d.botChallenges === 'object'
+            ? getBotChallengeProgress({
+                id: '',
+                nickname: '',
+                avatarColor: '',
+                avatarSymbol: '',
+                eol: 400,
+                gamesPlayed: 0,
+                wins: 0,
+                draws: 0,
+                losses: 0,
+                discoveredVariants: [],
+                variantPlayCounts: {},
+                botChallenges: d.botChallenges as Record<string, number[]>,
+                createdAt: '',
+              }).is16Complete
+            : undefined,
+      botRespectUnlocked:
+        typeof d.botRespectUnlocked === 'boolean'
+          ? d.botRespectUnlocked ||
+            (d.botChallenges && typeof d.botChallenges === 'object'
+              ? getBotChallengeProgress({
+                  id: '',
+                  nickname: '',
+                  avatarColor: '',
+                  avatarSymbol: '',
+                  eol: 400,
+                  gamesPlayed: 0,
+                  wins: 0,
+                  draws: 0,
+                  losses: 0,
+                  discoveredVariants: [],
+                  variantPlayCounts: {},
+                  botChallenges: d.botChallenges as Record<string, number[]>,
+                  createdAt: '',
+                }).is20Complete
+              : false)
+          : d.botChallenges && typeof d.botChallenges === 'object'
+            ? getBotChallengeProgress({
+                id: '',
+                nickname: '',
+                avatarColor: '',
+                avatarSymbol: '',
+                eol: 400,
+                gamesPlayed: 0,
+                wins: 0,
+                draws: 0,
+                losses: 0,
+                discoveredVariants: [],
+                variantPlayCounts: {},
+                botChallenges: d.botChallenges as Record<string, number[]>,
+                createdAt: '',
+              }).is20Complete
+            : undefined,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);

@@ -378,7 +378,6 @@ const ChessBoardInner: React.FC<ChessBoardProps> = ({
   const rows = Math.max(2, Math.min(16, board.rows || 8));
   const cols = Math.max(2, Math.min(16, board.cols || 8));
   const rotation = board.rotation || 0;
-  const isDiagonalRotation = rotation % 90 !== 0;
   const flipBoard = flipBoardOverride ?? (viewerSide === 'black');
 
   const [dragGhost, setDragGhost] = useState<DragGhostMeta | null>(null);
@@ -650,14 +649,26 @@ const ChessBoardInner: React.FC<ChessBoardProps> = ({
         ? 'clamp(14px, 3.8vw, 30px)'
         : 'clamp(18px, 5.4vw, 42px)';
 
-  const aspectRatioScalar = (cols / rows).toFixed(4);
+  const aspectRowsOverCols = rows / cols;
+  const rotRad = ((((rotation % 360) + 360) % 360) * Math.PI) / 180;
+  const cosAbs = Math.abs(Math.cos(rotRad));
+  const sinAbs = Math.abs(Math.sin(rotRad));
+  const bboxWidthFactor = cosAbs + aspectRowsOverCols * sinAbs;
+  const bboxHeightFactor = sinAbs + aspectRowsOverCols * cosAbs;
+  const vertOverhangFactor = Math.max(0, (bboxHeightFactor - aspectRowsOverCols) / 2);
+
   const boardWidthStyle = fullscreen
-    ? isDiagonalRotation
-      ? 'min(68vw, 50dvh)'
-      : `min(94vw, calc((100dvh - 260px) * ${aspectRatioScalar}))`
-    : isDiagonalRotation
-      ? `min(70vw, ${Math.round(maxPx * 0.74)}px)`
+    ? `min(calc(94vw / ${bboxWidthFactor.toFixed(4)}), calc((100dvh - 245px) / ${bboxHeightFactor.toFixed(4)}))`
+    : rotation % 90 !== 0
+      ? `min(calc(92vw / ${bboxWidthFactor.toFixed(4)}), calc(${maxPx}px / ${Math.max(bboxWidthFactor, bboxHeightFactor).toFixed(4)}))`
       : `min(94vw, ${maxPx}px)`;
+
+  const rotVertPad =
+    vertOverhangFactor > 0.005
+      ? `calc((${boardWidthStyle}) * ${vertOverhangFactor.toFixed(4)} + 8px)`
+      : fullscreen
+        ? '0.1rem'
+        : '0.4rem';
 
   const handleSquareClick = useCallback((i: number) => {
     if (suppressNextClickRef.current) {
@@ -706,8 +717,8 @@ const ChessBoardInner: React.FC<ChessBoardProps> = ({
     <div
       className="w-full flex items-center justify-center overflow-visible"
       style={{
-        paddingTop: isDiagonalRotation ? '2.25rem' : fullscreen ? '0.1rem' : '0.4rem',
-        paddingBottom: isDiagonalRotation ? '2.25rem' : fullscreen ? '0.1rem' : '0.4rem',
+        paddingTop: rotVertPad,
+        paddingBottom: rotVertPad,
       }}
     >
       <div

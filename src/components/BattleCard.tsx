@@ -1,7 +1,11 @@
 import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import type { BattleCardData, BattleCardStyle, Profile } from '../types/chess';
-import { BATTLE_CARD_STYLES, resolveEquippedTitle } from '../utils/goldRewards';
+import {
+  BATTLE_CARD_STYLES,
+  getBattleCardGoldDecorations,
+  resolveEquippedTitle,
+} from '../utils/goldRewards';
 import { getStreakRank } from '../utils/streaks';
 import { ChessPieceArtwork } from './ChessPieceArtwork';
 
@@ -21,6 +25,7 @@ export function getBattleCardFromProfile(
     streakPieceLabel: rank.title,
     battleCardStyle: profile.battleCardStyle || 'classic',
     isOnline,
+    cardDecorations: getBattleCardGoldDecorations(profile),
   };
 }
 
@@ -49,12 +54,44 @@ export const BattleCard: React.FC<BattleCardProps> = ({
   const pieceDim =
     size === 'large' ? 'w-12 h-12 text-2xl' : size === 'compact' ? 'w-8 h-8 text-base' : 'w-10 h-10 text-xl';
 
+  const deco =
+    card.cardDecorations ??
+    ('goldCoins' in card && typeof (card as { goldCoins?: number }).goldCoins === 'number'
+      ? getBattleCardGoldDecorations({
+          id: card.uid || '',
+          nickname: card.nickname,
+          avatarColor: card.avatarColor,
+          avatarSymbol: card.avatarSymbol,
+          eol: card.eol,
+          gamesPlayed: 0,
+          wins: 0,
+          draws: 0,
+          losses: 0,
+          discoveredVariants: [],
+          variantPlayCounts: {},
+          goldCoins: (card as { goldCoins?: number }).goldCoins,
+          createdAt: '',
+        })
+      : undefined);
+
   return (
     <div
       className={`relative rounded-2xl border ${theme.bgClass} ${theme.borderClass} ${
-        size === 'large' ? 'p-5' : size === 'compact' ? 'p-3' : 'p-4'
-      } shadow-lg overflow-hidden ${className}`}
+        deco?.frameClass || ''
+      } ${size === 'large' ? 'p-5' : size === 'compact' ? 'p-3' : 'p-4'} shadow-lg overflow-hidden ${className}`}
     >
+      {deco?.auraClass && (
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-0 ${deco.auraClass}`}
+        />
+      )}
+      {deco?.shimmer && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -inset-y-4 -right-6 w-1/2 rotate-12 bg-gradient-to-r from-transparent via-amber-200/10 to-transparent"
+        />
+      )}
       {showOnlineDot && (
         <span
           title={card.isOnline ? 'En ligne' : 'Hors ligne'}
@@ -67,7 +104,7 @@ export const BattleCard: React.FC<BattleCardProps> = ({
         />
       )}
 
-      <div className="flex items-center justify-between gap-3">
+      <div className="relative flex items-center justify-between gap-3">
         <div className={`flex items-center gap-3 min-w-0 ${showOnlineDot ? 'pl-3' : ''}`}>
           <div
             className={`${avatarDim} rounded-xl border border-white/15 flex items-center justify-center p-1.5 shrink-0 shadow-md`}
@@ -82,11 +119,19 @@ export const BattleCard: React.FC<BattleCardProps> = ({
           <div className="min-w-0">
             <div className="flex items-baseline gap-2 flex-wrap">
               <span
-                className={`font-bold text-slate-100 truncate ${
+                className={`font-bold text-slate-100 truncate inline-flex items-center gap-1.5 ${
                   size === 'large' ? 'text-xl' : size === 'compact' ? 'text-sm' : 'text-base'
                 }`}
               >
-                {card.nickname}
+                <span className="truncate">{card.nickname}</span>
+                {deco?.badgeSymbol && (
+                  <span
+                    title="Emblème de carte débloqué"
+                    className="inline-flex items-center justify-center text-xs px-1.5 py-0.5 rounded-md bg-amber-400/15 border border-amber-400/40 text-amber-200 shrink-0"
+                  >
+                    {deco.badgeSymbol}
+                  </span>
+                )}
               </span>
               <span
                 className={`font-mono-num font-bold ${theme.accentClass} ${
@@ -128,6 +173,13 @@ export const BattleCard: React.FC<BattleCardProps> = ({
           />
         </div>
       </div>
+
+      {deco?.cornerLabel && (
+        <div className="relative mt-2 pt-1.5 border-t border-amber-400/20 text-[10px] font-bold tracking-wide text-amber-200/95 flex items-center justify-between">
+          <span>👑 {deco.cornerLabel}</span>
+          <span className="font-mono-num text-amber-300/80">80 / 80</span>
+        </div>
+      )}
     </div>
   );
 };

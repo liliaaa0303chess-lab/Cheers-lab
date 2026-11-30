@@ -42,6 +42,10 @@ export function createDefaultProfile(): Profile {
     botChallenges: {},
     botRebellionUnlocked: false,
     botRebellionGoldAwarded: false,
+    botRebellion16Unlocked: false,
+    botRebellion16GoldAwarded: false,
+    botRespectUnlocked: false,
+    botRespectGoldAwarded: false,
     createdAt: new Date().toISOString(),
   };
 }

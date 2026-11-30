@@ -42,13 +42,20 @@ import {
 } from '../utils/appUrl';
 import {
   BATTLE_CARD_STYLES,
+  BIG_GOLD_REWARDS,
+  getNextThousandTitleInfo,
+  getUnlockedBigGoldRewards,
+  getUnlockedEmblemSymbols,
   getUnlockedGoldEffects,
   getUnlockedTitlesForProfile,
   GOLD_100_OPTIONS,
   GOLD_1000_TITLES,
   GOLD_EFFECT_MILESTONES,
   isGoldEffectActive,
+  PRESTIGE_BOARD_THEMES,
   resolveEquippedTitle,
+  type BigGoldCategory,
+  type GoldEffectCategory,
 } from '../utils/goldRewards';
 import { validateFamilyFriendlyText } from '../utils/moderation';
 import { safeUuid } from '../utils/safeId';
@@ -136,10 +143,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [openSections, setOpenSections] = useState<Partial<Record<SettingsSectionId, boolean>>>({});
   const [shareUrlInput, setShareUrlInput] = useState<string>(() => getPublicAppUrl());
   const [editingShareUrl, setEditingShareUrl] = useState(false);
+  const [goldSubOpen, setGoldSubOpen] = useState<{ small?: boolean; big?: boolean; titles?: boolean }>({});
+  const [smallFilter, setSmallFilter] = useState<'all' | GoldEffectCategory>('all');
+  const [bigFilter, setBigFilter] = useState<'all' | BigGoldCategory>('all');
 
   const goldCoins = Math.max(0, Math.trunc(profile.goldCoins || 0));
   const unlockedEffects = getUnlockedGoldEffects(goldCoins);
+  const unlockedBigRewards = getUnlockedBigGoldRewards(goldCoins);
+  const unlockedEmblems = getUnlockedEmblemSymbols(goldCoins);
   const unlockedTitles = getUnlockedTitlesForProfile(profile);
+  const nextTitleInfo = getNextThousandTitleInfo(goldCoins);
   const unlockedStreakRanks = getUnlockedRankSymbols(
     Math.max(1, profile.bestLoginStreak || profile.loginStreak || 1)
   );
@@ -768,9 +781,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="space-y-1.5">
                   <span className="text-xs text-slate-500 dark:text-slate-400">Emblème du profil</span>
                   <div className="flex flex-wrap gap-2">
-                    {(profile.botRebellionUnlocked
-                      ? [...AVATAR_SYMBOLS, '🦄', '🤖']
-                      : AVATAR_SYMBOLS
+                    {Array.from(
+                      new Set([
+                        ...AVATAR_SYMBOLS,
+                        ...unlockedEmblems,
+                        ...(profile.botRebellionUnlocked ? ['🦄', '🤖'] : []),
+                        ...(profile.botRebellion16Unlocked ? ['🐉', '☄'] : []),
+                        ...(profile.botRespectUnlocked ? ['👑', '♾️', '◆'] : []),
+                      ])
                     ).map((sym) => (
                       <button
                         key={sym}
@@ -1026,241 +1044,609 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </span>
               </div>
 
-              {/* Effets visuels, sonores et de victoire (10 à 1 000 🪙) */}
-              <div className="space-y-2.5">
-                <div className="text-xs font-semibold text-slate-300">
-                  Récompenses visuelles, sonores & victoire débloquées ({unlockedEffects.length} / {GOLD_EFFECT_MILESTONES.length})
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0f151f] p-2.5">
+                  <div className="text-[11px] text-slate-400">Petites (×10)</div>
+                  <div className="text-sm font-bold font-mono-num text-emerald-400">
+                    {unlockedEffects.length} / {GOLD_EFFECT_MILESTONES.length}
+                  </div>
                 </div>
-                {unlockedEffects.length === 0 ? (
-                  <p className="text-xs text-slate-500">
-                    Aucune récompense débloquée pour l’instant (premier palier à 10 🪙).
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    {unlockedEffects.map((eff) => {
-                      const active = isGoldEffectActive(profile, eff.id);
-                      const catLabel =
-                        eff.category === 'sound'
-                          ? 'Son'
-                          : eff.category === 'victory'
-                            ? 'Victoire'
-                            : 'Visuel';
-                      const catClasses =
-                        eff.category === 'sound'
-                          ? 'border-sky-500/40 bg-sky-500/10 text-sky-300'
-                          : eff.category === 'victory'
-                            ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
-                            : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300';
-                      return (
-                        <div
-                          key={eff.id}
-                          className={`flex items-start justify-between gap-2.5 p-3 rounded-xl border text-xs ${
-                            active
-                              ? 'border-amber-500/40 bg-amber-500/10'
-                              : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0f151f]'
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0f151f] p-2.5">
+                  <div className="text-[11px] text-slate-400">Grosses (×100)</div>
+                  <div className="text-sm font-bold font-mono-num text-sky-400">
+                    {unlockedBigRewards.length} / {BIG_GOLD_REWARDS.length}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0f151f] p-2.5">
+                  <div className="text-[11px] text-slate-400">Titres (×1 000)</div>
+                  <div className="text-sm font-bold font-mono-num text-amber-300">
+                    {unlockedTitles.length} (∞)
+                  </div>
+                </div>
+              </div>
+
+              {/* 1. Petites récompenses : tous les 10 jusqu'à 1 000 */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setGoldSubOpen((p) => ({ ...p, small: !p.small }))}
+                  className="w-full px-4 py-3 flex items-center justify-between gap-2 bg-slate-50 dark:bg-[#0f151f] text-left"
+                >
+                  <div>
+                    <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                      Petites récompenses — Tous les 10 (10 → 1 000 🪙)
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {unlockedEffects.length} / 100 débloquées (cartes de combat, pièces, variantes, design, sons, victoire)
+                    </div>
+                  </div>
+                  <ChevronDown
+                    className={`w-4 h-4 text-slate-400 transition-transform ${
+                      goldSubOpen.small ? 'rotate-180 text-sky-400' : ''
+                    }`}
+                  />
+                </button>
+                {goldSubOpen.small && (
+                  <div className="p-3.5 space-y-3 border-t border-slate-200 dark:border-slate-800">
+                    <div className="flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          ['all', 'Toutes'],
+                          ['battle_card', 'Cartes'],
+                          ['piece', 'Pièces'],
+                          ['variant', 'Variantes'],
+                          ['design', 'Design'],
+                          ['visual', 'Plateau'],
+                          ['sound', 'Son'],
+                          ['victory', 'Victoire'],
+                          ['emblem', 'Emblèmes'],
+                        ] as const
+                      ).map(([cat, lbl]) => (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setSmallFilter(cat)}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold ${
+                            smallFilter === cat
+                              ? 'border-sky-400 bg-sky-500/15 text-sky-300'
+                              : 'border-slate-700 bg-[#0c111a] text-slate-400'
                           }`}
                         >
-                          <label className="flex items-start gap-2.5 flex-1 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={active}
-                              onChange={(e) => {
-                                const base = Array.isArray(profile.goldEffectIds)
-                                  ? profile.goldEffectIds
-                                  : GOLD_EFFECT_MILESTONES.filter(
-                                      (m) => goldCoins >= m.coinsRequired
-                                    ).map((m) => m.id);
-                                const nextIds = e.target.checked
-                                  ? Array.from(new Set([...base, eff.id]))
-                                  : base.filter((id) => id !== eff.id);
-                                onUpdateProfile({ ...profile, goldEffectIds: nextIds });
-                              }}
-                              className="accent-amber-400 mt-0.5"
-                            />
-                            <div>
-                              <div className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5 flex-wrap">
-                                <span>{eff.label}</span>
-                                <span className={`px-1.5 py-0.5 rounded-md border text-[10px] font-semibold ${catClasses}`}>
-                                  {catLabel}
-                                </span>
-                                <span className="font-mono-num text-amber-400">
-                                  ({eff.coinsRequired} 🪙)
-                                </span>
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+
+                    {(() => {
+                      const filteredUnlocked = unlockedEffects.filter(
+                        (e) => smallFilter === 'all' || e.category === smallFilter
+                      );
+                      const upcoming = GOLD_EFFECT_MILESTONES.filter(
+                        (m) =>
+                          goldCoins < m.coinsRequired &&
+                          (smallFilter === 'all' || m.category === smallFilter)
+                      ).slice(0, 3);
+                      const catLabels: Record<GoldEffectCategory, string> = {
+                        visual: 'Plateau',
+                        sound: 'Son',
+                        victory: 'Victoire',
+                        emblem: 'Emblème',
+                        battle_card: 'Carte',
+                        piece: 'Pièce',
+                        design: 'Design',
+                        variant: 'Variante',
+                      };
+                      return (
+                        <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                          {filteredUnlocked.length === 0 ? (
+                            <p className="text-xs text-slate-500">
+                              Aucune petite récompense débloquée dans cette catégorie (paliers tous les 10 🪙).
+                            </p>
+                          ) : (
+                            filteredUnlocked.map((eff) => {
+                              const active = isGoldEffectActive(profile, eff.id);
+                              const canToggle =
+                                eff.category === 'visual' ||
+                                eff.category === 'sound' ||
+                                eff.category === 'victory' ||
+                                eff.category === 'battle_card';
+                              return (
+                                <div
+                                  key={eff.id}
+                                  className={`flex items-start justify-between gap-2.5 p-2.5 rounded-xl border text-xs ${
+                                    active
+                                      ? 'border-amber-500/40 bg-amber-500/10'
+                                      : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0f151f]'
+                                  }`}
+                                >
+                                  <label
+                                    className={`flex items-start gap-2.5 flex-1 ${
+                                      canToggle ? 'cursor-pointer' : ''
+                                    }`}
+                                  >
+                                    {canToggle && (
+                                      <input
+                                        type="checkbox"
+                                        checked={active}
+                                        onChange={(e) => {
+                                          const prevDisabled = Array.isArray(profile.disabledGoldEffects)
+                                            ? profile.disabledGoldEffects
+                                            : [];
+                                          const nextDisabled = e.target.checked
+                                            ? prevDisabled.filter((id) => id !== eff.id)
+                                            : Array.from(new Set([...prevDisabled, eff.id]));
+                                          onUpdateProfile({
+                                            ...profile,
+                                            disabledGoldEffects: nextDisabled,
+                                            goldEffectIds: undefined,
+                                          });
+                                        }}
+                                        className="accent-amber-400 mt-0.5"
+                                      />
+                                    )}
+                                    <div>
+                                      <div className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5 flex-wrap">
+                                        <span>{eff.label}</span>
+                                        <span className="px-1.5 py-0.5 rounded-md border border-slate-700 text-[10px] text-slate-300">
+                                          {catLabels[eff.category]}
+                                        </span>
+                                        <span className="font-mono-num text-amber-400">
+                                          ({eff.coinsRequired} 🪙)
+                                        </span>
+                                      </div>
+                                      <div className="text-slate-500 dark:text-slate-400 mt-0.5">
+                                        {eff.description}
+                                      </div>
+                                    </div>
+                                  </label>
+                                  {eff.category === 'sound' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => playGoldRewardPreview(eff.id, settings.volume)}
+                                      className="px-2.5 py-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 font-semibold text-[11px] shrink-0"
+                                    >
+                                      Tester
+                                    </button>
+                                  )}
+                                  {eff.pieceFinish && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        onUpdateSettings({
+                                          ...settings,
+                                          pieceTexture: eff.pieceFinish!.texture,
+                                          pieceLight: eff.pieceFinish!.light,
+                                          pieceDark: eff.pieceFinish!.dark,
+                                        });
+                                        onNotify(`Finition « ${eff.pieceFinish!.label} » appliquée aux pièces !`);
+                                      }}
+                                      className="px-2.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-[11px] shrink-0"
+                                    >
+                                      Appliquer
+                                    </button>
+                                  )}
+                                  {eff.designPreset && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        onUpdateSettings({
+                                          ...settings,
+                                          ...(eff.designPreset!.accent ? { accent: eff.designPreset!.accent } : {}),
+                                          ...(eff.designPreset!.boardTexture ? { boardTexture: eff.designPreset!.boardTexture } : {}),
+                                          ...(eff.designPreset!.boardLight ? { boardLight: eff.designPreset!.boardLight } : {}),
+                                          ...(eff.designPreset!.boardDark ? { boardDark: eff.designPreset!.boardDark } : {}),
+                                        });
+                                        onNotify(`Design « ${eff.designPreset!.label} » appliqué !`);
+                                      }}
+                                      className="px-2.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-[11px] shrink-0"
+                                    >
+                                      Appliquer
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })
+                          )}
+                          {upcoming.length > 0 && (
+                            <div className="pt-2 space-y-1.5">
+                              <div className="text-[11px] font-semibold text-slate-400">
+                                Prochains paliers (tous les 10 🪙) :
                               </div>
-                              <div className="text-slate-500 dark:text-slate-400 mt-0.5">
-                                {eff.description}
-                              </div>
+                              {upcoming.map((up) => (
+                                <div
+                                  key={up.id}
+                                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-800/80 bg-[#0c111a] text-xs opacity-80"
+                                >
+                                  <span className="text-slate-300 truncate">{up.label}</span>
+                                  <span className="font-mono-num text-amber-400 font-semibold shrink-0">
+                                    {up.coinsRequired} 🪙
+                                  </span>
+                                </div>
+                              ))}
                             </div>
-                          </label>
-                          {eff.category === 'sound' && (
-                            <button
-                              type="button"
-                              onClick={() => playGoldRewardPreview(eff.id, settings.volume)}
-                              className="px-2.5 py-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 font-semibold text-[11px] shrink-0"
-                            >
-                              Tester
-                            </button>
                           )}
                         </div>
                       );
-                    })}
+                    })()}
                   </div>
                 )}
-
-                {(() => {
-                  const upcoming = GOLD_EFFECT_MILESTONES.filter(
-                    (m) => goldCoins < m.coinsRequired
-                  ).slice(0, 3);
-                  if (upcoming.length === 0) return null;
-                  return (
-                    <div className="pt-2 space-y-1.5">
-                      <div className="text-[11px] font-semibold text-slate-400">
-                        Prochaines récompenses à débloquer :
-                      </div>
-                      <div className="space-y-1.5">
-                        {upcoming.map((up) => (
-                          <div
-                            key={up.id}
-                            className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800/80 bg-slate-50/70 dark:bg-[#0c111a] text-xs opacity-80"
-                          >
-                            <div className="min-w-0">
-                              <span className="font-semibold text-slate-300">{up.label}</span>
-                              <span className="text-slate-500 ml-1.5">
-                                ({up.category === 'sound' ? 'Son' : up.category === 'victory' ? 'Victoire' : 'Visuel'})
-                              </span>
-                            </div>
-                            <span className="font-mono-num text-amber-400 font-semibold shrink-0">
-                              {up.coinsRequired} 🪙
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })()}
               </div>
 
-              {/* Palier 100 : choix exclusif */}
-              {goldCoins >= 100 && (
-                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
-                  <div className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
-                    <Shield className="w-3.5 h-3.5" />
-                    <span>Récompense spéciale des 100 Pièces d’or (au choix)</span>
+              {/* 2. Grosses récompenses : tous les 100 jusqu'à 10 000 */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setGoldSubOpen((p) => ({ ...p, big: !p.big }))}
+                  className="w-full px-4 py-3 flex items-center justify-between gap-2 bg-slate-50 dark:bg-[#0f151f] text-left"
+                >
+                  <div>
+                    <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                      Grosses récompenses — Tous les 100 (100 → 10 000 🪙)
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {unlockedBigRewards.length} / 100 débloquées (pièces mythiques, variantes, cartes, design, plateaux, audio)
+                    </div>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {GOLD_100_OPTIONS.map((opt) => {
-                      const selected = profile.gold100Choice === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => {
-                            onUpdateProfile({ ...profile, gold100Choice: opt.id });
-                            onNotify(
-                              opt.id === 'board_piece'
-                                ? 'Plateau « Nuit d’Or » et pièce « L’Étincelle » activés !'
-                                : 'Animation « Échec & Mat Signature » activée !'
+                  <ChevronDown
+                    className={`w-4 h-4 text-slate-400 transition-transform ${
+                      goldSubOpen.big ? 'rotate-180 text-sky-400' : ''
+                    }`}
+                  />
+                </button>
+                {goldSubOpen.big && (
+                  <div className="p-3.5 space-y-3 border-t border-slate-200 dark:border-slate-800">
+                    {goldCoins >= 100 && (
+                      <div className="space-y-2 pb-2 border-b border-slate-800">
+                        <div className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
+                          <Shield className="w-3.5 h-3.5" />
+                          <span>Récompense spéciale des 100 Pièces d’or (au choix)</span>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {GOLD_100_OPTIONS.map((opt) => {
+                            const selected = profile.gold100Choice === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => {
+                                  onUpdateProfile({ ...profile, gold100Choice: opt.id });
+                                  onNotify(
+                                    opt.id === 'board_piece'
+                                      ? 'Plateau « Nuit d’Or » et pièce « L’Étincelle » activés !'
+                                      : 'Animation « Échec & Mat Signature » activée !'
+                                  );
+                                }}
+                                className={`p-2.5 rounded-xl border text-left space-y-1 ${
+                                  selected
+                                    ? 'border-amber-400 bg-amber-500/15'
+                                    : 'border-slate-800 bg-[#0c111a] hover:border-amber-400/50'
+                                }`}
+                              >
+                                <div className="text-xs font-bold text-slate-100">{opt.title}</div>
+                                <p className="text-[11px] text-slate-400 leading-snug">{opt.description}</p>
+                              </button>
                             );
-                          }}
-                          className={`p-3 rounded-xl border text-left space-y-1 transition-colors ${
-                            selected
-                              ? 'border-amber-400 bg-amber-500/15'
-                              : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0f151f] hover:border-amber-400/50'
-                          }`}
-                        >
-                          <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                            {opt.title}
-                          </div>
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-                            {opt.description}
-                          </p>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
+                          })}
+                        </div>
+                      </div>
+                    )}
 
-              {/* Palier 1000 : choix du premier titre */}
-              {goldCoins >= 1000 && (
-                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
-                  <div className="text-xs font-semibold text-amber-300">
-                    Premier Titre (1 000 Pièces d’or) — Choisissez votre titre :
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {GOLD_1000_TITLES.map((t) => {
-                      const selected =
-                        (profile.gold1000Choice || GOLD_1000_TITLES[0]) === t;
-                      return (
+                    <div className="flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          ['all', 'Toutes'],
+                          ['piece', 'Pièces'],
+                          ['variant', 'Variantes'],
+                          ['battle_card', 'Cartes'],
+                          ['design', 'Design'],
+                          ['board', 'Plateaux'],
+                          ['sound_pack', 'Audio'],
+                          ['prestige', 'Prestige'],
+                        ] as const
+                      ).map(([cat, lbl]) => (
                         <button
-                          key={t}
+                          key={cat}
                           type="button"
-                          onClick={() =>
-                            onUpdateProfile({
-                              ...profile,
-                              gold1000Choice: t,
-                              equippedTitle: t,
-                            })
-                          }
-                          className={`px-3 py-2 rounded-xl border text-xs font-semibold ${
-                            selected
-                              ? 'border-amber-400 bg-amber-500/15 text-amber-300'
-                              : 'border-slate-700 bg-[#0f151f] text-slate-300'
+                          onClick={() => setBigFilter(cat)}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold ${
+                            bigFilter === cat
+                              ? 'border-sky-400 bg-sky-500/15 text-sky-300'
+                              : 'border-slate-700 bg-[#0c111a] text-slate-400'
                           }`}
                         >
-                          ✦ {t}
+                          {lbl}
                         </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
+                      ))}
+                    </div>
 
-              {/* Palier 5000 : titre personnalisé */}
-              {goldCoins >= 5000 && (
-                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
-                  <div className="text-xs font-semibold text-amber-300">
-                    Titre sur mesure (5 000 Pièces d’or)
+                    {(() => {
+                      const filteredBig = unlockedBigRewards.filter(
+                        (r) => bigFilter === 'all' || r.category === bigFilter
+                      );
+                      const upcomingBig = BIG_GOLD_REWARDS.filter(
+                        (r) =>
+                          goldCoins < r.coinsRequired &&
+                          (bigFilter === 'all' || r.category === bigFilter)
+                      ).slice(0, 3);
+                      return (
+                        <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                          {filteredBig.length === 0 ? (
+                            <p className="text-xs text-slate-500">
+                              Aucune grosse récompense débloquée ici (paliers tous les 100 🪙 jusqu’à 10 000 🪙).
+                            </p>
+                          ) : (
+                            filteredBig.map((big) => {
+                              const boardTheme = big.boardThemeId
+                                ? PRESTIGE_BOARD_THEMES.find((b) => b.id === big.boardThemeId)
+                                : undefined;
+                              const isCardReward = big.category === 'battle_card';
+                              const cardActive = isCardReward ? isGoldEffectActive(profile, big.id) : true;
+                              return (
+                                <div
+                                  key={big.id}
+                                  className="flex items-start justify-between gap-2.5 p-2.5 rounded-xl border border-sky-500/35 bg-sky-500/10 text-xs"
+                                >
+                                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                                    {isCardReward && (
+                                      <input
+                                        type="checkbox"
+                                        checked={cardActive}
+                                        onChange={(e) => {
+                                          const prevDisabled = Array.isArray(profile.disabledGoldEffects)
+                                            ? profile.disabledGoldEffects
+                                            : [];
+                                          const nextDisabled = e.target.checked
+                                            ? prevDisabled.filter((id) => id !== big.id)
+                                            : Array.from(new Set([...prevDisabled, big.id]));
+                                          onUpdateProfile({
+                                            ...profile,
+                                            disabledGoldEffects: nextDisabled,
+                                            goldEffectIds: undefined,
+                                          });
+                                        }}
+                                        className="accent-amber-400 mt-0.5"
+                                      />
+                                    )}
+                                    <div className="min-w-0">
+                                      <div className="font-semibold text-slate-100 flex items-center gap-1.5 flex-wrap">
+                                        <span>{big.label}</span>
+                                        <span className="font-mono-num text-amber-400">
+                                          ({big.coinsRequired.toLocaleString('fr-FR')} 🪙)
+                                        </span>
+                                      </div>
+                                      <div className="text-slate-400 mt-0.5">{big.description}</div>
+                                    </div>
+                                  </div>
+                                  {boardTheme && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        onUpdateSettings({
+                                          ...settings,
+                                          boardTexture: 'plain',
+                                          boardLight: boardTheme.light,
+                                          boardDark: boardTheme.dark,
+                                        });
+                                        onNotify(`Plateau « ${boardTheme.name} » appliqué !`);
+                                      }}
+                                      className="px-2.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-[11px] shrink-0"
+                                    >
+                                      Appliquer
+                                    </button>
+                                  )}
+                                  {big.pieceFinish && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        onUpdateSettings({
+                                          ...settings,
+                                          pieceTexture: big.pieceFinish!.texture,
+                                          pieceLight: big.pieceFinish!.light,
+                                          pieceDark: big.pieceFinish!.dark,
+                                        });
+                                        onNotify(`Finition « ${big.pieceFinish!.label} » appliquée !`);
+                                      }}
+                                      className="px-2.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-[11px] shrink-0"
+                                    >
+                                      Appliquer
+                                    </button>
+                                  )}
+                                  {big.designPreset && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        onUpdateSettings({
+                                          ...settings,
+                                          ...(big.designPreset!.accent ? { accent: big.designPreset!.accent } : {}),
+                                          ...(big.designPreset!.boardTexture ? { boardTexture: big.designPreset!.boardTexture } : {}),
+                                          ...(big.designPreset!.boardLight ? { boardLight: big.designPreset!.boardLight } : {}),
+                                          ...(big.designPreset!.boardDark ? { boardDark: big.designPreset!.boardDark } : {}),
+                                          ...(big.designPreset!.pieceTexture ? { pieceTexture: big.designPreset!.pieceTexture } : {}),
+                                          ...(big.designPreset!.pieceLight ? { pieceLight: big.designPreset!.pieceLight } : {}),
+                                          ...(big.designPreset!.pieceDark ? { pieceDark: big.designPreset!.pieceDark } : {}),
+                                        });
+                                        onNotify(`Thème complet « ${big.designPreset!.label} » appliqué !`);
+                                      }}
+                                      className="px-2.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-[11px] shrink-0"
+                                    >
+                                      Appliquer
+                                    </button>
+                                  )}
+                                  {big.category === 'sound_pack' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => playGoldRewardPreview('sound_grand_finale', settings.volume)}
+                                      className="px-2.5 py-1.5 rounded-lg border border-sky-400/40 bg-sky-500/10 text-sky-300 font-semibold text-[11px] shrink-0"
+                                    >
+                                      Tester
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })
+                          )}
+                          {upcomingBig.length > 0 && (
+                            <div className="pt-2 space-y-1.5">
+                              <div className="text-[11px] font-semibold text-slate-400">
+                                Prochaines grosses récompenses (tous les 100 🪙) :
+                              </div>
+                              {upcomingBig.map((up) => (
+                                <div
+                                  key={up.id}
+                                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-800/80 bg-[#0c111a] text-xs opacity-80"
+                                >
+                                  <span className="text-slate-300 truncate">{up.label}</span>
+                                  <span className="font-mono-num text-amber-400 font-semibold shrink-0">
+                                    {up.coinsRequired.toLocaleString('fr-FR')} 🪙
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={customTitleInput}
-                      maxLength={40}
-                      onChange={(e) => setCustomTitleInput(e.target.value)}
-                      placeholder="Votre titre personnalisé..."
-                      className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0f151f] px-3 py-2 text-sm"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const clean = customTitleInput.trim();
-                        if (!clean) {
-                          onNotify('Entrez un titre.');
-                          return;
-                        }
-                        const mod = validateFamilyFriendlyText(clean, {
-                          blockLinks: true,
-                          label: 'Le titre',
-                        });
-                        if (!mod.ok) {
-                          onNotify(mod.reason || 'Titre refusé.');
-                          return;
-                        }
-                        onUpdateProfile({
-                          ...profile,
-                          customGoldTitle: clean,
-                          equippedTitle: clean,
-                        });
-                        onNotify(`Titre personnalisé équipé : ${clean}`);
-                      }}
-                      className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs shrink-0"
-                    >
-                      Valider
-                    </button>
+                )}
+              </div>
+
+              {/* 3. Titres honorifiques : tous les 1 000 jusqu'à l'infini */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setGoldSubOpen((p) => ({ ...p, titles: !p.titles }))}
+                  className="w-full px-4 py-3 flex items-center justify-between gap-2 bg-slate-50 dark:bg-[#0f151f] text-left"
+                >
+                  <div>
+                    <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                      Titres honorifiques — Tous les 1 000 (1 000 → ∞)
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Prochain titre à {nextTitleInfo.threshold.toLocaleString('fr-FR')} 🪙 : « {nextTitleInfo.title} »
+                    </div>
                   </div>
-                </div>
-              )}
+                  <ChevronDown
+                    className={`w-4 h-4 text-slate-400 transition-transform ${
+                      goldSubOpen.titles ? 'rotate-180 text-sky-400' : ''
+                    }`}
+                  />
+                </button>
+                {goldSubOpen.titles && (
+                  <div className="p-3.5 space-y-3 border-t border-slate-200 dark:border-slate-800">
+                    {goldCoins >= 1000 && (
+                      <div className="space-y-2">
+                        <div className="text-xs font-semibold text-amber-300">
+                          Choix du premier titre (1 000 🪙) :
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {GOLD_1000_TITLES.map((t) => {
+                            const selected = (profile.gold1000Choice || GOLD_1000_TITLES[0]) === t;
+                            return (
+                              <button
+                                key={t}
+                                type="button"
+                                onClick={() =>
+                                  onUpdateProfile({
+                                    ...profile,
+                                    gold1000Choice: t,
+                                    equippedTitle: t,
+                                  })
+                                }
+                                className={`px-3 py-1.5 rounded-xl border text-xs font-semibold ${
+                                  selected
+                                    ? 'border-amber-400 bg-amber-500/15 text-amber-300'
+                                    : 'border-slate-700 bg-[#0f151f] text-slate-300'
+                                }`}
+                              >
+                                ✦ {t}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {unlockedTitles.length === 0 ? (
+                      <p className="text-xs text-slate-500">
+                        Atteignez 1 000 Pièces d’or (ou battez les 8 premiers bots) pour débloquer votre premier titre. Un nouveau titre est débloqué tous les 1 000 🪙 à l’infini !
+                      </p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <div className="text-xs font-semibold text-slate-300">
+                          Titres débloqués ({unlockedTitles.length}) :
+                        </div>
+                        <div className="flex flex-wrap gap-2 max-h-48 overflow-y-auto">
+                          {unlockedTitles.map((t) => {
+                            const eq = resolveEquippedTitle(profile) === t;
+                            return (
+                              <button
+                                key={t}
+                                type="button"
+                                onClick={() => {
+                                  onUpdateProfile({ ...profile, equippedTitle: t });
+                                  onNotify(`Titre équipé : ${t}`);
+                                }}
+                                className={`px-3 py-1.5 rounded-xl border text-xs font-semibold ${
+                                  eq
+                                    ? 'border-amber-400 bg-amber-500/15 text-amber-300'
+                                    : 'border-slate-700 bg-[#0f151f] text-slate-300 hover:border-amber-400/50'
+                                }`}
+                              >
+                                ✦ {t}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {goldCoins >= 5000 && (
+                      <div className="pt-2 border-t border-slate-800 space-y-2">
+                        <div className="text-xs font-semibold text-amber-300">
+                          Titre sur mesure (5 000 Pièces d’or)
+                        </div>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={customTitleInput}
+                            maxLength={40}
+                            onChange={(e) => setCustomTitleInput(e.target.value)}
+                            placeholder="Votre titre personnalisé..."
+                            className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0f151f] px-3 py-2 text-sm"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const clean = customTitleInput.trim();
+                              if (!clean) {
+                                onNotify('Entrez un titre.');
+                                return;
+                              }
+                              const mod = validateFamilyFriendlyText(clean, {
+                                blockLinks: true,
+                                label: 'Le titre',
+                              });
+                              if (!mod.ok) {
+                                onNotify(mod.reason || 'Titre refusé.');
+                                return;
+                              }
+                              onUpdateProfile({
+                                ...profile,
+                                customGoldTitle: clean,
+                                equippedTitle: clean,
+                              });
+                              onNotify(`Titre personnalisé équipé : ${clean}`);
+                            }}
+                            className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs shrink-0"
+                          >
+                            Valider
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </section>

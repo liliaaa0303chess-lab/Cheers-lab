@@ -180,6 +180,14 @@ export interface Variant {
   versions?: VariantVersion[];
 }
 
+export interface BattleCardGoldDecorations {
+  frameClass?: string;
+  auraClass?: string;
+  badgeSymbol?: string;
+  cornerLabel?: string;
+  shimmer?: boolean;
+}
+
 export interface BattleCardData {
   uid?: string;
   nickname: string;
@@ -191,6 +199,7 @@ export interface BattleCardData {
   streakPieceLabel?: string;
   battleCardStyle?: BattleCardStyle;
   isOnline?: boolean;
+  cardDecorations?: BattleCardGoldDecorations;
 }
 
 export interface FriendEntry {
@@ -267,6 +276,7 @@ export interface Profile {
   lastStreakDate?: string;
   goldCoins?: number;
   goldEffectIds?: string[];
+  disabledGoldEffects?: string[];
   gold100Choice?: 'board_piece' | 'signature_mate' | null;
   gold1000Choice?: string;
   customGoldTitle?: string;
@@ -278,6 +288,10 @@ export interface Profile {
   botChallenges?: Record<string, number[]>;
   botRebellionUnlocked?: boolean;
   botRebellionGoldAwarded?: boolean;
+  botRebellion16Unlocked?: boolean;
+  botRebellion16GoldAwarded?: boolean;
+  botRespectUnlocked?: boolean;
+  botRespectGoldAwarded?: boolean;
   createdAt: string;
 }
 

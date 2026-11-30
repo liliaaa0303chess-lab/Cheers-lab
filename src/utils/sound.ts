@@ -47,21 +47,29 @@ function beep(
 }
 
 export function playChessSound(
-  kind: 'move' | 'capture' | 'check' | 'power' | 'win' | 'loss' | 'draw',
+  kind: 'move' | 'capture' | 'check' | 'power' | 'win' | 'loss' | 'draw' | 'promote' | 'start',
   enabled: boolean,
   volume: number,
   packs?: GoldSoundPacks
 ) {
   if (!enabled || volume <= 0) return;
   if (kind === 'move') {
-    if (packs?.crystalMove) {
+    if (packs?.retroMove) {
+      beep(380, 0.035, 'square', volume * 0.5);
+      beep(520, 0.04, 'square', volume * 0.4, 0.025);
+    } else if (packs?.bambooMove) {
+      beep(310, 0.055, 'sine', volume * 0.9, 0, 210);
+    } else if (packs?.crystalMove) {
       beep(520, 0.055, 'sine', volume * 0.85);
       beep(880, 0.065, 'triangle', volume * 0.55, 0.02);
     } else {
       beep(240, 0.06, 'triangle', volume);
     }
   } else if (kind === 'capture') {
-    if (packs?.imperialCapture) {
+    if (packs?.thunderCapture) {
+      beep(115, 0.14, 'triangle', volume, 0, 52);
+      beep(260, 0.08, 'sawtooth', volume * 0.55, 0.01);
+    } else if (packs?.imperialCapture) {
       beep(150, 0.11, 'triangle', volume, 0, 72);
       beep(420, 0.07, 'sine', volume * 0.65, 0.02);
       beep(630, 0.06, 'triangle', volume * 0.45, 0.04);
@@ -70,7 +78,10 @@ export function playChessSound(
       beep(310, 0.05, 'triangle', volume * 0.7, 0.03);
     }
   } else if (kind === 'check') {
-    if (packs?.royalCheck) {
+    if (packs?.bellCheck) {
+      beep(880, 0.14, 'sine', volume * 0.85);
+      beep(1318.5, 0.16, 'sine', volume * 0.6, 0.06);
+    } else if (packs?.royalCheck) {
       beep(523.25, 0.09, 'triangle', volume);
       beep(659.25, 0.09, 'triangle', volume, 0.07);
       beep(783.99, 0.14, 'sine', volume, 0.14);
@@ -88,8 +99,22 @@ export function playChessSound(
       beep(420, 0.08, 'sine', volume);
       beep(630, 0.12, 'sine', volume, 0.06);
     }
+  } else if (kind === 'promote') {
+    beep(523.25, 0.08, 'triangle', volume);
+    beep(659.25, 0.08, 'triangle', volume, 0.06);
+    beep(1046.5, 0.15, 'sine', volume, 0.12);
+  } else if (kind === 'start') {
+    beep(220, 0.14, 'triangle', volume * 0.8);
+    beep(330, 0.18, 'sine', volume * 0.7, 0.06);
   } else if (kind === 'win') {
-    if (packs?.fanfareWin) {
+    if (packs?.grandFinale) {
+      beep(523.25, 0.12, 'triangle', volume);
+      beep(659.25, 0.12, 'triangle', volume, 0.09);
+      beep(783.99, 0.12, 'triangle', volume, 0.18);
+      beep(1046.5, 0.3, 'triangle', volume, 0.27);
+      beep(1318.5, 0.3, 'sine', volume * 0.65, 0.27);
+      beep(783.99, 0.28, 'sine', volume * 0.65, 0.27);
+    } else if (packs?.fanfareWin) {
       beep(523.25, 0.11, 'triangle', volume);
       beep(659.25, 0.11, 'triangle', volume, 0.09);
       beep(783.99, 0.11, 'triangle', volume, 0.18);
@@ -104,8 +129,14 @@ export function playChessSound(
     beep(392, 0.13, 'triangle', volume * 0.85);
     beep(293.66, 0.2, 'sine', volume * 0.8, 0.13);
   } else if (kind === 'draw') {
-    beep(392, 0.12, 'sine', volume);
-    beep(392, 0.12, 'sine', volume, 0.14);
+    if (packs?.drawHarp) {
+      beep(392, 0.11, 'sine', volume * 0.8);
+      beep(493.88, 0.11, 'sine', volume * 0.8, 0.08);
+      beep(587.33, 0.16, 'sine', volume * 0.75, 0.16);
+    } else {
+      beep(392, 0.12, 'sine', volume);
+      beep(392, 0.12, 'sine', volume, 0.14);
+    }
   }
 }
 
@@ -113,13 +144,33 @@ export function playGoldRewardPreview(effectId: string, volume: number) {
   const safeVol = Math.max(30, volume || 65);
   if (effectId === 'sound_crystal_move') {
     playChessSound('move', true, safeVol, { crystalMove: true });
+  } else if (effectId === 'sound_bamboo_move') {
+    playChessSound('move', true, safeVol, { bambooMove: true });
+  } else if (effectId === 'sound_retro_move') {
+    playChessSound('move', true, safeVol, { retroMove: true });
   } else if (effectId === 'sound_imperial_capture') {
     playChessSound('capture', true, safeVol, { imperialCapture: true });
+  } else if (effectId === 'sound_thunder_capture') {
+    playChessSound('capture', true, safeVol, { thunderCapture: true });
   } else if (effectId === 'sound_royal_check') {
     playChessSound('check', true, safeVol, { royalCheck: true });
+  } else if (effectId === 'sound_bell_check') {
+    playChessSound('check', true, safeVol, { bellCheck: true });
   } else if (effectId === 'sound_fanfare_win') {
     playChessSound('win', true, safeVol, { fanfareWin: true });
+  } else if (effectId === 'sound_grand_finale') {
+    playChessSound('win', true, safeVol, { grandFinale: true });
   } else if (effectId === 'sound_power_arcane') {
+    playChessSound('power', true, safeVol, { powerArcane: true });
+  } else if (effectId === 'sound_promo_chime') {
+    playChessSound('promote', true, safeVol);
+  } else if (effectId === 'sound_clock_tick') {
+    beep(960, 0.04, 'sine', safeVol * 0.7);
+  } else if (effectId === 'sound_draw_harp') {
+    playChessSound('draw', true, safeVol, { drawHarp: true });
+  } else if (effectId === 'sound_start_gong') {
+    playChessSound('start', true, safeVol);
+  } else {
     playChessSound('power', true, safeVol, { powerArcane: true });
   }
 }

@@ -23,7 +23,6 @@ import {
   Undo2,
   Users,
   Wand2,
-  X,
 } from 'lucide-react';
 import { chooseBestAiMove } from '../engine/aiEngine';
 import { ChessPieceArtwork } from './ChessPieceArtwork';
@@ -70,7 +69,6 @@ import {
   type PlayerSide,
   type Profile,
   type ReplayMove,
-  type SpecialCellEffectType,
   type Variant,
 } from '../types/chess';
 import { playChessSound } from '../utils/sound';
@@ -81,10 +79,25 @@ import {
   saveActiveOnlineSession,
 } from '../utils/storage';
 import { getPublicAppUrl } from '../utils/appUrl';
-import { getGoldSoundPacks, isGoldEffectActive } from '../utils/goldRewards';
+import {
+  getGoldSoundPacks,
+  getUnlockedConfettiColors,
+  isGoldEffectActive,
+} from '../utils/goldRewards';
+import {
+  formatClock,
+  formatEndCondition,
+  formatMinSec,
+  parsePlayerSide,
+  SIDE_SWATCH,
+  SPECIAL_EFFECT_BADGE_LABELS,
+  toReplayMove,
+  VALID_SIDES,
+} from '../utils/gameHelpers';
 import { BattleIntroOverlay, getBattleCardFromProfile } from './BattleCard';
 import { ChessBoard } from './ChessBoard';
 import { CollapsibleSection } from './CollapsibleSection';
+import { GamePlayModals } from './GamePlayModals';
 import { VariantRulesSummary } from './VariantRulesSummary';
 import { VictoryEffects } from './VictoryEffects';
 
@@ -155,94 +168,6 @@ interface GamePlayProps {
     variant: Variant
   ) => void;
   onNotify: (msg: string) => void;
-}
-
-const VALID_SIDES: PlayerSide[] = ['white', 'black', 'red', 'blue', 'green', 'gold'];
-
-const SIDE_SWATCH: Record<PlayerSide, string> = {
-  white: 'bg-slate-100 border-slate-400',
-  black: 'bg-slate-900 border-slate-500',
-  red: 'bg-rose-500 border-rose-300',
-  blue: 'bg-sky-500 border-sky-300',
-  green: 'bg-emerald-500 border-emerald-300',
-  gold: 'bg-amber-400 border-amber-200',
-};
-
-function parsePlayerSide(raw: unknown, fallback: PlayerSide = 'white'): PlayerSide {
-  return typeof raw === 'string' && VALID_SIDES.includes(raw as PlayerSide)
-    ? (raw as PlayerSide)
-    : fallback;
-}
-
-function formatClock(sec: number): string {
-  const m = Math.floor(Math.max(0, sec) / 60);
-  const s = Math.floor(Math.max(0, sec) % 60);
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
-
-function formatMinSec(sec: number): string {
-  const clamped = Math.max(0, Math.floor(sec));
-  const m = Math.floor(clamped / 60);
-  const s = clamped % 60;
-  return `${m} min et ${String(s).padStart(2, '0')} sec`;
-}
-
-function toReplayMove(m: LegalMove): ReplayMove {
-  return {
-    from: m.from,
-    to: m.to,
-    ...(m.captureIndex !== undefined ? { captureIndex: m.captureIndex } : {}),
-    ...(m.promotionPieceId ? { promotionPieceId: m.promotionPieceId } : {}),
-    ...(m.isCastle ? { isCastle: m.isCastle } : {}),
-    ...(m.castleRookFrom !== undefined ? { castleRookFrom: m.castleRookFrom } : {}),
-    ...(m.castleRookTo !== undefined ? { castleRookTo: m.castleRookTo } : {}),
-    ...(m.isEnPassant ? { isEnPassant: m.isEnPassant } : {}),
-    ...(m.isDrop ? { isDrop: m.isDrop } : {}),
-    ...(m.dropPieceId ? { dropPieceId: m.dropPieceId } : {}),
-    ...(m.isPower ? { isPower: m.isPower } : {}),
-    ...(m.powerTarget !== undefined ? { powerTarget: m.powerTarget } : {}),
-    ...(m.description ? { description: m.description } : {}),
-  };
-}
-
-const SPECIAL_EFFECT_BADGE_LABELS: Record<SpecialCellEffectType, string> = {
-  none: 'Aucun effet',
-  teleport: 'Téléportation',
-  promote: 'Promotion instantanée',
-  shield: 'Bouclier',
-  double_action: 'Double action',
-  freeze: 'Gel (1 tour)',
-  trap: 'Piège',
-  king_hill: 'Zone de victoire',
-};
-
-function formatEndCondition(gs: GameState): string {
-  const reason = (gs.endReason || '').trim();
-  if (!reason) return 'fin de partie';
-  const low = reason.toLowerCase();
-  if (low.includes('échec et mat')) return 'échec et mat';
-  if (low.includes('pat fait gagner')) return 'pat victorieux';
-  if (low.includes('pat')) return 'pat';
-  if (low.includes('déconnexion')) return 'abandon automatique après déconnexion';
-  if (low.includes('abandon')) return 'abandon';
-  if (low.includes('temps écoulé')) return 'temps écoulé';
-  if (low.includes('match nul accepté') || low.includes('match nul convenu')) return 'accord mutuel';
-  if (low.includes('50 coups')) return 'règle des 50 coups';
-  if (low.includes('case royale')) return 'occupation de la case royale';
-  if (low.includes('case spéciale')) return 'occupation d’une case spéciale';
-  if (low.includes('dernière rangée')) return 'atteinte de la dernière rangée';
-  if (low.includes('captures')) {
-    const m = reason.match(/atteignent\s+(\d+)\s+captures/i);
-    return m ? `objectif de ${m[1]} captures atteint` : 'objectif de captures atteint';
-  }
-  if (low.includes('échecs')) {
-    const m = reason.match(/avec\s+(\d+)\s+échecs/i);
-    return m ? `${m[1]} échecs délivrés` : 'échecs cumulés';
-  }
-  if (low.includes('qui-perd-gagne')) return 'règle Qui-perd-gagne';
-  if (low.includes('aucun coup légal')) return 'blocage complet';
-  if (low.includes('remportent la partie')) return 'capture du roi / élimination';
-  return reason.replace(/[.!]+$/, '').replace(/^[A-ZÀÂÉÈÊËÎÏÔÙÛÇ]/, (c) => c.toLowerCase());
 }
 
 export const GamePlay: React.FC<GamePlayProps> = ({
@@ -629,6 +554,9 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     gameRecordedRef.current = false;
     resetClocks(activeVariant);
     setPhase('playing');
+    if (chosenMode !== 'analysis' && isGoldEffectActive(profile, 'sound_start_gong')) {
+      playChessSound('start', settings.sound, settings.volume, goldSoundPacks);
+    }
     if (chosenMode !== 'analysis' && profile.showBattleIntro !== false) {
       if (chosenMode === 'ai') {
         const meta = AI_LEVELS.find((l) => l.level === effectiveMainAi) || AI_LEVELS[2];
@@ -3054,19 +2982,34 @@ export const GamePlay: React.FC<GamePlayProps> = ({
                       </option>
                     ))}
                   </select>
-                  {onOpenChallenges && profile.botRebellionUnlocked && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenChallenges('bots')}
-                      className="w-full flex items-center justify-between text-[11px] rounded-lg border border-amber-400/30 bg-amber-500/10 hover:bg-amber-500/15 px-2.5 py-1.5 text-amber-200 transition-colors"
-                    >
-                      <span className="flex items-center gap-1.5 font-medium">
-                        <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                        <span>La Grève des 8 Bots débloquée</span>
-                      </span>
-                      <span className="font-semibold text-amber-300 shrink-0">Voir</span>
-                    </button>
-                  )}
+                  {onOpenChallenges &&
+                    (profile.botRebellionUnlocked ||
+                      profile.botRebellion16Unlocked ||
+                      profile.botRespectUnlocked) && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenChallenges('bots')}
+                        className={`w-full flex items-center justify-between text-[11px] rounded-lg border px-2.5 py-1.5 transition-colors ${
+                          profile.botRespectUnlocked
+                            ? 'border-amber-300/50 bg-amber-400/15 hover:bg-amber-400/20 text-amber-100'
+                            : profile.botRebellion16Unlocked
+                              ? 'border-sky-400/40 bg-sky-500/15 hover:bg-sky-500/20 text-sky-100'
+                              : 'border-amber-400/30 bg-amber-500/10 hover:bg-amber-500/15 text-amber-200'
+                        }`}
+                      >
+                        <span className="flex items-center gap-1.5 font-medium">
+                          <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                          <span>
+                            {profile.botRespectUnlocked
+                              ? 'Les 20 bots s’inclinent · Respect Éternel (80/80)'
+                              : profile.botRebellion16Unlocked
+                                ? 'La Grève des 16 Bots débloquée (64/64)'
+                                : 'La Grève des 8 Bots débloquée (32/32)'}
+                          </span>
+                        </span>
+                        <span className="font-semibold text-amber-300 shrink-0">Voir</span>
+                      </button>
+                    )}
                 </div>
 
                 {extraPlayersCount > 0 && (
@@ -4163,111 +4106,22 @@ export const GamePlay: React.FC<GamePlayProps> = ({
         </div>
       )}
 
-      {/* Modale Pièces mangées en mode Grand écran */}
-      {isFullscreen && showCapturedPieces && gameState && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-          <div className="w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-2xl border border-slate-700 bg-[#151c27] p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-slate-50">Pièces mangées</h3>
-              <button
-                type="button"
-                onClick={() => setShowCapturedPieces(false)}
-                className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
-                aria-label="Fermer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            {renderCapturedPiecesPanel(true)}
-          </div>
-        </div>
-      )}
-
-      {/* Modale Règles en mode Grand écran */}
-      {isFullscreen && showRulesModal && gameState && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-          <div className="w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-2xl border border-slate-700 bg-[#151c27] p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-slate-50">Règles de {gameState.variant.name}</h3>
-              <button
-                type="button"
-                onClick={() => setShowRulesModal(false)}
-                className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
-                aria-label="Fermer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <VariantRulesSummary
-              variant={gameState.variant}
-              profile={profile}
-              customPieces={customPieces}
-              showEolPreview={false}
-              compact
-            />
-          </div>
-        </div>
-      )}
-
-      {/* Confirmation d'abandon */}
-      {showResignConfirm && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 backdrop-blur-sm p-4">
-          <div className="w-full max-w-sm rounded-2xl border border-slate-700 bg-[#151c27] p-6 space-y-4 shadow-2xl">
-            <h3 className="text-lg font-bold text-slate-50">
-              Êtes-vous sûr de vouloir abandonner ?
-            </h3>
-            <p className="text-sm text-slate-400">
-              Confirmer entraînera une défaite immédiate sur cette partie.
-            </p>
-            <div className="flex gap-3">
-              <button
-                type="button"
-                onClick={confirmResign}
-                className="flex-1 py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-semibold text-sm min-h-[44px]"
-              >
-                Oui
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowResignConfirm(false)}
-                className="flex-1 py-2.5 px-4 rounded-xl border border-slate-600 text-slate-200 font-semibold text-sm min-h-[44px]"
-              >
-                Non
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modale proposition de nulle */}
-      {pendingDrawOffer && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 backdrop-blur-sm p-4">
-          <div className="w-full max-w-sm rounded-2xl border border-slate-700 bg-[#151c27] p-6 space-y-4 shadow-2xl">
-            <h3 className="text-lg font-bold text-slate-50">Proposition de match nul</h3>
-            <p className="text-sm text-slate-400">
-              {pendingDrawOffer === 'incoming'
-                ? 'Votre adversaire propose de terminer la partie sur une égalité.'
-                : 'Le joueur adverse accepte-t-il le match nul ?'}
-            </p>
-            <div className="flex gap-3">
-              <button
-                type="button"
-                onClick={() => handleRespondDraw(true)}
-                className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm min-h-[44px]"
-              >
-                Accepter
-              </button>
-              <button
-                type="button"
-                onClick={() => handleRespondDraw(false)}
-                className="flex-1 py-2.5 px-4 rounded-xl border border-slate-600 text-slate-200 font-semibold text-sm min-h-[44px]"
-              >
-                Refuser
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <GamePlayModals
+        isFullscreen={isFullscreen}
+        gameState={gameState}
+        profile={profile}
+        customPieces={customPieces}
+        showCapturedPieces={showCapturedPieces}
+        onCloseCapturedPieces={() => setShowCapturedPieces(false)}
+        capturedPiecesContent={renderCapturedPiecesPanel(true)}
+        showRulesModal={showRulesModal}
+        onCloseRulesModal={() => setShowRulesModal(false)}
+        showResignConfirm={showResignConfirm}
+        onConfirmResign={confirmResign}
+        onCancelResign={() => setShowResignConfirm(false)}
+        pendingDrawOffer={pendingDrawOffer}
+        onRespondDraw={handleRespondDraw}
+      />
       {/* Effets visuels & confettis de victoire actifs en normal ET en grand écran */}
       {phase === 'ended' && gameState && (
         <VictoryEffects
@@ -4284,6 +4138,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
           goldenTrophyEnabled={isGoldEffectActive(profile, 'golden_trophy_rain')}
           mythicFlashEnabled={isGoldEffectActive(profile, 'mythic_checkmate_flash')}
           imperialAuraEnabled={isGoldEffectActive(profile, 'imperial_victory_aura')}
+          extraColors={getUnlockedConfettiColors(profile)}
         />
       )}
     </div>

@@ -30,6 +30,9 @@ type CanonicalKind =
   | 'diamond'
   | 'unicorn'
   | 'bot'
+  | 'dragon'
+  | 'crown'
+  | 'infinity'
   | 'fallback';
 
 function resolvePieceKind(pieceId?: string, symbol?: string): CanonicalKind {
@@ -84,6 +87,13 @@ function resolvePieceKind(pieceId?: string, symbol?: string): CanonicalKind {
       return 'unicorn';
     case '🤖':
       return 'bot';
+    case '🐉':
+      return 'dragon';
+    case '👑':
+      return 'crown';
+    case '♾️':
+    case '♾':
+      return 'infinity';
     default:
       return 'fallback';
   }
@@ -856,6 +866,65 @@ const ChessPieceArtworkInner: React.FC<ChessPieceArtworkProps> = ({
           <circle cx="38" cy="28.5" r="2.5" fill="#38bdf8" />
           <path d="M24 38.5 H40" stroke={pal.detail} strokeWidth={2} strokeLinecap="round" />
           <rect x="16" y="46.5" width="32" height="7" rx="3" fill={`url(#${gradId})`} {...commonStroke} />
+        </g>
+      )}
+
+      {kind === 'dragon' && (
+        <g>
+          {/* Ailes & crête draconique */}
+          <path
+            d="M36 16 L49 9 L45 24 L54 20 L47 32 L46 46 H20 C19 38 22 33 27 29 C21 29 15 28 12 24 C10 21 12 17 17 16 L24 14 L22 7 L31 13 Z"
+            fill={`url(#${gradId})`}
+            {...commonStroke}
+          />
+          <path
+            d="M33 17 L43 13 L40 23"
+            fill="none"
+            stroke={`url(#${accentId})`}
+            strokeWidth={2.2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <circle cx="23.5" cy="19.5" r="1.8" fill="#f59e0b" />
+          <path d="M16 46 H48 L50 51.5 H14 Z" fill={`url(#${gradId})`} {...commonStroke} />
+          <rect x="12" y="51.5" width="40" height="5.8" rx="2.6" fill={`url(#${gradId})`} {...commonStroke} />
+        </g>
+      )}
+
+      {kind === 'crown' && (
+        <g>
+          <path
+            d="M11 43 L9 20 L21 30 L32 13 L43 30 L55 20 L53 43 Z"
+            fill={`url(#${gradId})`}
+            {...commonStroke}
+          />
+          <circle cx="9" cy="18" r="2.7" fill={`url(#${accentId})`} stroke={pal.stroke} strokeWidth={1.6} />
+          <circle cx="32" cy="11" r="3.2" fill={`url(#${accentId})`} stroke={pal.stroke} strokeWidth={1.6} />
+          <circle cx="55" cy="18" r="2.7" fill={`url(#${accentId})`} stroke={pal.stroke} strokeWidth={1.6} />
+          <circle cx="32" cy="34" r="3" fill="#38bdf8" stroke={pal.stroke} strokeWidth={1.2} />
+          <rect x="12" y="45.5" width="40" height="7" rx="3" fill={`url(#${gradId})`} {...commonStroke} />
+        </g>
+      )}
+
+      {kind === 'infinity' && (
+        <g>
+          <path
+            d="M21 22 C13.5 22 9 27 9 32 C9 37 13.5 42 21 42 C27 42 30.5 36.5 32 32 C33.5 27.5 37 22 43 22 C50.5 22 55 27 55 32 C55 37 50.5 42 43 42 C37 42 33.5 36.5 32 32 C30.5 27.5 27 22 21 22 Z"
+            fill="none"
+            stroke={pal.stroke}
+            strokeWidth={9}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M21 22 C13.5 22 9 27 9 32 C9 37 13.5 42 21 42 C27 42 30.5 36.5 32 32 C33.5 27.5 37 22 43 22 C50.5 22 55 27 55 32 C55 37 50.5 42 43 42 C37 42 33.5 36.5 32 32 C30.5 27.5 27 22 21 22 Z"
+            fill="none"
+            stroke={`url(#${gradId})`}
+            strokeWidth={5.2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <circle cx="32" cy="32" r="2.6" fill={`url(#${accentId})`} />
         </g>
       )}
 

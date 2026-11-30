@@ -23,3 +23,5 @@
 10. **Disabled Comments Bypass**: User B writes a comment to `/variants/var_no_comments/comments/c1` where parent `commentsEnabled == false` -> Denied (Master Gate `get()` fails).
 11. **Non-Atomic Rating Tampering**: User B writes `/variants/var1` `ratingCount: 100` without atomically writing `/variants/var1/ratings/userB` -> Denied (`existsAfter` / `getAfter` fails).
 12. **Resource Poisoning (1MB ID/String)**: User A tries `/variants/` + `'a'.repeat(500)` or `description: 'x'.repeat(5000)` -> Denied (`isValidId` `<= 128` and `description.size() <= 600` fail).
+13. **Gold Effects Array Overflow & Unknown Profile Keys**: User A writes `/users/userA` with `goldEffectIds.size() > 256`, `disabledGoldEffects.size() > 256`, or unknown keys like `adminRole: true` -> Denied (`hasOnly` and `.size() <= 256` bounds fail).
+14. **Bot Tier Sync Fields**: `botRebellion16Unlocked` and `botRespectUnlocked` must strictly be booleans on `/users/{userId}` (`affectedKeys().hasOnly(...)` rejects shadow keys).

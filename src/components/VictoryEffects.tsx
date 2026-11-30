@@ -9,6 +9,7 @@ interface VictoryEffectsProps {
   goldenTrophyEnabled?: boolean;
   mythicFlashEnabled?: boolean;
   imperialAuraEnabled?: boolean;
+  extraColors?: string[];
 }
 
 const COLORS = [
@@ -37,6 +38,7 @@ export const VictoryEffects: React.FC<VictoryEffectsProps> = ({
   goldenTrophyEnabled = false,
   mythicFlashEnabled = false,
   imperialAuraEnabled = false,
+  extraColors = [],
 }) => {
   const anyEnabled =
     confettiEnabled ||
@@ -46,6 +48,11 @@ export const VictoryEffects: React.FC<VictoryEffectsProps> = ({
     goldenTrophyEnabled ||
     mythicFlashEnabled ||
     imperialAuraEnabled;
+
+  const palette = useMemo(
+    () => (extraColors.length > 0 ? [...COLORS, ...extraColors] : COLORS),
+    [extraColors]
+  );
 
   const particles = useMemo(() => {
     const count = imperialAuraEnabled
@@ -59,13 +66,13 @@ export const VictoryEffects: React.FC<VictoryEffectsProps> = ({
       const left = ((idx * 37 + 11) % 94) + 3;
       const delay = ((idx * 17) % 10) * 0.08;
       const duration = 1.9 + ((idx * 13) % 7) * 0.22;
-      const color = COLORS[idx % COLORS.length];
+      const color = palette[idx % palette.length];
       const isTrophy = goldenTrophyEnabled && idx % 6 === 0;
       const isCrown = goldenTrophyEnabled && idx % 6 === 3;
       const isStar = !isTrophy && !isCrown && (starburstEnabled || signatureMateEnabled || imperialAuraEnabled) && idx % 3 === 0;
       return { idx, left, delay, duration, color, isStar, isTrophy, isCrown };
     });
-  }, [starburstEnabled, signatureMateEnabled, fireworksEnabled, goldenTrophyEnabled, imperialAuraEnabled]);
+  }, [palette, starburstEnabled, signatureMateEnabled, fireworksEnabled, goldenTrophyEnabled, imperialAuraEnabled]);
 
   if (!active || !anyEnabled) {
     return null;

@@ -10,7 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { BattleIntroOverlay, getBattleCardFromProfile } from './components/BattleCard';
-import { BotRebellionModal } from './components/BotRebellionModal';
+import { BotRebellionModal, type BotChallengeTier } from './components/BotRebellionModal';
 import { ChessPieceArtwork } from './components/ChessPieceArtwork';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GamePlay } from './components/GamePlay';
@@ -104,19 +104,28 @@ import {
   validateFamilyFriendlyText,
 } from './utils/moderation';
 import {
-  applyBotRebellionGoldBonus,
+  applyAllBotChallengeBonuses,
   backfillBotChallengesFromHistory,
+  BOT_RESPECT_PIECES,
+  BOT_RESPECT_VARIANT_ID,
+  createBotRespectVariant,
+  createSecretRebellion16Variant,
   createSecretRebellionVariant,
   getBotChallengeProgress,
   inferAiLevelFromRecord,
   mergeBotChallenges,
   recordBotChallengeWin,
+  SECRET_REBELLION_16_PIECES,
+  SECRET_REBELLION_16_VARIANT_ID,
   SECRET_REBELLION_PIECES,
   SECRET_REBELLION_VARIANT_ID,
 } from './utils/botChallenge';
 import {
+  BIG_GOLD_MYTHIC_PIECES,
+  ensureUnlockedGoldVariants,
   getUnlockedTitlesForProfile,
   GOLD_100_MYTHIC_PIECE,
+  SMALL_GOLD_PIECES,
   STREAK_BONUS_PIECES,
 } from './utils/goldRewards';
 import { evaluateDailyStreak, getStreakRank } from './utils/streaks';
@@ -150,7 +159,7 @@ export default function App() {
   const [cloudConnecting, setCloudConnecting] = useState(false);
   const [cloudAuthError, setCloudAuthError] = useState<string | null>(null);
   const [challengeModalTab, setChallengeModalTab] = useState<'streak' | 'bots' | null>(null);
-  const [showBotRebellionModal, setShowBotRebellionModal] = useState(false);
+  const [botRebellionModalTier, setBotRebellionModalTier] = useState<BotChallengeTier | null>(null);
   const [dismissedInstallBanner, setDismissedInstallBanner] = useState(false);
   const [incomingFriendRequests, setIncomingFriendRequests] = useState<FriendRequestEntry[]>([]);
   const [sentFriendRequestUids, setSentFriendRequestUids] = useState<string[]>([]);
@@ -361,6 +370,16 @@ export default function App() {
     ) {
       next = [GOLD_100_MYTHIC_PIECE, ...next];
     }
+    for (const small of SMALL_GOLD_PIECES) {
+      if ((profile.goldCoins || 0) >= small.coinsRequired && !next.some((p) => p.id === small.piece.id)) {
+        next = [small.piece, ...next];
+      }
+    }
+    for (const big of BIG_GOLD_MYTHIC_PIECES) {
+      if ((profile.goldCoins || 0) >= big.coinsRequired && !next.some((p) => p.id === big.piece.id)) {
+        next = [big.piece, ...next];
+      }
+    }
     if (profile.botRebellionUnlocked) {
       for (const secPiece of SECRET_REBELLION_PIECES) {
         if (!next.some((p) => p.id === secPiece.id)) {
@@ -368,33 +387,56 @@ export default function App() {
         }
       }
     }
+    if (profile.botRebellion16Unlocked) {
+      for (const secPiece16 of SECRET_REBELLION_16_PIECES) {
+        if (!next.some((p) => p.id === secPiece16.id)) {
+          next = [secPiece16, ...next];
+        }
+      }
+    }
+    if (profile.botRespectUnlocked) {
+      for (const respectPiece of BOT_RESPECT_PIECES) {
+        if (!next.some((p) => p.id === respectPiece.id)) {
+          next = [respectPiece, ...next];
+        }
+      }
+    }
     return next;
   };
 
   const ensureSecretRebellionVariant = (variants: Variant[], profile: Profile): Variant[] => {
-    if (!profile.botRebellionUnlocked) return variants;
-    const existing = variants.find((v) => v.id === SECRET_REBELLION_VARIANT_ID);
-    if (!existing) {
-      return [createSecretRebellionVariant(profile), ...variants];
+    let nextVariants = ensureUnlockedGoldVariants(variants, profile);
+    if (profile.botRebellionUnlocked) {
+      const existing = nextVariants.find((v) => v.id === SECRET_REBELLION_VARIANT_ID);
+      if (!existing) {
+        nextVariants = [createSecretRebellionVariant(profile), ...nextVariants];
+      } else {
+        const ver = existing.versions?.[0]?.version ?? 1;
+        if (ver < 3) {
+          const upgraded = createSecretRebellionVariant(profile);
+          nextVariants = nextVariants.map((v) =>
+            v.id === SECRET_REBELLION_VARIANT_ID
+              ? {
+                  ...upgraded,
+                  games: v.games || 0,
+                  ratingSum: v.ratingSum || 0,
+                  ratingCount: v.ratingCount || 0,
+                }
+              : v
+          );
+        }
+      }
     }
-    const ver = existing.versions?.[0]?.version ?? 1;
-    if (ver < 3) {
-      const upgraded = createSecretRebellionVariant(profile);
-      return variants.map((v) =>
-        v.id === SECRET_REBELLION_VARIANT_ID
-          ? {
-              ...upgraded,
-              games: v.games || 0,
-              ratingSum: v.ratingSum || 0,
-              ratingCount: v.ratingCount || 0,
-            }
-          : v
-      );
+    if (profile.botRebellion16Unlocked && !nextVariants.some((v) => v.id === SECRET_REBELLION_16_VARIANT_ID)) {
+      nextVariants = [createSecretRebellion16Variant(profile), ...nextVariants];
     }
-    return variants;
+    if (profile.botRespectUnlocked && !nextVariants.some((v) => v.id === BOT_RESPECT_VARIANT_ID)) {
+      nextVariants = [createBotRespectVariant(profile), ...nextVariants];
+    }
+    return nextVariants;
   };
 
-  // Daily chess streak evaluation + backfill of past 8-bot victories + bonus piece grants
+  // Daily chess streak evaluation + backfill of past bot victories + bonus piece grants
   useEffect(() => {
     const syncDailyProgress = () => {
       const current = stateRef.current;
@@ -406,11 +448,16 @@ export default function App() {
         current.history
       );
       const prog = getBotChallengeProgress(backfilledProfile);
-      const shouldUnlockLoot = prog.isComplete && !backfilledProfile.botRebellionUnlocked;
-      const unlockedProfile = shouldUnlockLoot
-        ? { ...backfilledProfile, botRebellionUnlocked: true }
-        : backfilledProfile;
-      const bonusRes = applyBotRebellionGoldBonus(unlockedProfile);
+      const unlock8 = prog.is8Complete && !current.profile.botRebellionUnlocked;
+      const unlock16 = prog.is16Complete && !current.profile.botRebellion16Unlocked;
+      const unlock20 = prog.is20Complete && !current.profile.botRespectUnlocked;
+      const unlockedProfile: Profile = {
+        ...backfilledProfile,
+        botRebellionUnlocked: Boolean(backfilledProfile.botRebellionUnlocked || prog.is8Complete),
+        botRebellion16Unlocked: Boolean(backfilledProfile.botRebellion16Unlocked || prog.is16Complete),
+        botRespectUnlocked: Boolean(backfilledProfile.botRespectUnlocked || prog.is20Complete),
+      };
+      const bonusRes = applyAllBotChallengeBonuses(unlockedProfile);
       const finalProfile = bonusRes.profile;
 
       const withStreakBonusPieces = appendUnlockedBonusPieces(current.pieces, finalProfile);
@@ -419,16 +466,26 @@ export default function App() {
         (v) => v.id === SECRET_REBELLION_VARIANT_ID
       );
       const variantNeedsUpgradeOrInsert = Boolean(
-        finalProfile.botRebellionUnlocked &&
-          (!existingRebellionVar || (existingRebellionVar.versions?.[0]?.version ?? 1) < 3)
+        (finalProfile.botRebellionUnlocked &&
+          (!existingRebellionVar || (existingRebellionVar.versions?.[0]?.version ?? 1) < 3)) ||
+          (finalProfile.botRebellion16Unlocked &&
+            !current.variants.some((v) => v.id === SECRET_REBELLION_16_VARIANT_ID)) ||
+          (finalProfile.botRespectUnlocked &&
+            !current.variants.some((v) => v.id === BOT_RESPECT_VARIANT_ID))
       );
+
+      const withUnlockedVariants = ensureSecretRebellionVariant(current.variants, finalProfile);
+      const variantsMissingGold = withUnlockedVariants.length !== current.variants.length;
 
       const profileChanged =
         streakRes.changed ||
-        shouldUnlockLoot ||
+        unlock8 ||
+        unlock16 ||
+        unlock20 ||
         bonusRes.granted ||
         piecesMissingBonus ||
         variantNeedsUpgradeOrInsert ||
+        variantsMissingGold ||
         JSON.stringify(finalProfile.botChallenges || {}) !==
           JSON.stringify(current.profile.botChallenges || {});
 
@@ -448,8 +505,12 @@ export default function App() {
             `Série d’échiquier : ${finalProfile.loginStreak} jours (${rank.symbol}) · +${streakRes.coinsEarned} Pièces d’or`
           );
         }
-        if (shouldUnlockLoot) {
-          setShowBotRebellionModal(true);
+        if (unlock20) {
+          setBotRebellionModalTier('20respect');
+        } else if (unlock16) {
+          setBotRebellionModalTier('16bots');
+        } else if (unlock8) {
+          setBotRebellionModalTier('8bots');
         }
       }
     };
@@ -509,10 +570,24 @@ export default function App() {
                 prev.profile.botChallenges,
                 remote.botChallenges
               );
+              const mergedProg = getBotChallengeProgress({
+                ...prev.profile,
+                botChallenges: mergedChallenges,
+              });
               const mergedUnlocked = Boolean(
                 prev.profile.botRebellionUnlocked ||
                   remote.botRebellionUnlocked ||
-                  getBotChallengeProgress({ ...prev.profile, botChallenges: mergedChallenges }).isComplete
+                  mergedProg.is8Complete
+              );
+              const merged16Unlocked = Boolean(
+                prev.profile.botRebellion16Unlocked ||
+                  remote.botRebellion16Unlocked ||
+                  mergedProg.is16Complete
+              );
+              const mergedRespectUnlocked = Boolean(
+                prev.profile.botRespectUnlocked ||
+                  remote.botRespectUnlocked ||
+                  mergedProg.is20Complete
               );
               const mergedProfile: Profile = {
                 ...prev.profile,
@@ -535,7 +610,17 @@ export default function App() {
                     ? prev.profile.lastStreakDate
                     : remote.lastStreakDate,
                 goldCoins: Math.max(prev.profile.goldCoins || 0, remote.goldCoins || 0),
-                goldEffectIds: prev.profile.goldEffectIds ?? remote.goldEffectIds,
+                goldEffectIds:
+                  prev.profile.goldEffectIds || remote.goldEffectIds
+                    ? Array.from(
+                        new Set([
+                          ...(remote.goldEffectIds || []),
+                          ...(prev.profile.goldEffectIds || []),
+                        ])
+                      )
+                    : undefined,
+                disabledGoldEffects:
+                  prev.profile.disabledGoldEffects ?? remote.disabledGoldEffects,
                 gold100Choice: prev.profile.gold100Choice ?? remote.gold100Choice,
                 gold1000Choice: prev.profile.gold1000Choice ?? remote.gold1000Choice,
                 customGoldTitle: prev.profile.customGoldTitle ?? remote.customGoldTitle,
@@ -545,6 +630,8 @@ export default function App() {
                 showBattleIntro: prev.profile.showBattleIntro ?? remote.showBattleIntro ?? true,
                 botChallenges: mergedChallenges,
                 botRebellionUnlocked: mergedUnlocked,
+                botRebellion16Unlocked: merged16Unlocked,
+                botRespectUnlocked: mergedRespectUnlocked,
                 discoveredVariants: Array.from(
                   new Set([
                     ...(prev.profile.discoveredVariants || []),
@@ -552,9 +639,11 @@ export default function App() {
                   ])
                 ),
               };
-              const finalMergedProfile = applyBotRebellionGoldBonus({
+              const finalMergedProfile = applyAllBotChallengeBonuses({
                 ...mergedProfile,
                 botRebellionGoldAwarded: prev.profile.botRebellionGoldAwarded,
+                botRebellion16GoldAwarded: prev.profile.botRebellion16GoldAwarded,
+                botRespectGoldAwarded: prev.profile.botRespectGoldAwarded,
               }).profile;
               const nextPieces = appendUnlockedBonusPieces(prev.pieces, finalMergedProfile);
               const nextVariants = ensureSecretRebellionVariant(prev.variants, finalMergedProfile);
@@ -1619,7 +1708,7 @@ export default function App() {
       (record.mode === 'ai' || record.mode === 'online' || record.mode === 'local') &&
       record.competitive !== false;
 
-    let unlockedRebellionNow = false;
+    let unlockedTier: BotChallengeTier | null = null;
     let syncedNextProfile: Profile | null = null;
 
     setState((prev) => {
@@ -1649,15 +1738,20 @@ export default function App() {
 
       if (record.mode === 'ai' && record.result === 'win' && record.variantId) {
         const lvl = inferAiLevelFromRecord(record);
-        if (lvl && lvl >= 1 && lvl <= 8) {
+        if (lvl && lvl >= 1 && lvl <= 20) {
           const challengeRes = recordBotChallengeWin(nextProfile, record.variantId, lvl);
           nextProfile = challengeRes.nextProfile;
-          if (challengeRes.justCompletedAll) {
-            unlockedRebellionNow = true;
+          if (challengeRes.justCompleted20) {
+            unlockedTier = '20respect';
+          } else if (challengeRes.justCompleted16) {
+            unlockedTier = '16bots';
+          } else if (challengeRes.justCompleted8) {
+            unlockedTier = '8bots';
           }
         }
       }
 
+      nextProfile = applyAllBotChallengeBonuses(nextProfile).profile;
       syncedNextProfile = nextProfile;
 
       let nextPieces = prev.pieces;
@@ -1667,8 +1761,13 @@ export default function App() {
           : v
       );
 
-      if (unlockedRebellionNow || nextProfile.botRebellionUnlocked) {
-        nextProfile = applyBotRebellionGoldBonus(nextProfile).profile;
+      if (
+        unlockedTier !== null ||
+        nextProfile.botRebellionUnlocked ||
+        nextProfile.botRebellion16Unlocked ||
+        nextProfile.botRespectUnlocked ||
+        (nextProfile.goldCoins || 0) >= 280
+      ) {
         nextPieces = appendUnlockedBonusPieces(nextPieces, nextProfile);
         nextVariants = ensureSecretRebellionVariant(nextVariants, nextProfile);
       }
@@ -1682,8 +1781,9 @@ export default function App() {
       };
     });
 
-    if (unlockedRebellionNow) {
-      setTimeout(() => setShowBotRebellionModal(true), 450);
+    if (unlockedTier) {
+      const tierToShow = unlockedTier;
+      setTimeout(() => setBotRebellionModalTier(tierToShow), 450);
     }
 
     if (record.mode !== 'analysis') {
@@ -1698,7 +1798,7 @@ export default function App() {
         if (record.variantId) {
           void incrementVariantGamesInFirestore(firebaseUser, record.variantId).catch(() => {});
         }
-        if (isCountedRanked || unlockedRebellionNow) {
+        if (isCountedRanked || unlockedTier !== null) {
           const nextProfileForSync: Profile = syncedNextProfile || {
             ...state.profile,
             gamesPlayed: isCountedRanked ? state.profile.gamesPlayed + 1 : state.profile.gamesPlayed,
@@ -1809,7 +1909,10 @@ export default function App() {
             !x.id.startsWith('var_chaos') &&
             !x.id.startsWith('var_mini6') &&
             !x.id.startsWith('var_fortress') &&
-            x.id !== SECRET_REBELLION_VARIANT_ID
+            !x.id.startsWith('var_gold_') &&
+            x.id !== SECRET_REBELLION_VARIANT_ID &&
+            x.id !== SECRET_REBELLION_16_VARIANT_ID &&
+            x.id !== BOT_RESPECT_VARIANT_ID
         )) {
           await publishVariantToFirestore(signedInUser, v).catch(() => {});
         }
@@ -2407,7 +2510,10 @@ export default function App() {
                   !x.id.startsWith('var_chaos') &&
                   !x.id.startsWith('var_mini6') &&
                   !x.id.startsWith('var_fortress') &&
-                  x.id !== SECRET_REBELLION_VARIANT_ID
+                  !x.id.startsWith('var_gold_') &&
+                  x.id !== SECRET_REBELLION_VARIANT_ID &&
+                  x.id !== SECRET_REBELLION_16_VARIANT_ID &&
+                  x.id !== BOT_RESPECT_VARIANT_ID
               )) {
                 await publishVariantToFirestore(firebaseUser, v).catch(() => {});
               }
@@ -2418,6 +2524,7 @@ export default function App() {
                 ...prev,
                 profile: nextProfile,
                 pieces: appendUnlockedBonusPieces(prev.pieces, nextProfile),
+                variants: ensureSecretRebellionVariant(prev.variants, nextProfile),
               }));
               syncProfileToServer(nextProfile);
               if (firebaseUser) {
@@ -2594,18 +2701,26 @@ export default function App() {
         initialTab={challengeModalTab || 'streak'}
         profile={state.profile}
         onClose={() => setChallengeModalTab(null)}
-        onOpenRebellionScene={() => setShowBotRebellionModal(true)}
+        onOpenRebellionScene={(tier = '8bots') => setBotRebellionModalTier(tier)}
       />
 
       <BotRebellionModal
-        open={showBotRebellionModal}
-        onClose={() => setShowBotRebellionModal(false)}
-        onPlaySecretVariant={() => {
-          setShowBotRebellionModal(false);
+        open={botRebellionModalTier !== null}
+        initialTier={botRebellionModalTier || '8bots'}
+        profile={state.profile}
+        onClose={() => setBotRebellionModalTier(null)}
+        onPlaySecretVariant={(variantId) => {
+          setBotRebellionModalTier(null);
           setState((prev) => {
-            const nextProf = applyBotRebellionGoldBonus({
+            const nextProf = applyAllBotChallengeBonuses({
               ...prev.profile,
-              botRebellionUnlocked: true,
+              botRebellionUnlocked:
+                prev.profile.botRebellionUnlocked || variantId === SECRET_REBELLION_VARIANT_ID,
+              botRebellion16Unlocked:
+                prev.profile.botRebellion16Unlocked ||
+                variantId === SECRET_REBELLION_16_VARIANT_ID,
+              botRespectUnlocked:
+                prev.profile.botRespectUnlocked || variantId === BOT_RESPECT_VARIANT_ID,
             }).profile;
             return {
               ...prev,
@@ -2614,7 +2729,7 @@ export default function App() {
               variants: ensureSecretRebellionVariant(prev.variants, nextProf),
             };
           });
-          setSelectedPlayVariantId(SECRET_REBELLION_VARIANT_ID);
+          setSelectedPlayVariantId(variantId);
           setPlayInitialMode('ai');
           setPlayInitialCompetitive(false);
           navigateToScreen('play');

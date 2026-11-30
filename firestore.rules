@@ -56,7 +56,9 @@ service cloud.firestore {
           'eol', 'gamesPlayed', 'wins', 'draws', 'losses',
           'discoveredVariants', 'loginStreak', 'bestLoginStreak',
           'lastStreakDate', 'botChallenges', 'botRebellionUnlocked',
-          'goldCoins', 'goldEffectIds', 'gold100Choice', 'gold1000Choice',
+          'botRebellion16Unlocked', 'botRespectUnlocked',
+          'goldCoins', 'goldEffectIds', 'disabledGoldEffects',
+          'gold100Choice', 'gold1000Choice',
           'customGoldTitle', 'equippedTitle', 'equippedStreakPiece',
           'battleCardStyle', 'showBattleIntro',
           'createdAt', 'updatedAt'
@@ -78,8 +80,11 @@ service cloud.firestore {
         && (!('lastStreakDate' in data) || (data.lastStreakDate is string && data.lastStreakDate.size() <= 16))
         && (!('botChallenges' in data) || (data.botChallenges is map && data.botChallenges.size() <= 16))
         && (!('botRebellionUnlocked' in data) || data.botRebellionUnlocked is bool)
+        && (!('botRebellion16Unlocked' in data) || data.botRebellion16Unlocked is bool)
+        && (!('botRespectUnlocked' in data) || data.botRespectUnlocked is bool)
         && (!('goldCoins' in data) || (data.goldCoins is int && data.goldCoins >= 0 && data.goldCoins <= 1000000))
-        && (!('goldEffectIds' in data) || (data.goldEffectIds is list && data.goldEffectIds.size() <= 32 && (data.goldEffectIds.size() == 0 || data.goldEffectIds[0] is string)))
+        && (!('goldEffectIds' in data) || (data.goldEffectIds is list && data.goldEffectIds.size() <= 256 && (data.goldEffectIds.size() == 0 || (data.goldEffectIds[0] is string && data.goldEffectIds[0].size() <= 64))))
+        && (!('disabledGoldEffects' in data) || (data.disabledGoldEffects is list && data.disabledGoldEffects.size() <= 256 && (data.disabledGoldEffects.size() == 0 || (data.disabledGoldEffects[0] is string && data.disabledGoldEffects[0].size() <= 64))))
         && (!('gold100Choice' in data) || data.gold100Choice == null || data.gold100Choice in ['board_piece', 'signature_mate'])
         && (!('gold1000Choice' in data) || data.gold1000Choice == null || (data.gold1000Choice is string && data.gold1000Choice.size() <= 64))
         && (!('customGoldTitle' in data) || (data.customGoldTitle is string && data.customGoldTitle.size() <= 48))
@@ -416,7 +421,9 @@ service cloud.firestore {
           'eol', 'gamesPlayed', 'wins', 'draws', 'losses',
           'discoveredVariants', 'loginStreak', 'bestLoginStreak',
           'lastStreakDate', 'botChallenges', 'botRebellionUnlocked',
-          'goldCoins', 'goldEffectIds', 'gold100Choice', 'gold1000Choice',
+          'botRebellion16Unlocked', 'botRespectUnlocked',
+          'goldCoins', 'goldEffectIds', 'disabledGoldEffects',
+          'gold100Choice', 'gold1000Choice',
           'customGoldTitle', 'equippedTitle', 'equippedStreakPiece',
           'battleCardStyle', 'showBattleIntro', 'updatedAt'
         ]);

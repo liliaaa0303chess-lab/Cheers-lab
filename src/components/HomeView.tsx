@@ -156,17 +156,47 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     · {streakRank.title}
                   </span>
                 </button>
-                {profile.botRebellionUnlocked && (
+                {(profile.botRebellionUnlocked ||
+                  profile.botRebellion16Unlocked ||
+                  profile.botRespectUnlocked) && (
                   <button
                     type="button"
                     onClick={() => onOpenChallenges('bots')}
-                    title="La Grève des 8 Bots"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-xs font-semibold text-amber-300 hover:bg-amber-500/15 transition-colors"
+                    title={
+                      profile.botRespectUnlocked
+                        ? 'Respect Éternel des 20 Bots'
+                        : profile.botRebellion16Unlocked
+                          ? 'La Grève des 16 Bots'
+                          : 'La Grève des 8 Bots'
+                    }
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors ${
+                      profile.botRespectUnlocked
+                        ? 'border-amber-300/60 bg-amber-400/15 text-amber-200 hover:bg-amber-400/20'
+                        : profile.botRebellion16Unlocked
+                          ? 'border-sky-400/40 bg-sky-500/15 text-sky-200 hover:bg-sky-500/20'
+                          : 'border-amber-500/30 bg-amber-500/10 text-amber-300 hover:bg-amber-500/15'
+                    }`}
                   >
                     <span className="w-4 h-4 shrink-0 flex items-center justify-center">
-                      <ChessPieceArtwork symbol="🦄" side="gold" mode="board" />
+                      <ChessPieceArtwork
+                        symbol={
+                          profile.botRespectUnlocked
+                            ? '👑'
+                            : profile.botRebellion16Unlocked
+                              ? '🐉'
+                              : '🦄'
+                        }
+                        side="gold"
+                        mode="board"
+                      />
                     </span>
-                    <span>La Grève des 8 Bots</span>
+                    <span>
+                      {profile.botRespectUnlocked
+                        ? 'Respect Éternel des Bots'
+                        : profile.botRebellion16Unlocked
+                          ? 'La Grève des 16 Bots'
+                          : 'La Grève des 8 Bots'}
+                    </span>
                   </button>
                 )}
               </div>

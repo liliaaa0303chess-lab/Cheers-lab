@@ -61,11 +61,22 @@
         "botRebellionUnlocked": {
           "type": "boolean"
         },
+        "botRebellion16Unlocked": {
+          "type": "boolean"
+        },
+        "botRespectUnlocked": {
+          "type": "boolean"
+        },
         "goldCoins": {
           "type": "integer"
         },
         "goldEffectIds": {
-          "type": "array"
+          "type": "array",
+          "maxItems": 256
+        },
+        "disabledGoldEffects": {
+          "type": "array",
+          "maxItems": 256
         },
         "gold100Choice": {
           "type": "string",
