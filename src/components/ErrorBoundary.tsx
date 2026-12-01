@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { clearActiveGameSession, clearSessionNav } from '../utils/storage';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -49,11 +50,8 @@ export class ErrorBoundary extends React.Component<
               <button
                 type="button"
                 onClick={() => {
-                  try {
-                    sessionStorage.removeItem('chesslab_nav_session_v1');
-                  } catch {
-                    // ignore
-                  }
+                  clearSessionNav();
+                  clearActiveGameSession();
                   window.location.reload();
                 }}
                 className="inline-flex items-center justify-center gap-2 w-full py-2.5 px-4 rounded-xl border border-slate-700 hover:border-sky-400 text-slate-200 font-medium text-xs min-h-[40px]"

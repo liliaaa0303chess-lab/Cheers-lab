@@ -74,9 +74,13 @@ import {
 import { playChessSound } from '../utils/sound';
 import { safeUuid } from '../utils/safeId';
 import {
+  clearActiveGameSession,
   clearActiveOnlineSession,
+  loadActiveGameSession,
   loadActiveOnlineSession,
+  saveActiveGameSession,
   saveActiveOnlineSession,
+  type StoredActiveGameSession,
 } from '../utils/storage';
 import { getPublicAppUrl } from '../utils/appUrl';
 import {
@@ -176,7 +180,10 @@ interface GamePlayProps {
   onClearOnlineRoom?: () => void;
   onOpenChallenges?: (tab?: 'streak' | 'bots') => void;
   initialRubric?: PlayRubricId;
+  onChangeRubric?: (rubric: PlayRubricId) => void;
+  onChangeLobbyCompetitive?: (competitive: boolean) => void;
   quickLaunchIntent?: { action: 'quick' | 'daily' | 'chaos'; nonce: number } | null;
+  onConsumeQuickLaunch?: () => void;
   engagementState?: EngagementState;
   onUpdateEngagement?: (next: EngagementState) => void;
   pendingFriendInvite?: {
@@ -210,13 +217,29 @@ export const GamePlay: React.FC<GamePlayProps> = ({
   onClearOnlineRoom,
   onOpenChallenges,
   initialRubric = 'classic',
+  onChangeRubric,
+  onChangeLobbyCompetitive,
   quickLaunchIntent = null,
+  onConsumeQuickLaunch,
   engagementState: externalEngagement,
   onUpdateEngagement,
   pendingFriendInvite = null,
   onRoomCreatedForFriend,
   onNotify,
 }) => {
+  const [restoredLocalGame] = useState<StoredActiveGameSession | null>(() => {
+    if (
+      autoMatchedRoom ||
+      initialJoinRoomCode.trim() ||
+      pendingFriendInvite ||
+      quickLaunchIntent ||
+      loadActiveOnlineSession()
+    ) {
+      return null;
+    }
+    return loadActiveGameSession(profile.id);
+  });
+
   const activeVariant = useMemo(
     () => variants.find((v) => v.id === selectedVariantId) || variants[0],
     [variants, selectedVariantId]
@@ -231,17 +254,25 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     [recommendedAiLevel]
   );
 
-  const [mode, setMode] = useState<GameMode>(autoMatchedRoom ? 'online' : initialMode);
+  const [mode, setMode] = useState<GameMode>(
+    autoMatchedRoom ? 'online' : restoredLocalGame?.mode || initialMode
+  );
   const [lobbyCompetitive, setLobbyCompetitive] = useState<boolean>(
     autoMatchedRoom ? autoMatchedRoom.competitive !== false : initialCompetitive
   );
   const [activeCompetitive, setActiveCompetitive] = useState<boolean>(
-    autoMatchedRoom ? autoMatchedRoom.competitive !== false : initialCompetitive
+    autoMatchedRoom
+      ? autoMatchedRoom.competitive !== false
+      : restoredLocalGame
+        ? restoredLocalGame.competitive
+        : initialCompetitive
   );
   const [aiLevel, setAiLevel] = useState<AiDifficultyLevel>(() =>
-    getClosestAiLevelForEol(profile.eol)
+    restoredLocalGame?.aiLevel || getClosestAiLevelForEol(profile.eol)
   );
-  const [aiLevelCustomPicked, setAiLevelCustomPicked] = useState(false);
+  const [aiLevelCustomPicked, setAiLevelCustomPicked] = useState(
+    Boolean(restoredLocalGame)
+  );
 
   // User color choice for AI & Local practice (default random)
   const [preferredSide, setPreferredSide] = useState<'random' | PlayerSide>('random');
@@ -255,7 +286,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
   );
 
   const [phase, setPhase] = useState<'lobby' | 'playing' | 'ended'>(
-    autoMatchedRoom ? 'playing' : 'lobby'
+    autoMatchedRoom ? 'playing' : restoredLocalGame ? 'playing' : 'lobby'
   );
 
   useEffect(() => {
@@ -270,19 +301,34 @@ export const GamePlay: React.FC<GamePlayProps> = ({
   }, [phase]);
 
   const [gameState, setGameState] = useState<GameState | null>(() =>
-    activeVariant ? createInitialGameState(activeVariant, customPieces) : null
+    restoredLocalGame?.gameState
+      ? restoredLocalGame.gameState
+      : activeVariant
+        ? createInitialGameState(activeVariant, customPieces)
+        : null
   );
-  const [undoStack, setUndoStack] = useState<GameState[]>([]);
-  const [undoMovesLenStack, setUndoMovesLenStack] = useState<number[]>([]);
-  const [recordedMoves, setRecordedMoves] = useState<ReplayMove[]>([]);
+  const [undoStack, setUndoStack] = useState<GameState[]>(
+    () => restoredLocalGame?.undoStack || []
+  );
+  const [undoMovesLenStack, setUndoMovesLenStack] = useState<number[]>(
+    () => restoredLocalGame?.undoMovesLenStack || []
+  );
+  const [recordedMoves, setRecordedMoves] = useState<ReplayMove[]>(
+    () => restoredLocalGame?.recordedMoves || []
+  );
   const [myPlayerSide, setMyPlayerSide] = useState<PlayerSide>(
-    autoMatchedRoom?.yourSide || 'white'
+    autoMatchedRoom?.yourSide || restoredLocalGame?.myPlayerSide || 'white'
   );
   const [aiSides, setAiSides] = useState<PlayerSide[]>(() =>
-    autoMatchedRoom?.aiSeats ? autoMatchedRoom.aiSeats.map((a) => a.side) : []
+    autoMatchedRoom?.aiSeats
+      ? autoMatchedRoom.aiSeats.map((a) => a.side)
+      : restoredLocalGame?.aiSides || []
   );
   const [aiLevelsBySide, setAiLevelsBySide] = useState<Partial<Record<PlayerSide, AiDifficultyLevel>>>(
     () => {
+      if (restoredLocalGame?.aiLevelsBySide && !autoMatchedRoom) {
+        return restoredLocalGame.aiLevelsBySide;
+      }
       const map: Partial<Record<PlayerSide, AiDifficultyLevel>> = {};
       for (const a of autoMatchedRoom?.aiSeats || []) {
         map[a.side] = a.level;
@@ -291,7 +337,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     }
   );
 
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(Boolean(restoredLocalGame?.isFullscreen));
   const [selectedSquare, setSelectedSquare] = useState<number | null>(null);
   const [selectedDropPieceId, setSelectedDropPieceId] = useState<string | null>(null);
   const [premoveSelectedSquare, setPremoveSelectedSquare] = useState<number | null>(null);
@@ -315,7 +361,9 @@ export const GamePlay: React.FC<GamePlayProps> = ({
   const [endRatingHover, setEndRatingHover] = useState<number>(0);
   const [showEndBanner, setShowEndBanner] = useState(false);
   const [battleIntroOpponent, setBattleIntroOpponent] = useState<BattleCardData | null>(null);
-  const [activeRubric, setActiveRubric] = useState<PlayRubricId>(initialRubric);
+  const [activeRubric, setActiveRubric] = useState<PlayRubricId>(
+    restoredLocalGame?.rubric || initialRubric
+  );
   const [localEngagement, setLocalEngagement] = useState<EngagementState>(() => loadEngagementState());
   const engagement = externalEngagement || localEngagement;
   const engagementRef = useRef(engagement);
@@ -339,9 +387,9 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     | { kind: 'standard' }
     | { kind: 'daily'; dateKey: string }
     | { kind: 'chaos'; stageIndex: number };
-  const [activeChallengeCtx, setActiveChallengeCtx] = useState<ChallengeContext>({
-    kind: 'standard',
-  });
+  const [activeChallengeCtx, setActiveChallengeCtx] = useState<ChallengeContext>(
+    () => restoredLocalGame?.challengeCtx || { kind: 'standard' }
+  );
   const activeChallengeCtxRef = useRef<ChallengeContext>(activeChallengeCtx);
   activeChallengeCtxRef.current = activeChallengeCtx;
   const [challengeOutcomeNote, setChallengeOutcomeNote] = useState<string | null>(null);
@@ -349,7 +397,12 @@ export const GamePlay: React.FC<GamePlayProps> = ({
 
   const goldSoundPacks = useMemo(() => getGoldSoundPacks(profile), [profile]);
 
+  const didSkipInitialRubricSyncRef = useRef(false);
   useEffect(() => {
+    if (!didSkipInitialRubricSyncRef.current) {
+      didSkipInitialRubricSyncRef.current = true;
+      if (restoredLocalGame?.rubric) return;
+    }
     setActiveRubric(initialRubric);
   }, [initialRubric]);
 
@@ -373,14 +426,17 @@ export const GamePlay: React.FC<GamePlayProps> = ({
   }, [phase, gameState?.winner, mode]);
 
   // Clocks
-  const [clocks, setClocks] = useState<Record<PlayerSide, number>>({
-    white: 600,
-    black: 600,
-    red: 600,
-    blue: 600,
-    green: 600,
-    gold: 600,
-  });
+  const [clocks, setClocks] = useState<Record<PlayerSide, number>>(
+    () =>
+      restoredLocalGame?.clocks || {
+        white: 600,
+        black: 600,
+        red: 600,
+        blue: 600,
+        green: 600,
+        gold: 600,
+      }
+  );
 
   // Online Room & Matchmaking state
   const [onlineWs, setOnlineWs] = useState<WebSocket | null>(autoMatchedRoom?.ws || null);
@@ -424,8 +480,109 @@ export const GamePlay: React.FC<GamePlayProps> = ({
   const onRoomCreatedForFriendRef = useRef(onRoomCreatedForFriend);
   onRoomCreatedForFriendRef.current = onRoomCreatedForFriend;
 
+  const notifiedRestoredRef = useRef(false);
   useEffect(() => {
+    if (restoredLocalGame && !notifiedRestoredRef.current) {
+      notifiedRestoredRef.current = true;
+      if (
+        restoredLocalGame.variantId &&
+        variants.some((v) => v.id === restoredLocalGame.variantId) &&
+        restoredLocalGame.variantId !== selectedVariantId
+      ) {
+        onSelectVariantId(restoredLocalGame.variantId);
+      }
+      onChangeRubric?.(restoredLocalGame.rubric);
+      onNotify(
+        restoredLocalGame.mode === 'analysis'
+          ? 'Position d’analyse reprise.'
+          : 'Partie en cours reprise.'
+      );
+    }
+  }, []);
+
+  const activeGameSnapshotRef = useRef<StoredActiveGameSession | null>(null);
+  activeGameSnapshotRef.current =
+    phase === 'playing' &&
+    (mode === 'ai' || mode === 'local' || mode === 'analysis') &&
+    gameState &&
+    !gameState.winner
+      ? {
+          userId: profile.id,
+          mode,
+          phase: 'playing',
+          variantId: gameState.variant.id,
+          variantSnapshot: gameState.variant,
+          competitive: activeCompetitive,
+          rubric: activeRubric,
+          challengeCtx: activeChallengeCtx,
+          aiLevel,
+          aiSides,
+          aiLevelsBySide,
+          myPlayerSide,
+          gameState,
+          recordedMoves,
+          undoStack,
+          undoMovesLenStack,
+          clocks,
+          isFullscreen,
+          savedAt: Date.now(),
+        }
+      : null;
+
+  useEffect(() => {
+    const snap = activeGameSnapshotRef.current;
+    if (snap) {
+      saveActiveGameSession(snap);
+    } else if (phase === 'lobby' || gameState?.winner || mode === 'online') {
+      clearActiveGameSession();
+    }
+  }, [
+    phase,
+    mode,
+    gameState,
+    recordedMoves.length,
+    isFullscreen,
+    activeChallengeCtx,
+    activeRubric,
+    activeCompetitive,
+    aiLevel,
+    myPlayerSide,
+  ]);
+
+  useEffect(() => {
+    if (
+      phase !== 'playing' ||
+      mode === 'online' ||
+      mode === 'analysis' ||
+      !gameState ||
+      gameState.winner ||
+      (gameState.variant.duration || 0) <= 0
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      if (activeGameSnapshotRef.current) {
+        saveActiveGameSession(activeGameSnapshotRef.current);
+      }
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [phase, mode, gameState?.variant.duration, gameState?.winner]);
+
+  useEffect(() => {
+    const flushNow = () => {
+      if (activeGameSnapshotRef.current) {
+        saveActiveGameSession(activeGameSnapshotRef.current);
+      }
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') flushNow();
+    };
+    window.addEventListener('pagehide', flushNow);
+    document.addEventListener('visibilitychange', onVis);
     return () => {
+      window.removeEventListener('pagehide', flushNow);
+      document.removeEventListener('visibilitychange', onVis);
+      flushNow();
       if (onlineWsRef.current) {
         try {
           onlineWsRef.current.close();
@@ -533,6 +690,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
           isOnline: true,
         });
       }
+      clearActiveGameSession();
       saveActiveOnlineSession({
         roomId: autoMatchedRoom.roomId,
         code: autoMatchedRoom.code,
@@ -737,6 +895,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     } else if (quickLaunchIntent.action === 'chaos') {
       handleStartOrContinueChaosRun();
     }
+    onConsumeQuickLaunch?.();
   }, [quickLaunchIntent]);
 
   // In-lobby 10-second matchmaking countdown before falling back to ÉOL-matched AI
@@ -864,6 +1023,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     if (!gameState || !gameState.winner || gameRecordedRef.current || mode === 'analysis') return;
     gameRecordedRef.current = true;
     setPhase('ended');
+    clearActiveGameSession();
     if (mode === 'online') {
       clearActiveOnlineSession();
       setDisconnectedOpponents([]);
@@ -1465,6 +1625,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
             });
           }
         }
+        clearActiveGameSession();
         saveActiveOnlineSession({
           roomId: String(msg.roomId),
           code: String(msg.code),
@@ -2776,6 +2937,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
             onClick={() => {
               setIsFullscreen(false);
               setPhase('lobby');
+              clearActiveGameSession();
               clearActiveOnlineSession();
               onClearOnlineRoom?.();
             }}
@@ -3067,7 +3229,10 @@ export const GamePlay: React.FC<GamePlayProps> = ({
 
           <PlayRubricTabs
             activeRubric={activeRubric}
-            onChangeRubric={setActiveRubric}
+            onChangeRubric={(rubric) => {
+              setActiveRubric(rubric);
+              onChangeRubric?.(rubric);
+            }}
             dailyDoneToday={dailyDoneToday}
             chaosActive={engagement.chaos.active}
             chaosStage={engagement.chaos.stage}
@@ -3151,7 +3316,10 @@ export const GamePlay: React.FC<GamePlayProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <button
                       type="button"
-                      onClick={() => setLobbyCompetitive(true)}
+                      onClick={() => {
+                        setLobbyCompetitive(true);
+                        onChangeLobbyCompetitive?.(true);
+                      }}
                       className={`p-3 rounded-xl border text-left transition-all ${
                         lobbyCompetitive
                           ? 'border-sky-500 bg-sky-500/15 text-slate-900 dark:text-white'
@@ -3165,7 +3333,10 @@ export const GamePlay: React.FC<GamePlayProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setLobbyCompetitive(false)}
+                      onClick={() => {
+                        setLobbyCompetitive(false);
+                        onChangeLobbyCompetitive?.(false);
+                      }}
                       className={`p-3 rounded-xl border text-left transition-all ${
                         !lobbyCompetitive
                           ? 'border-emerald-500 bg-emerald-500/15 text-slate-900 dark:text-white'
@@ -4217,6 +4388,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
                     setShowRulesModal(false);
                     setShowCapturedPieces(false);
                     setPhase('lobby');
+                    clearActiveGameSession();
                     if (mode !== 'online') {
                       clearActiveOnlineSession();
                     }

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -31,6 +31,7 @@ import { ChessPieceArtwork } from './ChessPieceArtwork';
 import { CollapsibleSection } from './CollapsibleSection';
 import { validateFamilyFriendlyText } from '../utils/moderation';
 import { safeUuid } from '../utils/safeId';
+import { clearPieceDraft, loadPieceDraft, savePieceDraft } from '../utils/storage';
 
 interface PieceCreatorProps {
   pieces: PieceDef[];
@@ -134,7 +135,7 @@ export const PieceCreator: React.FC<PieceCreatorProps> = ({
   onBack,
   onNotify,
 }) => {
-  const [form, setForm] = useState<PieceDef>(EMPTY_FORM());
+  const [form, setForm] = useState<PieceDef>(() => loadPieceDraft() || EMPTY_FORM());
   const [testingPieceId, setTestingPieceId] = useState<string>('');
   const [testSquare, setTestSquare] = useState<number | null>(null);
   const [testBoardEnemies, setTestBoardEnemies] = useState<Record<number, BoardPieceInstance>>({});
@@ -143,7 +144,62 @@ export const PieceCreator: React.FC<PieceCreatorProps> = ({
   const [testWithVariantRules, setTestWithVariantRules] = useState<boolean>(true);
   const [openSections, setOpenSections] = useState<
     Partial<Record<'identity' | 'method1' | 'method2' | 'tester' | 'saved', boolean>>
-  >({});
+  >(() => {
+    const saved = loadPieceDraft();
+    if (saved && (saved.name || saved.customMoves || saved.powers || saved.description)) {
+      return { identity: true };
+    }
+    return {};
+  });
+
+  const formRef = useRef(form);
+  formRef.current = form;
+
+  const isFormEmpty = (p: PieceDef) =>
+    !p.id &&
+    !p.name &&
+    !p.customMoves &&
+    !p.powers &&
+    !p.conditions &&
+    !p.limitsText &&
+    !p.description &&
+    p.powerType === 'none' &&
+    !p.moves.rook &&
+    !p.moves.bishop &&
+    !p.moves.knight &&
+    !p.moves.king &&
+    !p.moves.pawn;
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      if (isFormEmpty(formRef.current)) {
+        clearPieceDraft();
+      } else {
+        savePieceDraft(formRef.current);
+      }
+    }, 200);
+    return () => clearTimeout(t);
+  }, [form]);
+
+  useEffect(() => {
+    const flushDraft = () => {
+      if (isFormEmpty(formRef.current)) {
+        clearPieceDraft();
+      } else {
+        savePieceDraft(formRef.current);
+      }
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') flushDraft();
+    };
+    window.addEventListener('pagehide', flushDraft);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('pagehide', flushDraft);
+      document.removeEventListener('visibilitychange', onVis);
+      flushDraft();
+    };
+  }, []);
 
   const toggleSection = (key: 'identity' | 'method1' | 'method2' | 'tester' | 'saved') => {
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -245,6 +301,7 @@ export const PieceCreator: React.FC<PieceCreatorProps> = ({
     };
     onSavePiece(saved);
     setTestingPieceId(saved.id);
+    clearPieceDraft();
     setForm(EMPTY_FORM());
     onNotify(form.id ? 'Pièce modifiée et enregistrée.' : 'Pièce enregistrée dans la bibliothèque.');
   };
@@ -357,7 +414,10 @@ export const PieceCreator: React.FC<PieceCreatorProps> = ({
             {form.id && (
               <button
                 type="button"
-                onClick={() => setForm(EMPTY_FORM())}
+                onClick={() => {
+                  clearPieceDraft();
+                  setForm(EMPTY_FORM());
+                }}
                 className="text-xs text-slate-500 hover:text-slate-300"
               >
                 Annuler modification

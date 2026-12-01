@@ -1,11 +1,15 @@
+import type { GameState } from '../engine/chessEngine';
 import { INITIAL_EOL } from '../engine/eol';
 import type {
+  AiDifficultyLevel,
   AppSettings,
   AppState,
   BoardConfig,
   GameRecord,
   PieceDef,
+  PlayerSide,
   Profile,
+  ReplayMove,
   Variant,
 } from '../types/chess';
 import { getStarterVariants, STARTER_PIECES } from './defaultVariants';
@@ -240,27 +244,67 @@ export function clearActiveOnlineSession(): void {
   }
 }
 
+type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+
+function getSafeLocalStorage(override?: StorageLike): StorageLike | null {
+  if (override) return override;
+  try {
+    if (typeof localStorage !== 'undefined') return localStorage;
+  } catch {
+    // ignore restricted environment
+  }
+  return null;
+}
+
+function getSafeSessionStorage(): StorageLike | null {
+  try {
+    if (typeof sessionStorage !== 'undefined') return sessionStorage;
+  } catch {
+    // ignore restricted environment
+  }
+  return null;
+}
+
 export interface StoredNavSession {
   screen: string;
   selectedPlayVariantId: string | null;
   playInitialMode: 'ai' | 'local' | 'online' | 'analysis';
   playInitialCompetitive: boolean;
+  playInitialRubric?: 'classic' | 'daily' | 'chaos';
+  variantCreatorMode?: 'express' | 'full';
   variantDraft?: Variant;
 }
 
 const NAV_SESSION_KEY = 'chesslab_nav_session_v1';
 
-export function saveSessionNav(nav: StoredNavSession): void {
+export function saveSessionNav(nav: StoredNavSession, storageOverride?: StorageLike): void {
+  const store = getSafeLocalStorage(storageOverride);
+  if (!store) return;
   try {
-    sessionStorage.setItem(NAV_SESSION_KEY, JSON.stringify(nav));
+    store.setItem(NAV_SESSION_KEY, JSON.stringify(nav));
   } catch {
-    // ignore quota / restricted webview
+    // Fallback without bulky draft if storage quota is tight
+    try {
+      const compact: StoredNavSession = {
+        screen: nav.screen,
+        selectedPlayVariantId: nav.selectedPlayVariantId,
+        playInitialMode: nav.playInitialMode,
+        playInitialCompetitive: nav.playInitialCompetitive,
+        playInitialRubric: nav.playInitialRubric,
+        variantCreatorMode: nav.variantCreatorMode,
+      };
+      store.setItem(NAV_SESSION_KEY, JSON.stringify(compact));
+    } catch {
+      // ignore quota / restricted webview
+    }
   }
 }
 
-export function loadSessionNav(): StoredNavSession | null {
+export function loadSessionNav(storageOverride?: StorageLike): StoredNavSession | null {
+  const store = getSafeLocalStorage(storageOverride);
+  const fallbackSession = storageOverride ? null : getSafeSessionStorage();
   try {
-    const raw = sessionStorage.getItem(NAV_SESSION_KEY);
+    const raw = store?.getItem(NAV_SESSION_KEY) ?? fallbackSession?.getItem(NAV_SESSION_KEY) ?? null;
     if (!raw) return null;
     const parsed = JSON.parse(raw) as StoredNavSession;
     if (!parsed || typeof parsed.screen !== 'string') return null;
@@ -270,9 +314,150 @@ export function loadSessionNav(): StoredNavSession | null {
   }
 }
 
-export function clearSessionNav(): void {
+export function clearSessionNav(storageOverride?: StorageLike): void {
   try {
-    sessionStorage.removeItem(NAV_SESSION_KEY);
+    getSafeLocalStorage(storageOverride)?.removeItem(NAV_SESSION_KEY);
+    if (!storageOverride) {
+      getSafeSessionStorage()?.removeItem(NAV_SESSION_KEY);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export type StoredChallengeContext =
+  | { kind: 'standard' }
+  | { kind: 'daily'; dateKey: string }
+  | { kind: 'chaos'; stageIndex: number };
+
+export interface StoredActiveGameSession {
+  userId: string;
+  mode: 'ai' | 'local' | 'analysis';
+  phase: 'playing' | 'ended';
+  variantId: string;
+  variantSnapshot: Variant;
+  competitive: boolean;
+  rubric: 'classic' | 'daily' | 'chaos';
+  challengeCtx: StoredChallengeContext;
+  aiLevel: AiDifficultyLevel;
+  aiSides: PlayerSide[];
+  aiLevelsBySide: Partial<Record<PlayerSide, AiDifficultyLevel>>;
+  myPlayerSide: PlayerSide;
+  gameState: GameState;
+  recordedMoves: ReplayMove[];
+  undoStack: GameState[];
+  undoMovesLenStack: number[];
+  clocks: Record<PlayerSide, number>;
+  isFullscreen?: boolean;
+  savedAt: number;
+}
+
+const ACTIVE_GAME_SESSION_KEY = 'chesslab_active_game_v1';
+const ACTIVE_GAME_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_PERSISTED_UNDO_ENTRIES = 12;
+
+export function saveActiveGameSession(
+  session: StoredActiveGameSession,
+  storageOverride?: StorageLike
+): void {
+  const store = getSafeLocalStorage(storageOverride);
+  if (!store) return;
+  const trimmedUndo = session.undoStack.slice(-MAX_PERSISTED_UNDO_ENTRIES);
+  const trimmedUndoLens = session.undoMovesLenStack.slice(-MAX_PERSISTED_UNDO_ENTRIES);
+  const payload: StoredActiveGameSession = {
+    ...session,
+    undoStack: trimmedUndo,
+    undoMovesLenStack: trimmedUndoLens,
+  };
+  try {
+    store.setItem(ACTIVE_GAME_SESSION_KEY, JSON.stringify(payload));
+  } catch {
+    // Fallback without undo snapshots if quota is tight
+    try {
+      store.setItem(
+        ACTIVE_GAME_SESSION_KEY,
+        JSON.stringify({
+          ...payload,
+          undoStack: [],
+          undoMovesLenStack: [],
+        })
+      );
+    } catch {
+      // ignore quota / restricted webview
+    }
+  }
+}
+
+export function loadActiveGameSession(
+  expectedUserId?: string,
+  storageOverride?: StorageLike
+): StoredActiveGameSession | null {
+  const store = getSafeLocalStorage(storageOverride);
+  if (!store) return null;
+  try {
+    const raw = store.getItem(ACTIVE_GAME_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredActiveGameSession;
+    if (
+      !parsed ||
+      typeof parsed.userId !== 'string' ||
+      (expectedUserId && parsed.userId !== expectedUserId) ||
+      (parsed.mode !== 'ai' && parsed.mode !== 'local' && parsed.mode !== 'analysis') ||
+      parsed.phase !== 'playing' ||
+      !parsed.gameState ||
+      parsed.gameState.winner ||
+      !parsed.gameState.board ||
+      !Array.isArray(parsed.gameState.board.cells) ||
+      parsed.gameState.board.cells.length === 0 ||
+      !parsed.gameState.pieces ||
+      !Array.isArray(parsed.gameState.activeSides) ||
+      Date.now() - (parsed.savedAt || 0) > ACTIVE_GAME_MAX_AGE_MS
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function clearActiveGameSession(storageOverride?: StorageLike): void {
+  try {
+    getSafeLocalStorage(storageOverride)?.removeItem(ACTIVE_GAME_SESSION_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+const PIECE_DRAFT_KEY = 'chesslab_piece_draft_v1';
+
+export function savePieceDraft(piece: PieceDef, storageOverride?: StorageLike): void {
+  const store = getSafeLocalStorage(storageOverride);
+  if (!store) return;
+  try {
+    store.setItem(PIECE_DRAFT_KEY, JSON.stringify(piece));
+  } catch {
+    // ignore quota
+  }
+}
+
+export function loadPieceDraft(storageOverride?: StorageLike): PieceDef | null {
+  const store = getSafeLocalStorage(storageOverride);
+  if (!store) return null;
+  try {
+    const raw = store.getItem(PIECE_DRAFT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PieceDef;
+    if (!parsed || typeof parsed !== 'object' || !parsed.moves) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function clearPieceDraft(storageOverride?: StorageLike): void {
+  try {
+    getSafeLocalStorage(storageOverride)?.removeItem(PIECE_DRAFT_KEY);
   } catch {
     // ignore
   }

@@ -46,6 +46,17 @@ import {
   getActiveExpressTwists,
   toggleExpressTwistOnDraft,
 } from '../src/utils/expressVariant';
+import {
+  clearActiveGameSession,
+  clearPieceDraft,
+  clearSessionNav,
+  loadActiveGameSession,
+  loadPieceDraft,
+  loadSessionNav,
+  saveActiveGameSession,
+  savePieceDraft,
+  saveSessionNav,
+} from '../src/utils/storage';
 
 function makeTestProfile(overrides: Partial<Profile> = {}): Profile {
   return {
@@ -507,6 +518,106 @@ async function run() {
     assert.equal(flags.customPieces, true);
     const expressGs = createInitialGameState(twisted, STARTER_PIECES);
     assert.ok(getAllLegalMovesForSide(expressGs, 'white', true).length > 0);
+
+    // Session Nav, Active Game, and Piece Draft persistence (survives app leave/reopen)
+    const memMap = new Map<string, string>();
+    const memStorage = {
+      getItem: (k: string) => memMap.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        memMap.set(k, v);
+      },
+      removeItem: (k: string) => {
+        memMap.delete(k);
+      },
+    };
+
+    saveSessionNav(
+      {
+        screen: 'create',
+        selectedPlayVariantId: starters[0].id,
+        playInitialMode: 'ai',
+        playInitialCompetitive: true,
+        playInitialRubric: 'chaos',
+        variantCreatorMode: 'full',
+        variantDraft: miniDraft,
+      },
+      memStorage
+    );
+    const loadedNav = loadSessionNav(memStorage);
+    assert.ok(loadedNav);
+    assert.equal(loadedNav.screen, 'create');
+    assert.equal(loadedNav.playInitialRubric, 'chaos');
+    assert.equal(loadedNav.variantCreatorMode, 'full');
+    assert.equal(loadedNav.variantDraft?.name, 'Mon Express');
+    clearSessionNav(memStorage);
+    assert.equal(loadSessionNav(memStorage), null);
+
+    // Active game persistence caps undoStack to 12 entries and ignores mismatched user or finished games
+    const undoMany = Array.from({ length: 16 }, () => expressGs);
+    saveActiveGameSession(
+      {
+        userId: 'usr_alpha',
+        mode: 'ai',
+        phase: 'playing',
+        variantId: miniDraft.id || 'var_mini6',
+        variantSnapshot: miniDraft,
+        competitive: false,
+        rubric: 'daily',
+        challengeCtx: { kind: 'daily', dateKey: '2026-12-01' },
+        aiLevel: 5,
+        aiSides: ['black'],
+        aiLevelsBySide: { black: 5 },
+        myPlayerSide: 'white',
+        gameState: expressGs,
+        recordedMoves: [],
+        undoStack: undoMany,
+        undoMovesLenStack: undoMany.map((_, i) => i),
+        clocks: { white: 580, black: 590, red: 600, blue: 600, green: 600, gold: 600 },
+        savedAt: Date.now(),
+      },
+      memStorage
+    );
+    const loadedGame = loadActiveGameSession('usr_alpha', memStorage);
+    assert.ok(loadedGame);
+    assert.equal(loadedGame.mode, 'ai');
+    assert.equal(loadedGame.rubric, 'daily');
+    assert.equal(loadedGame.clocks.white, 580);
+    assert.equal(loadedGame.undoStack.length, 12);
+    assert.equal(loadActiveGameSession('usr_other', memStorage), null);
+
+    saveActiveGameSession(
+      {
+        userId: 'usr_alpha',
+        mode: 'ai',
+        phase: 'playing',
+        variantId: 'var_mini6',
+        variantSnapshot: miniDraft,
+        competitive: true,
+        rubric: 'classic',
+        challengeCtx: { kind: 'standard' },
+        aiLevel: 3,
+        aiSides: ['black'],
+        aiLevelsBySide: { black: 3 },
+        myPlayerSide: 'white',
+        gameState: { ...expressGs, winner: 'white' },
+        recordedMoves: [],
+        undoStack: [],
+        undoMovesLenStack: [],
+        clocks: { white: 580, black: 590, red: 600, blue: 600, green: 600, gold: 600 },
+        savedAt: Date.now(),
+      },
+      memStorage
+    );
+    assert.equal(loadActiveGameSession('usr_alpha', memStorage), null);
+    clearActiveGameSession(memStorage);
+
+    // Piece draft persistence round-trip
+    savePieceDraft(STARTER_PIECES[0], memStorage);
+    const loadedPiece = loadPieceDraft(memStorage);
+    assert.ok(loadedPiece);
+    assert.equal(loadedPiece.id, STARTER_PIECES[0].id);
+    clearPieceDraft(memStorage);
+    assert.equal(loadPieceDraft(memStorage), null);
   }
 
   console.log('All Chess Lab engine & progression tests passed!');

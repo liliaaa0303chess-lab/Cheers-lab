@@ -64,6 +64,8 @@ interface VariantCreatorProps {
   pieces: PieceDef[];
   settings: AppSettings;
   canUseGoldNight?: boolean;
+  creatorMode?: 'express' | 'full';
+  onChangeCreatorMode?: (mode: 'express' | 'full') => void;
   draft: Variant;
   onChangeDraft: (next: Variant) => void;
   onSaveVariant: (variant: Variant) => void;
@@ -116,6 +118,8 @@ export const VariantCreator: React.FC<VariantCreatorProps> = ({
   pieces,
   settings,
   canUseGoldNight = false,
+  creatorMode: controlledCreatorMode,
+  onChangeCreatorMode,
   draft,
   onChangeDraft,
   onSaveVariant,
@@ -124,9 +128,14 @@ export const VariantCreator: React.FC<VariantCreatorProps> = ({
   onTestVariantPlay,
   onNotify,
 }) => {
-  const [creatorMode, setCreatorMode] = useState<'express' | 'full'>(() =>
+  const [localCreatorMode, setLocalCreatorMode] = useState<'express' | 'full'>(() =>
     draft.id ? 'full' : 'express'
   );
+  const creatorMode = controlledCreatorMode ?? localCreatorMode;
+  const setCreatorMode = (nextMode: 'express' | 'full') => {
+    setLocalCreatorMode(nextMode);
+    onChangeCreatorMode?.(nextMode);
+  };
   const [setupSide, setSetupSide] = useState<PlayerSide>('white');
   const [selectedTrayPiece, setSelectedTrayPiece] = useState<string>('builtin:P');
   const [capAttacker, setCapAttacker] = useState<PieceTargetFilter>('builtin:B');

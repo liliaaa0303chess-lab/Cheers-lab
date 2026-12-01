@@ -86,6 +86,9 @@ import {
   updatePresenceInFirestore,
 } from './utils/firestoreSync';
 import {
+  clearActiveGameSession,
+  clearActiveOnlineSession,
+  clearPieceDraft,
   clearSessionNav,
   createBlankState,
   fetchPublicVariants,
@@ -257,7 +260,18 @@ export default function App() {
     const saved = loadSessionNav();
     return saved ? saved.playInitialCompetitive : true;
   });
-  const [playInitialRubric, setPlayInitialRubric] = useState<PlayRubricId>('classic');
+  const [playInitialRubric, setPlayInitialRubric] = useState<PlayRubricId>(() => {
+    const saved = loadSessionNav();
+    const rub = saved?.playInitialRubric;
+    return rub === 'daily' || rub === 'chaos' || rub === 'classic' ? rub : 'classic';
+  });
+  const [variantCreatorMode, setVariantCreatorMode] = useState<'express' | 'full'>(() => {
+    const saved = loadSessionNav();
+    if (saved?.variantCreatorMode === 'express' || saved?.variantCreatorMode === 'full') {
+      return saved.variantCreatorMode;
+    }
+    return saved?.variantDraft?.id ? 'full' : 'express';
+  });
   const [quickLaunchIntent, setQuickLaunchIntent] = useState<{
     action: 'quick' | 'daily' | 'chaos';
     nonce: number;
@@ -306,11 +320,15 @@ export default function App() {
   };
 
   const navigateToScreen = (next: ScreenId) => {
+    if (next !== 'play') {
+      setQuickLaunchIntent(null);
+    }
     setScreen(next);
     scrollToPageTop();
   };
 
   const triggerQuickWidgetAction = (action: 'quick' | 'daily' | 'chaos') => {
+    clearActiveGameSession();
     setPlayInitialRubric(action === 'quick' ? 'classic' : action);
     setPlayInitialMode('ai');
     setPlayInitialCompetitive(action === 'quick');
@@ -332,6 +350,7 @@ export default function App() {
       return;
     }
     if (target === 'play') {
+      clearActiveGameSession();
       setPlayInitialRubric('classic');
       setPlayInitialMode('ai');
       setPlayInitialCompetitive(true);
@@ -436,6 +455,8 @@ export default function App() {
     selectedPlayVariantId,
     playInitialMode,
     playInitialCompetitive,
+    playInitialRubric,
+    variantCreatorMode,
     variantDraft,
   });
   sessionNavRef.current = {
@@ -443,6 +464,8 @@ export default function App() {
     selectedPlayVariantId,
     playInitialMode,
     playInitialCompetitive,
+    playInitialRubric,
+    variantCreatorMode,
     variantDraft,
   };
   const lastPublicFetchRef = useRef<number>(0);
@@ -459,7 +482,15 @@ export default function App() {
       saveSessionNav(sessionNavRef.current);
     }, 250);
     return () => clearTimeout(t);
-  }, [screen, selectedPlayVariantId, playInitialMode, playInitialCompetitive, variantDraft]);
+  }, [
+    screen,
+    selectedPlayVariantId,
+    playInitialMode,
+    playInitialCompetitive,
+    playInitialRubric,
+    variantCreatorMode,
+    variantDraft,
+  ]);
 
   useEffect(() => {
     const flushNow = () => {
@@ -1038,6 +1069,7 @@ export default function App() {
     const sharedRoom = params.get('room');
     const sharedFriend = params.get('friend');
     if (sharedRoom && sharedRoom.trim()) {
+      clearActiveGameSession();
       const cleanCode = sharedRoom.trim().toUpperCase().slice(0, 10);
       setInitialJoinRoomCode(cleanCode);
       setPlayInitialMode('online');
@@ -1048,6 +1080,7 @@ export default function App() {
     if (goTarget === 'create') {
       setScreen('create');
     } else if (goTarget === 'quick' || goTarget === 'daily' || goTarget === 'chaos') {
+      clearActiveGameSession();
       setPlayInitialRubric(goTarget === 'quick' ? 'classic' : goTarget);
       setPlayInitialMode('ai');
       setPlayInitialCompetitive(goTarget === 'quick');
@@ -1066,6 +1099,7 @@ export default function App() {
 
     const sharedId = params.get('variant');
     if (sharedId) {
+      clearActiveGameSession();
       const localMatch = state.variants.find((v) => v.id === sharedId);
       if (localMatch) {
         setSelectedPlayVariantId(localMatch.id);
@@ -1796,6 +1830,7 @@ export default function App() {
         : [variant, ...prev.variants],
     }));
     setProfileModalState({ open: false, loading: false, player: null });
+    clearActiveGameSession();
     setSelectedPlayVariantId(variant.id);
     setPlayInitialMode('online');
     setPlayInitialCompetitive(true);
@@ -1858,6 +1893,7 @@ export default function App() {
     }
     if (!join || !inv.roomCode) return;
 
+    clearActiveGameSession();
     if (inv.variantId) {
       const hasVar = allPlayableVariants.some((v) => v.id === inv.variantId);
       if (hasVar) setSelectedPlayVariantId(inv.variantId);
@@ -2351,6 +2387,7 @@ export default function App() {
             onQuestAction={handleQuestAction}
             onToggleQuestsCard={handleToggleQuestsCard}
             onPlayVariant={(v) => {
+              clearActiveGameSession();
               setSelectedPlayVariantId(v.id);
               setPlayInitialRubric('classic');
               setPlayInitialMode('ai');
@@ -2369,12 +2406,15 @@ export default function App() {
               (state.profile.goldCoins || 0) >= 100 &&
               state.profile.gold100Choice === 'board_piece'
             }
+            creatorMode={variantCreatorMode}
+            onChangeCreatorMode={setVariantCreatorMode}
             draft={variantDraft}
             onChangeDraft={setVariantDraft}
             onSaveVariant={handleSaveVariant}
             onSaveBoard={handleSaveBoard}
             onOpenPieceCreator={() => navigateToScreen('pieces')}
             onTestVariantPlay={(built) => {
+              clearActiveGameSession();
               setState((prev) => {
                 const exists = prev.variants.some((v) => v.id === built.id);
                 return {
@@ -2385,6 +2425,7 @@ export default function App() {
                 };
               });
               setSelectedPlayVariantId(built.id);
+              setPlayInitialRubric('classic');
               setPlayInitialMode('local');
               setPlayInitialCompetitive(false);
               navigateToScreen('play');
@@ -2416,6 +2457,7 @@ export default function App() {
             customPieces={state.pieces}
             firebaseUser={firebaseUser}
             onPlayAiVariant={(v, competitive) => {
+              clearActiveGameSession();
               setState((prev) => ({
                 ...prev,
                 variants: prev.variants.some((x) => x.id === v.id)
@@ -2423,11 +2465,13 @@ export default function App() {
                   : [v, ...prev.variants],
               }));
               setSelectedPlayVariantId(v.id);
+              setPlayInitialRubric('classic');
               setPlayInitialMode('ai');
               setPlayInitialCompetitive(competitive);
               setScreen('play');
             }}
             onOnlineMatched={(payload) => {
+              clearActiveGameSession();
               setState((prev) => ({
                 ...prev,
                 variants: prev.variants.some((x) => x.id === payload.variant.id)
@@ -2468,7 +2512,10 @@ export default function App() {
             initialMode={playInitialMode}
             initialCompetitive={playInitialCompetitive}
             initialRubric={playInitialRubric}
+            onChangeRubric={setPlayInitialRubric}
+            onChangeLobbyCompetitive={setPlayInitialCompetitive}
             quickLaunchIntent={quickLaunchIntent}
+            onConsumeQuickLaunch={() => setQuickLaunchIntent(null)}
             engagementState={engagementState}
             onUpdateEngagement={setEngagementState}
             initialJoinRoomCode={initialJoinRoomCode}
@@ -2504,13 +2551,16 @@ export default function App() {
             myFriendUid={firebaseUser?.uid || state.profile.id}
             myNickname={state.profile.nickname}
             onPlayVariant={(v) => {
+              clearActiveGameSession();
               setSelectedPlayVariantId(v.id);
+              setPlayInitialRubric('classic');
               setPlayInitialMode('ai');
               setPlayInitialCompetitive(true);
               setScreen('play');
             }}
             onEditVariant={(v) => {
               setVariantDraft(JSON.parse(JSON.stringify(v)));
+              setVariantCreatorMode('full');
               setScreen('create');
             }}
             onDuplicateVariant={handleForkVariant}
@@ -2744,10 +2794,15 @@ export default function App() {
                 // ignore
               }
               clearSessionNav();
+              clearActiveGameSession();
+              clearActiveOnlineSession();
+              clearPieceDraft();
               suppressNextGoldCelebrationRef.current = true;
               setPendingGoldRewards([]);
               setState(fresh);
               setVariantDraft(createEmptyDraftVariant(fresh.profile));
+              setVariantCreatorMode('express');
+              setPlayInitialRubric('classic');
               navigateToScreen('home');
               notify('Données locales réinitialisées.');
             }}
@@ -2924,7 +2979,9 @@ export default function App() {
               variants: ensureSecretRebellionVariant(prev.variants, nextProf),
             };
           });
+          clearActiveGameSession();
           setSelectedPlayVariantId(variantId);
+          setPlayInitialRubric('classic');
           setPlayInitialMode('ai');
           setPlayInitialCompetitive(false);
           navigateToScreen('play');
@@ -2957,6 +3014,7 @@ export default function App() {
           handleChallengeFriend(player, variant)
         }
         onPlayVariant={(v) => {
+          clearActiveGameSession();
           setState((prev) => ({
             ...prev,
             variants: prev.variants.some((x) => x.id === v.id)
@@ -2964,6 +3022,7 @@ export default function App() {
               : [v, ...prev.variants],
           }));
           setSelectedPlayVariantId(v.id);
+          setPlayInitialRubric('classic');
           setPlayInitialMode('ai');
           setPlayInitialCompetitive(true);
           navigateToScreen('play');
