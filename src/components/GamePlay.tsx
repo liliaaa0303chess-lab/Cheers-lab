@@ -98,8 +98,27 @@ import { BattleIntroOverlay, getBattleCardFromProfile } from './BattleCard';
 import { ChessBoard } from './ChessBoard';
 import { CollapsibleSection } from './CollapsibleSection';
 import { GamePlayModals } from './GamePlayModals';
+import {
+  ChaosRunPanel,
+  DailyChallengePanel,
+  PlayRubricTabs,
+  QuickMatchStrip,
+  type PlayRubricId,
+} from './PlayRubrics';
 import { VariantRulesSummary } from './VariantRulesSummary';
 import { VictoryEffects } from './VictoryEffects';
+import {
+  advanceChaosRun,
+  buildDailyChallenge,
+  completeDailyChallenge,
+  getChaosStageMeta,
+  getLocalDateKey,
+  isDailyChallengeDone,
+  loadEngagementState,
+  recordVariantMatchOutcome,
+  startNewChaosRun,
+  type EngagementState,
+} from '../utils/dailyAndChaos';
 
 interface WaitingPlayerInfo {
   userId: string;
@@ -152,10 +171,14 @@ interface GamePlayProps {
   settings: AppSettings;
   userRatings: Record<string, number>;
   onSelectVariantId: (id: string) => void;
-  onFinishGame: (record: GameRecord, updatedEol?: number) => void;
+  onFinishGame: (record: GameRecord, updatedEol?: number, extraGoldBonus?: number) => void;
   onRateVariant: (variantId: string, stars: number) => void;
   onClearOnlineRoom?: () => void;
   onOpenChallenges?: (tab?: 'streak' | 'bots') => void;
+  initialRubric?: PlayRubricId;
+  quickLaunchIntent?: { action: 'quick' | 'daily' | 'chaos'; nonce: number } | null;
+  engagementState?: EngagementState;
+  onUpdateEngagement?: (next: EngagementState) => void;
   pendingFriendInvite?: {
     toUid: string;
     toNickname: string;
@@ -186,6 +209,10 @@ export const GamePlay: React.FC<GamePlayProps> = ({
   onRateVariant,
   onClearOnlineRoom,
   onOpenChallenges,
+  initialRubric = 'classic',
+  quickLaunchIntent = null,
+  engagementState: externalEngagement,
+  onUpdateEngagement,
   pendingFriendInvite = null,
   onRoomCreatedForFriend,
   onNotify,
@@ -288,8 +315,43 @@ export const GamePlay: React.FC<GamePlayProps> = ({
   const [endRatingHover, setEndRatingHover] = useState<number>(0);
   const [showEndBanner, setShowEndBanner] = useState(false);
   const [battleIntroOpponent, setBattleIntroOpponent] = useState<BattleCardData | null>(null);
+  const [activeRubric, setActiveRubric] = useState<PlayRubricId>(initialRubric);
+  const [localEngagement, setLocalEngagement] = useState<EngagementState>(() => loadEngagementState());
+  const engagement = externalEngagement || localEngagement;
+  const engagementRef = useRef(engagement);
+  engagementRef.current = engagement;
+  const setEngagement = useCallback(
+    (next: EngagementState) => {
+      if (onUpdateEngagement) onUpdateEngagement(next);
+      else setLocalEngagement(next);
+    },
+    [onUpdateEngagement]
+  );
+
+  const todayKey = useMemo(() => getLocalDateKey(), []);
+  const dailySpec = useMemo(
+    () => buildDailyChallenge(todayKey, profile.eol),
+    [todayKey, profile.eol]
+  );
+  const dailyDoneToday = isDailyChallengeDone(engagement, todayKey);
+
+  type ChallengeContext =
+    | { kind: 'standard' }
+    | { kind: 'daily'; dateKey: string }
+    | { kind: 'chaos'; stageIndex: number };
+  const [activeChallengeCtx, setActiveChallengeCtx] = useState<ChallengeContext>({
+    kind: 'standard',
+  });
+  const activeChallengeCtxRef = useRef<ChallengeContext>(activeChallengeCtx);
+  activeChallengeCtxRef.current = activeChallengeCtx;
+  const [challengeOutcomeNote, setChallengeOutcomeNote] = useState<string | null>(null);
+  const [chaosNextStageReady, setChaosNextStageReady] = useState(false);
 
   const goldSoundPacks = useMemo(() => getGoldSoundPacks(profile), [profile]);
+
+  useEffect(() => {
+    setActiveRubric(initialRubric);
+  }, [initialRubric]);
 
   useEffect(() => {
     if (phase === 'lobby') {
@@ -493,9 +555,19 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     });
   };
 
-  // Start local / AI / analysis game
-  const startGame = (chosenMode: GameMode, overrideAiLevel?: AiDifficultyLevel) => {
-    if (!activeVariant) return;
+  // Start local / AI / analysis / challenge game
+  const startGame = (
+    chosenMode: GameMode,
+    overrideAiLevel?: AiDifficultyLevel,
+    options?: {
+      variantOverride?: Variant;
+      sideOverride?: PlayerSide;
+      competitiveOverride?: boolean;
+      challengeCtx?: ChallengeContext;
+    }
+  ) => {
+    const targetVariant = options?.variantOverride || activeVariant;
+    if (!targetVariant) return;
     setShowRulesModal(false);
     setShowCapturedPieces(false);
     setPendingPromotion(null);
@@ -506,15 +578,22 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     setWaitingRoomCode(null);
     setDisconnectedOpponents([]);
     clearActiveOnlineSession();
+    setChallengeOutcomeNote(null);
+    setChaosNextStageReady(false);
+    const nextCtx: ChallengeContext = options?.challengeCtx || { kind: 'standard' };
+    setActiveChallengeCtx(nextCtx);
+    activeChallengeCtxRef.current = nextCtx;
     setMode(chosenMode);
-    const fresh = createInitialGameState(activeVariant, customPieces);
+    const fresh = createInitialGameState(targetVariant, customPieces);
 
     const chosenSide: PlayerSide =
       chosenMode === 'analysis'
         ? 'white'
-        : preferredSide !== 'random' && fresh.activeSides.includes(preferredSide)
-          ? preferredSide
-          : fresh.activeSides[Math.floor(Math.random() * fresh.activeSides.length)] || 'white';
+        : options?.sideOverride && fresh.activeSides.includes(options.sideOverride)
+          ? options.sideOverride
+          : preferredSide !== 'random' && fresh.activeSides.includes(preferredSide)
+            ? preferredSide
+            : fresh.activeSides[Math.floor(Math.random() * fresh.activeSides.length)] || 'white';
 
     const effectiveMainAi = overrideAiLevel || aiLevel;
     const otherSides = fresh.activeSides.filter((s) => s !== chosenSide);
@@ -542,7 +621,13 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     setOnlineAiSeats([]);
     setOnlineHostUserId(null);
     setMyPlayerSide(chosenSide);
-    setActiveCompetitive(chosenMode === 'analysis' ? false : lobbyCompetitive);
+    const effectiveComp =
+      chosenMode === 'analysis'
+        ? false
+        : typeof options?.competitiveOverride === 'boolean'
+          ? options.competitiveOverride
+          : lobbyCompetitive;
+    setActiveCompetitive(effectiveComp);
     setGameState(fresh);
     setUndoStack([]);
     setUndoMovesLenStack([]);
@@ -552,7 +637,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     setShowEndBanner(false);
     setEngineBadge(null);
     gameRecordedRef.current = false;
-    resetClocks(activeVariant);
+    resetClocks(targetVariant);
     setPhase('playing');
     if (chosenMode !== 'analysis' && isGoldEffectActive(profile, 'sound_start_gong')) {
       playChessSound('start', settings.sound, settings.volume, goldSoundPacks);
@@ -588,14 +673,71 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     if (chosenMode === 'ai') {
       const sideLabel = SIDE_LABELS[chosenSide];
       onNotify(
-        isStandardChessCompatible(activeVariant) && fresh.activeSides.length === 2
-          ? `Partie lancée (Stockfish) — Vous jouez les ${sideLabel}.`
-          : `Partie lancée (IA variantes) — Vous jouez les ${sideLabel}.`
+        nextCtx.kind === 'daily'
+          ? `Défi du jour lancé — Vous jouez les ${sideLabel}.`
+          : nextCtx.kind === 'chaos'
+            ? `Tour du Chaos (${nextCtx.stageIndex + 1}/3) — Vous jouez les ${sideLabel}.`
+            : `Partie lancée — Vous jouez les ${sideLabel}.`
       );
     } else if (chosenMode === 'local') {
       onNotify(`Partie locale lancée — Vous jouez les ${SIDE_LABELS[chosenSide]}.`);
     }
   };
+
+  const handleLaunchDailyChallenge = () => {
+    setActiveRubric('daily');
+    startGame('ai', dailySpec.botLevel, {
+      variantOverride: dailySpec.variant,
+      sideOverride: dailySpec.playerSide,
+      competitiveOverride: false,
+      challengeCtx: { kind: 'daily', dateKey: dailySpec.dateKey },
+    });
+  };
+
+  const handleStartOrContinueChaosRun = (runStateOverride?: EngagementState) => {
+    setActiveRubric('chaos');
+    let nextEng = runStateOverride || engagementRef.current;
+    if (!nextEng.chaos.active || nextEng.chaos.variantIds.length === 0) {
+      nextEng = startNewChaosRun(nextEng, variants);
+      setEngagement(nextEng);
+    }
+    const stageIdx = Math.max(0, Math.min(2, nextEng.chaos.stage));
+    const stageMeta = getChaosStageMeta(stageIdx, recommendedAiLevel);
+    const vId = nextEng.chaos.variantIds[stageIdx];
+    const targetVar = variants.find((v) => v.id === vId) || variants[0];
+    if (!targetVar) return;
+    onSelectVariantId(targetVar.id);
+    startGame('ai', stageMeta.botLevel, {
+      variantOverride: targetVar,
+      competitiveOverride: false,
+      challengeCtx: { kind: 'chaos', stageIndex: stageIdx },
+    });
+  };
+
+  const handleResetChaosRun = () => {
+    const nextEng = startNewChaosRun(engagementRef.current, variants);
+    setEngagement(nextEng);
+    onNotify('Nouveau tirage de 3 variantes prêt pour le Tour du Chaos.');
+  };
+
+  const handledQuickLaunchNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!quickLaunchIntent || handledQuickLaunchNonceRef.current === quickLaunchIntent.nonce) {
+      return;
+    }
+    handledQuickLaunchNonceRef.current = quickLaunchIntent.nonce;
+    if (quickLaunchIntent.action === 'quick') {
+      setActiveRubric('classic');
+      startGame('ai', recommendedAiLevel, {
+        competitiveOverride: true,
+        challengeCtx: { kind: 'standard' },
+      });
+    } else if (quickLaunchIntent.action === 'daily') {
+      handleLaunchDailyChallenge();
+    } else if (quickLaunchIntent.action === 'chaos') {
+      handleStartOrContinueChaosRun();
+    }
+  }, [quickLaunchIntent]);
 
   // In-lobby 10-second matchmaking countdown before falling back to ÉOL-matched AI
   useEffect(() => {
@@ -807,6 +949,54 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     };
 
     const oppStats = resolveOppStats();
+    const ctx = activeChallengeCtxRef.current;
+
+    let nextEng = recordVariantMatchOutcome(engagementRef.current, gameState.variant.id, {
+      result,
+      movesCount: gameState.moveHistory.length,
+      aiLevel: oppStats.aiLevel,
+    });
+    let bonusGold = 0;
+
+    if (ctx.kind === 'daily') {
+      if (result === 'win') {
+        const res = completeDailyChallenge(nextEng, ctx.dateKey);
+        nextEng = res.nextState;
+        bonusGold = res.awardedGold;
+        if (res.awardedGold > 0) {
+          setChallengeOutcomeNote(
+            `Défi du jour validé ! +${res.awardedGold} pièces d’or ajoutées.`
+          );
+          onNotify(`Défi du jour réussi ! +${res.awardedGold} pièces d’or.`);
+        } else {
+          setChallengeOutcomeNote('Défi du jour remporté à nouveau !');
+        }
+      } else {
+        setChallengeOutcomeNote('Pas encore — vous pouvez retenter le défi du jour autant que vous voulez.');
+      }
+    } else if (ctx.kind === 'chaos') {
+      const res = advanceChaosRun(nextEng, result === 'win');
+      nextEng = res.nextState;
+      bonusGold = res.awardedGold;
+      if (res.clearedFullRun) {
+        setChaosNextStageReady(false);
+        setChallengeOutcomeNote(
+          `Tour du Chaos terminé (3/3) ! +${res.awardedGold} pièces d’or.`
+        );
+        onNotify(`Tour du Chaos terminé ! +${res.awardedGold} pièces d’or.`);
+      } else if (res.endedByLoss) {
+        setChaosNextStageReady(false);
+        setChallengeOutcomeNote('Série stoppée sur cette manche — relancez un tirage quand vous voulez.');
+      } else {
+        setChaosNextStageReady(true);
+        setChallengeOutcomeNote(
+          res.awardedGold > 0
+            ? `Manche ${res.clearedStageNumber}/3 gagnée (+${res.awardedGold} or) ! En route pour la finale.`
+            : `Manche ${res.clearedStageNumber}/3 gagnée ! Prêt pour la suivante.`
+        );
+      }
+    }
+    setEngagement(nextEng);
 
     if (activeCompetitive && (mode === 'ai' || mode === 'online' || mode === 'local')) {
       const isCreator = gameState.variant.creatorId === profile.id;
@@ -859,7 +1049,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
         eolBreakdown: breakdown,
         userRating: userRatings[gameState.variant.id],
       };
-      onFinishGame(rec, breakdown.counted ? breakdown.playerEolAfter : undefined);
+      onFinishGame(rec, breakdown.counted ? breakdown.playerEolAfter : undefined, bonusGold);
     } else {
       setLastEolBreakdown(null);
       const rec: GameRecord = {
@@ -873,7 +1063,10 @@ export const GamePlay: React.FC<GamePlayProps> = ({
         mode,
         competitive: false,
         variantId: gameState.variant.id,
-        variantName: gameState.variant.name,
+        variantName:
+          ctx.kind === 'chaos'
+            ? `${gameState.variant.name} · Tour du Chaos (${ctx.stageIndex + 1}/3)`
+            : gameState.variant.name,
         variantSnapshot: gameState.variant,
         creatorName: gameState.variant.creator,
         opponentName: oppStats.name,
@@ -893,7 +1086,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
         date: new Date().toISOString(),
         userRating: userRatings[gameState.variant.id],
       };
-      onFinishGame(rec);
+      onFinishGame(rec, undefined, bonusGold);
     }
   }, [gameState?.winner]);
 
@@ -2549,15 +2742,30 @@ export const GamePlay: React.FC<GamePlayProps> = ({
         )}
         {!activeCompetitive && (
           <div className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-300">
-            Partie amicale — aucun point ÉOL en jeu
+            {challengeOutcomeNote || 'Partie amicale — aucun point ÉOL en jeu'}
           </div>
         )}
 
         <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
-          {mode !== 'online' && (
+          {chaosNextStageReady && (
             <button
               type="button"
-              onClick={() => startGame(mode)}
+              onClick={() => handleStartOrContinueChaosRun()}
+              className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm min-h-[44px]"
+            >
+              Manche suivante ({engagement.chaos.stage + 1}/3)
+            </button>
+          )}
+          {mode !== 'online' && !chaosNextStageReady && (
+            <button
+              type="button"
+              onClick={() =>
+                activeChallengeCtx.kind === 'daily'
+                  ? handleLaunchDailyChallenge()
+                  : activeChallengeCtx.kind === 'chaos'
+                    ? handleStartOrContinueChaosRun()
+                    : startGame(mode)
+              }
               className="px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm min-h-[44px]"
             >
               Rejouer
@@ -2845,109 +3053,164 @@ export const GamePlay: React.FC<GamePlayProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Sélection de variante et mode dans le Lobby */}
+      {/* Sélection de variante et mode dans le Lobby (3 rubriques) */}
       {phase === 'lobby' && (
         <div className="space-y-5">
           <div>
             <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-50">
-              Jouer & Analyser
+              Jouer
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400">
-              Choisissez une variante, votre couleur, le mode compétitif ou amical, puis lancez la partie.
+              Choisissez une variante tranquille, lancez le défi du jour ou tentez trois manches d’affilée.
             </p>
           </div>
 
-          <CollapsibleSection
-            title="Variante, couleur & règles"
-            subtitle={`${activeVariant.name} · ${lobbyCompetitive ? 'Compétitif (ÉOL)' : 'Amical'}`}
-            badge={`${activeVariant.board.rows}×${activeVariant.board.cols} · ${activeVariant.players}J`}
-            icon={<Info size={18} className="text-sky-400" />}
-            lockedOpen
-            bodyClassName="p-5 border-t border-slate-200 dark:border-slate-800 space-y-4"
-          >
-            <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                Variante sélectionnée
-              </span>
-              <select
-                value={activeVariant.id}
-                onChange={(e) => {
-                  onSelectVariantId(e.target.value);
-                  const found = variants.find((v) => v.id === e.target.value);
-                  if (found) setGameState(createInitialGameState(found, customPieces));
-                }}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0f151f] px-3.5 py-2.5 text-sm font-medium"
-              >
-                {variants.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.name} ({v.board.rows}×{v.board.cols} · {v.players} joueurs · {v.controlledDifficulty || v.difficulty})
-                  </option>
-                ))}
-              </select>
-            </label>
+          <PlayRubricTabs
+            activeRubric={activeRubric}
+            onChangeRubric={setActiveRubric}
+            dailyDoneToday={dailyDoneToday}
+            chaosActive={engagement.chaos.active}
+            chaosStage={engagement.chaos.stage}
+          />
 
-            {/* Choix Compétitif vs Amical */}
-            <div className="space-y-1.5">
-              <span className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
-                Enjeu de la partie
-              </span>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setLobbyCompetitive(true)}
-                  className={`p-3 rounded-xl border text-left transition-all ${
-                    lobbyCompetitive
-                      ? 'border-sky-500 bg-sky-500/15 text-slate-900 dark:text-white'
-                      : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0f151f] text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  <div className="text-sm font-semibold">Compétitif (ÉOL en jeu)</div>
-                  <div className="text-xs opacity-80 mt-0.5">
-                    En ligne : 100 % ÉOL · IA / Humain local : 50 % ÉOL
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLobbyCompetitive(false)}
-                  className={`p-3 rounded-xl border text-left transition-all ${
-                    !lobbyCompetitive
-                      ? 'border-emerald-500 bg-emerald-500/15 text-slate-900 dark:text-white'
-                      : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0f151f] text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  <div className="text-sm font-semibold">Amical (sans ÉOL)</div>
-                  <div className="text-xs opacity-80 mt-0.5">
-                    Aucun point ÉOL gagné ni perdu — idéal pour s’entraîner
-                  </div>
-                </button>
-              </div>
-            </div>
-
-            {renderSidePicker()}
-
-            <VariantRulesSummary
-              variant={activeVariant}
-              profile={profile}
-              customPieces={customPieces}
-              showEolPreview
+          {activeRubric === 'daily' && (
+            <DailyChallengePanel
+              spec={dailySpec}
+              engagement={engagement}
+              doneToday={dailyDoneToday}
+              onStartDaily={handleLaunchDailyChallenge}
             />
-          </CollapsibleSection>
+          )}
 
-          {/* 4 cartes de modes de jeu */}
-          <div className="space-y-3">
-            {/* 1. Contre IA */}
-            <CollapsibleSection
-              title="Jouer contre une IA"
-              subtitle={`Niveau ${aiLevel} sélectionné · Recommandé : Niv.${recommendedAiLevel}`}
-              badge={`ÉOL ${profile.eol}`}
-              icon={<Bot size={18} className="text-sky-400" />}
-              lockedOpen
-              bodyClassName="p-5 border-t border-slate-200 dark:border-slate-800 space-y-3"
-            >
+          {activeRubric === 'chaos' && (
+            <ChaosRunPanel
+              variants={variants}
+              engagement={engagement}
+              recommendedAiLevel={recommendedAiLevel}
+              onStartOrContinueRun={() => handleStartOrContinueChaosRun()}
+              onResetRun={handleResetChaosRun}
+            />
+          )}
+
+          {activeRubric === 'classic' && (
+            <div className="space-y-4">
+              {activeVariant && (
+                <QuickMatchStrip
+                  variant={activeVariant}
+                  recommendedAiLevel={recommendedAiLevel}
+                  record={engagement.variantRecords[activeVariant.id]}
+                  onQuickStart={() =>
+                    startGame('ai', recommendedAiLevel, {
+                      competitiveOverride: true,
+                      challengeCtx: { kind: 'standard' },
+                    })
+                  }
+                />
+              )}
+
+              <CollapsibleSection
+                title="Plateau, couleur & règles"
+                subtitle={`${activeVariant.name} · ${lobbyCompetitive ? 'Compétitif (ÉOL)' : 'Amical'}`}
+                badge={`${activeVariant.board.rows}×${activeVariant.board.cols} · ${activeVariant.players}J`}
+                icon={<Info size={18} className="text-sky-400" />}
+                open={lobbyOpenSections.variant ?? true}
+                onToggle={() =>
+                  setLobbyOpenSections((prev) => ({
+                    ...prev,
+                    variant: !(prev.variant ?? true),
+                  }))
+                }
+                bodyClassName="p-5 border-t border-slate-200 dark:border-slate-800 space-y-4"
+              >
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    Variante choisie
+                  </span>
+                  <select
+                    value={activeVariant.id}
+                    onChange={(e) => {
+                      onSelectVariantId(e.target.value);
+                      const found = variants.find((v) => v.id === e.target.value);
+                      if (found) setGameState(createInitialGameState(found, customPieces));
+                    }}
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0f151f] px-3.5 py-2.5 text-sm font-medium"
+                  >
+                    {variants.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.name} ({v.board.rows}×{v.board.cols} · {v.players} joueurs · {v.controlledDifficulty || v.difficulty})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                {/* Choix Compétitif vs Amical */}
+                <div className="space-y-1.5">
+                  <span className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
+                    Points ÉOL
+                  </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setLobbyCompetitive(true)}
+                      className={`p-3 rounded-xl border text-left transition-all ${
+                        lobbyCompetitive
+                          ? 'border-sky-500 bg-sky-500/15 text-slate-900 dark:text-white'
+                          : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0f151f] text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      <div className="text-sm font-semibold">Classée (ÉOL en jeu)</div>
+                      <div className="text-xs opacity-80 mt-0.5">
+                        En ligne : 100 % des points · Contre l’ordi ou en local : 50 %
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLobbyCompetitive(false)}
+                      className={`p-3 rounded-xl border text-left transition-all ${
+                        !lobbyCompetitive
+                          ? 'border-emerald-500 bg-emerald-500/15 text-slate-900 dark:text-white'
+                          : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0f151f] text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      <div className="text-sm font-semibold">Pour le plaisir (sans ÉOL)</div>
+                      <div className="text-xs opacity-80 mt-0.5">
+                        Votre classement ne bouge pas, même en cas de défaite
+                      </div>
+                    </button>
+                  </div>
+                </div>
+
+                {renderSidePicker()}
+
+                <VariantRulesSummary
+                  variant={activeVariant}
+                  profile={profile}
+                  customPieces={customPieces}
+                  showEolPreview
+                />
+              </CollapsibleSection>
+
+              {/* 4 modes de jeu sous Partie libre & Amis */}
               <div className="space-y-3">
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  L’IA la plus proche de votre niveau ({recommendedAiMeta.label}, ~{recommendedAiMeta.approxEol} ÉOL) est présélectionnée. Ouvertures variées et rythme humain.
-                </p>
+                {/* 1. Contre IA */}
+                <CollapsibleSection
+                  title="Jouer contre l’ordi"
+                  subtitle={`Niveau ${aiLevel} sélectionné · Conseillé pour vous : Niv.${recommendedAiLevel}`}
+                  badge={`ÉOL ${profile.eol}`}
+                  icon={<Bot size={18} className="text-sky-400" />}
+                  open={lobbyOpenSections.ai ?? true}
+                  onToggle={() =>
+                    setLobbyOpenSections((prev) => ({
+                      ...prev,
+                      ai: !(prev.ai ?? true),
+                    }))
+                  }
+                  bodyClassName="p-5 border-t border-slate-200 dark:border-slate-800 space-y-3"
+                >
+                  <div className="space-y-3">
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      On a calé le bot sur votre niveau ({recommendedAiMeta.label}, ~{recommendedAiMeta.approxEol} ÉOL), mais vous pouvez monter ou baisser la barre.
+                    </p>
 
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
@@ -3157,10 +3420,16 @@ export const GamePlay: React.FC<GamePlayProps> = ({
                   ? `Salle ${waitingRoomCode} active`
                   : matchmakingActive
                     ? 'Recherche en cours…'
-                    : 'Matchmaking rapide ou salle privée avec code'
+                    : 'Trouver quelqu’un ou inviter un ami avec un code'
               }
               icon={<Globe size={18} className="text-violet-400" />}
-              lockedOpen
+              open={
+                Boolean(lobbyOpenSections.online) ||
+                Boolean(waitingRoomCode) ||
+                matchmakingActive ||
+                Boolean(joinCodeInput)
+              }
+              onToggle={() => toggleLobbySection('online')}
               bodyClassName="p-5 border-t border-slate-200 dark:border-slate-800 space-y-3.5"
             >
 
@@ -3336,24 +3605,26 @@ export const GamePlay: React.FC<GamePlayProps> = ({
             {/* 4. Analyse libre */}
             <CollapsibleSection
               title="Analyse libre"
-              subtitle="Déplacez librement les pièces et testez vos positions"
+              subtitle="Bougez les pièces comme vous voulez pour tester une idée"
               icon={<Wand2 size={18} className="text-amber-400" />}
               open={Boolean(lobbyOpenSections.analysis)}
               onToggle={() => toggleLobbySection('analysis')}
               bodyClassName="p-5 border-t border-slate-200 dark:border-slate-800 space-y-3"
             >
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Déplacez librement les pièces et testez des positions sans adversaire ni contrainte de tour.
+                Pas de chrono ni de bot : placez et déplacez n’importe quelle pièce librement.
               </p>
               <button
                 type="button"
                 onClick={() => startGame('analysis')}
                 className="w-full py-2.5 px-4 rounded-xl border border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-300 font-semibold text-sm min-h-[44px]"
               >
-                Ouvrir l’analyse libre
+                Ouvrir le plateau d’analyse
               </button>
             </CollapsibleSection>
-          </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -4033,7 +4304,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
 
                 {!activeCompetitive && (
                   <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#0f151f] border border-slate-200 dark:border-slate-800 text-xs text-slate-400">
-                    Partie amicale (sans ÉOL en jeu).
+                    {challengeOutcomeNote || 'Partie amicale (sans ÉOL en jeu).'}
                   </div>
                 )}
 
@@ -4070,10 +4341,26 @@ export const GamePlay: React.FC<GamePlayProps> = ({
                   </div>
                 </div>
 
-                {mode !== 'online' && (
+                {chaosNextStageReady && (
                   <button
                     type="button"
-                    onClick={() => startGame(mode)}
+                    onClick={() => handleStartOrContinueChaosRun()}
+                    className="w-full py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm min-h-[44px]"
+                  >
+                    Passer à la manche {engagement.chaos.stage + 1}/3
+                  </button>
+                )}
+
+                {mode !== 'online' && !chaosNextStageReady && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      activeChallengeCtx.kind === 'daily'
+                        ? handleLaunchDailyChallenge()
+                        : activeChallengeCtx.kind === 'chaos'
+                          ? handleStartOrContinueChaosRun()
+                          : startGame(mode)
+                    }
                     className="w-full py-2.5 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm min-h-[44px]"
                   >
                     Rejouer

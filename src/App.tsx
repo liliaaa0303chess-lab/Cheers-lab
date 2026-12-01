@@ -14,12 +14,14 @@ import { BotRebellionModal, type BotChallengeTier } from './components/BotRebell
 import { ChessPieceArtwork } from './components/ChessPieceArtwork';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GamePlay } from './components/GamePlay';
+import { GoldRewardModal } from './components/GoldRewardModal';
 import { DiscoverView } from './components/DiscoverView';
 import { HistoryView } from './components/HistoryView';
 import { HomeView, type ScreenId } from './components/HomeView';
 import { LibraryView } from './components/LibraryView';
 import { PieceCreator } from './components/PieceCreator';
 import { PlayerProfileModal } from './components/PlayerProfileModal';
+import { type PlayRubricId } from './components/PlayRubrics';
 import { SettingsView } from './components/SettingsView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -123,12 +125,24 @@ import {
 import {
   BIG_GOLD_MYTHIC_PIECES,
   ensureUnlockedGoldVariants,
+  getNewlyUnlockedGoldRewards,
   getUnlockedTitlesForProfile,
   GOLD_100_MYTHIC_PIECE,
   SMALL_GOLD_PIECES,
   STREAK_BONUS_PIECES,
+  type NewlyUnlockedGoldRewardItem,
 } from './utils/goldRewards';
 import { evaluateDailyStreak, getStreakRank } from './utils/streaks';
+import {
+  createDefaultEngagementState,
+  evaluateDiscoveryQuests,
+  loadEngagementState,
+  saveEngagementState,
+  setHomeWidgetVisibility,
+  setQuestsCardVisibility,
+  type DiscoveryQuestMeta,
+  type EngagementState,
+} from './utils/dailyAndChaos';
 import { safeUuid } from './utils/safeId';
 
 const AVATAR_SYMBOLS = ['♔', '♕', '♖', '♗', '♘', '★', '⚡', '✦'];
@@ -160,6 +174,12 @@ export default function App() {
   const [cloudAuthError, setCloudAuthError] = useState<string | null>(null);
   const [challengeModalTab, setChallengeModalTab] = useState<'streak' | 'bots' | null>(null);
   const [botRebellionModalTier, setBotRebellionModalTier] = useState<BotChallengeTier | null>(null);
+  const [pendingGoldRewards, setPendingGoldRewards] = useState<NewlyUnlockedGoldRewardItem[]>([]);
+  const [openSettingsGoldNonce, setOpenSettingsGoldNonce] = useState(0);
+  const lastKnownGoldCoinsRef = useRef<number>(
+    Math.max(0, Math.trunc(state.profile.goldCoins || 0))
+  );
+  const suppressNextGoldCelebrationRef = useRef<boolean>(false);
   const [dismissedInstallBanner, setDismissedInstallBanner] = useState(false);
   const [incomingFriendRequests, setIncomingFriendRequests] = useState<FriendRequestEntry[]>([]);
   const [sentFriendRequestUids, setSentFriendRequestUids] = useState<string[]>([]);
@@ -237,6 +257,14 @@ export default function App() {
     const saved = loadSessionNav();
     return saved ? saved.playInitialCompetitive : true;
   });
+  const [playInitialRubric, setPlayInitialRubric] = useState<PlayRubricId>('classic');
+  const [quickLaunchIntent, setQuickLaunchIntent] = useState<{
+    action: 'quick' | 'daily' | 'chaos';
+    nonce: number;
+  } | null>(null);
+  const [engagementState, setEngagementState] = useState<EngagementState>(() =>
+    loadEngagementState()
+  );
   const [initialJoinRoomCode, setInitialJoinRoomCode] = useState<string>('');
   const [publicVariants, setPublicVariants] = useState<Variant[]>([]);
   const [matchedOnlineRoom, setMatchedOnlineRoom] = useState<{
@@ -281,6 +309,116 @@ export default function App() {
     setScreen(next);
     scrollToPageTop();
   };
+
+  const triggerQuickWidgetAction = (action: 'quick' | 'daily' | 'chaos') => {
+    setPlayInitialRubric(action === 'quick' ? 'classic' : action);
+    setPlayInitialMode('ai');
+    setPlayInitialCompetitive(action === 'quick');
+    setQuickLaunchIntent({ action, nonce: Date.now() });
+    navigateToScreen('play');
+  };
+
+  const handleToggleHomeWidget = (visible: boolean) => {
+    setEngagementState((prev) => setHomeWidgetVisibility(prev, visible));
+  };
+
+  const handleToggleQuestsCard = (visible: boolean) => {
+    setEngagementState((prev) => setQuestsCardVisibility(prev, visible));
+  };
+
+  const handleQuestAction = (target: DiscoveryQuestMeta['targetAction']) => {
+    if (target === 'daily') {
+      triggerQuickWidgetAction('daily');
+      return;
+    }
+    if (target === 'play') {
+      setPlayInitialRubric('classic');
+      setPlayInitialMode('ai');
+      setPlayInitialCompetitive(true);
+      navigateToScreen('play');
+      return;
+    }
+    navigateToScreen(target);
+  };
+
+  const questsInitializedRef = useRef(false);
+  useEffect(() => {
+    if (!state.profile.nickname) return;
+    const res = evaluateDiscoveryQuests(engagementState, {
+      playerId: state.profile.id,
+      playerNickname: state.profile.nickname,
+      gamesPlayed: state.profile.gamesPlayed,
+      history: state.history,
+      variants: state.variants,
+      dailyCompletedDates: engagementState.daily.completedDates,
+    });
+    if (res.changed) {
+      setEngagementState(res.nextState);
+      if (res.awardedGold > 0) {
+        let updatedForSync: Profile | null = null;
+        setState((prev) => {
+          const nextProfile: Profile = {
+            ...prev.profile,
+            goldCoins: Math.max(0, Math.trunc(prev.profile.goldCoins || 0)) + res.awardedGold,
+          };
+          updatedForSync = nextProfile;
+          return {
+            ...prev,
+            profile: nextProfile,
+          };
+        });
+        if (firebaseUser && updatedForSync) {
+          void syncUserProfileToFirestore(firebaseUser, updatedForSync).catch(() => {});
+        }
+        if (questsInitializedRef.current) {
+          if (res.newlyCompleted.length === 1) {
+            notify(
+              `Objectif validé : « ${res.newlyCompleted[0].title} » (+${res.awardedGold} 🪙) !`
+            );
+          } else {
+            notify(
+              `${res.newlyCompleted.length} objectifs validés (+${res.awardedGold} 🪙) !`
+            );
+          }
+        }
+      }
+    }
+    questsInitializedRef.current = true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    state.profile.nickname,
+    state.profile.gamesPlayed,
+    state.history.length,
+    state.variants.length,
+    engagementState.daily.completedDates.length,
+  ]);
+
+  useEffect(() => {
+    const currentCoins = Math.max(0, Math.trunc(state.profile.goldCoins || 0));
+    const prevCoins = lastKnownGoldCoinsRef.current;
+    lastKnownGoldCoinsRef.current = currentCoins;
+
+    if (!state.profile.nickname) return;
+    if (suppressNextGoldCelebrationRef.current) {
+      suppressNextGoldCelebrationRef.current = false;
+      return;
+    }
+
+    if (currentCoins > prevCoins) {
+      const unlocked = getNewlyUnlockedGoldRewards(
+        prevCoins,
+        currentCoins,
+        state.profile.gold1000Choice
+      );
+      if (unlocked.length > 0) {
+        setPendingGoldRewards((prev) => {
+          const existingIds = new Set(prev.map((x) => x.id));
+          const fresh = unlocked.filter((x) => !existingIds.has(x.id));
+          return fresh.length > 0 ? [...prev, ...fresh] : prev;
+        });
+      }
+    }
+  }, [state.profile.goldCoins, state.profile.nickname, state.profile.gold1000Choice]);
 
   useEffect(() => {
     scrollToPageTop();
@@ -609,7 +747,14 @@ export default function App() {
                   (prev.profile.lastStreakDate || '') >= (remote.lastStreakDate || '')
                     ? prev.profile.lastStreakDate
                     : remote.lastStreakDate,
-                goldCoins: Math.max(prev.profile.goldCoins || 0, remote.goldCoins || 0),
+                goldCoins: (() => {
+                  const localCoins = prev.profile.goldCoins || 0;
+                  const remoteCoins = remote.goldCoins || 0;
+                  if (remoteCoins > localCoins) {
+                    suppressNextGoldCelebrationRef.current = true;
+                  }
+                  return Math.max(localCoins, remoteCoins);
+                })(),
                 goldEffectIds:
                   prev.profile.goldEffectIds || remote.goldEffectIds
                     ? Array.from(
@@ -899,6 +1044,26 @@ export default function App() {
       setScreen('play');
       notify(`Code d’invitation détecté : ${cleanCode}`);
     }
+    const goTarget = params.get('go');
+    if (goTarget === 'create') {
+      setScreen('create');
+    } else if (goTarget === 'quick' || goTarget === 'daily' || goTarget === 'chaos') {
+      setPlayInitialRubric(goTarget === 'quick' ? 'classic' : goTarget);
+      setPlayInitialMode('ai');
+      setPlayInitialCompetitive(goTarget === 'quick');
+      setQuickLaunchIntent({ action: goTarget, nonce: Date.now() });
+      setScreen('play');
+    }
+    if (goTarget) {
+      try {
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete('go');
+        window.history.replaceState({}, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
+      } catch {
+        // ignore history errors
+      }
+    }
+
     const sharedId = params.get('variant');
     if (sharedId) {
       const localMatch = state.variants.find((v) => v.id === sharedId);
@@ -926,7 +1091,7 @@ export default function App() {
           }
         });
       }
-    } else if (!sharedRoom && !sharedFriend && state.profile.nickname) {
+    } else if (!sharedRoom && !sharedFriend && !goTarget && state.profile.nickname) {
       const pendingOnline = loadActiveOnlineSession();
       if (pendingOnline && pendingOnline.userId === state.profile.id) {
         if (pendingOnline.variantId) {
@@ -1703,16 +1868,28 @@ export default function App() {
     navigateToScreen('play');
   };
 
-  const handleFinishGame = (record: GameRecord, updatedEol?: number) => {
+  const handleFinishGame = (
+    record: GameRecord,
+    updatedEol?: number,
+    extraGoldBonus?: number
+  ) => {
     const isCountedRanked =
       (record.mode === 'ai' || record.mode === 'online' || record.mode === 'local') &&
       record.competitive !== false;
+    const bonusGold =
+      typeof extraGoldBonus === 'number' && extraGoldBonus > 0 ? Math.trunc(extraGoldBonus) : 0;
 
     let unlockedTier: BotChallengeTier | null = null;
     let syncedNextProfile: Profile | null = null;
 
     setState((prev) => {
       let nextProfile: Profile = evaluateDailyStreak({ ...prev.profile }).nextProfile;
+      if (bonusGold > 0) {
+        nextProfile = {
+          ...nextProfile,
+          goldCoins: Math.max(0, Math.trunc(nextProfile.goldCoins || 0)) + bonusGold,
+        };
+      }
       if (isCountedRanked) {
         nextProfile.gamesPlayed += 1;
         if (record.result === 'win') nextProfile.wins += 1;
@@ -1798,7 +1975,7 @@ export default function App() {
         if (record.variantId) {
           void incrementVariantGamesInFirestore(firebaseUser, record.variantId).catch(() => {});
         }
-        if (isCountedRanked || unlockedTier !== null) {
+        if (isCountedRanked || unlockedTier !== null || bonusGold > 0) {
           const nextProfileForSync: Profile = syncedNextProfile || {
             ...state.profile,
             gamesPlayed: isCountedRanked ? state.profile.gamesPlayed + 1 : state.profile.gamesPlayed,
@@ -2166,10 +2343,16 @@ export default function App() {
             profile={state.profile}
             variantsCount={allPlayableVariants.length}
             recentVariants={allPlayableVariants}
+            engagementState={engagementState}
             onNavigate={navigateToScreen}
             onOpenChallenges={(tab = 'streak') => setChallengeModalTab(tab)}
+            onQuickWidgetAction={triggerQuickWidgetAction}
+            onToggleHomeWidget={handleToggleHomeWidget}
+            onQuestAction={handleQuestAction}
+            onToggleQuestsCard={handleToggleQuestsCard}
             onPlayVariant={(v) => {
               setSelectedPlayVariantId(v.id);
+              setPlayInitialRubric('classic');
               setPlayInitialMode('ai');
               setPlayInitialCompetitive(true);
               navigateToScreen('play');
@@ -2284,6 +2467,10 @@ export default function App() {
             selectedVariantId={selectedPlayVariantId}
             initialMode={playInitialMode}
             initialCompetitive={playInitialCompetitive}
+            initialRubric={playInitialRubric}
+            quickLaunchIntent={quickLaunchIntent}
+            engagementState={engagementState}
+            onUpdateEngagement={setEngagementState}
             initialJoinRoomCode={initialJoinRoomCode}
             autoMatchedRoom={matchedOnlineRoom}
             profile={state.profile}
@@ -2480,6 +2667,9 @@ export default function App() {
             firebaseUser={firebaseUser}
             cloudConnecting={cloudConnecting}
             cloudAuthError={cloudAuthError}
+            showHomeWidget={engagementState.showHomeWidget}
+            onToggleHomeWidget={handleToggleHomeWidget}
+            openGoldNonce={openSettingsGoldNonce}
             onOpenTutorial={() => {
               navigateToScreen('home');
               setShowTutorial(true);
@@ -2545,12 +2735,17 @@ export default function App() {
             }
             onResetAllData={() => {
               const fresh = createBlankState();
+              const freshEng = createDefaultEngagementState();
+              saveEngagementState(freshEng);
+              setEngagementState(freshEng);
               try {
                 localStorage.removeItem(TUTORIAL_SEEN_KEY);
               } catch {
                 // ignore
               }
               clearSessionNav();
+              suppressNextGoldCelebrationRef.current = true;
+              setPendingGoldRewards([]);
               setState(fresh);
               setVariantDraft(createEmptyDraftVariant(fresh.profile));
               navigateToScreen('home');
@@ -2784,6 +2979,17 @@ export default function App() {
           onFinish={() => setPreviewBattleIntro(null)}
         />
       )}
+
+      <GoldRewardModal
+        rewards={pendingGoldRewards}
+        totalGoldCoins={Math.max(0, Math.trunc(state.profile.goldCoins || 0))}
+        onOpenSettings={() => {
+          setPendingGoldRewards([]);
+          setOpenSettingsGoldNonce((n) => n + 1);
+          navigateToScreen('settings');
+        }}
+        onClose={() => setPendingGoldRewards([])}
+      />
 
       {toastMsg && (
         <div

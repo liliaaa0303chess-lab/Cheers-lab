@@ -23,37 +23,71 @@ const TUTORIAL_STEPS: TutorialStep[] = [
     body: (
       <div className="space-y-1.5">
         <p className="text-sm text-slate-100 font-medium leading-snug">
-          Bienvenue sur Chess Lab ! Inventez vos propres variantes d’échecs, affrontez l’IA ou de vrais joueurs et suivez votre ÉOL.
+          Inventez vos propres variantes d’échecs, affrontez l’ordi ou de vrais joueurs et suivez votre classement ÉOL.
         </p>
         <p className="text-xs text-slate-400 leading-snug">
-          Visite rapide des nouveautés et des boutons essentiels.
+          Petit tour des nouveautés (Mode Express, Défi du jour, Tour du Chaos, objectifs) et des boutons essentiels.
         </p>
       </div>
     ),
   },
   {
-    targets: ['home-quick-grid'],
+    targets: ['home-play', 'home-quests'],
     scrollMode: 'frame',
     dock: 'bottom',
-    title: 'Les 5 accès principaux',
+    title: 'Raccourcis du jour & Premiers objectifs',
     body: (
-      <ul className="space-y-1 text-[11px] sm:text-xs text-slate-300 leading-snug">
-        <li>
-          <strong className="text-sky-300">Créer</strong> : inventer vos plateaux, pièces et règles.
-        </li>
-        <li>
-          <strong className="text-white">Découvrir</strong> : essayer les variantes publiques des joueurs.
-        </li>
-        <li>
-          <strong className="text-white">Jouer</strong> : lancer une partie contre l’IA (jusqu’à 20 niveaux), en ligne ou en local.
-        </li>
-        <li>
-          <strong className="text-white">Historique</strong> : revoir vos coups, profils adverses et scores ÉOL.
-        </li>
-        <li>
-          <strong className="text-white">Bibliothèque</strong> : gérer variantes, plateaux, pièces et amis.
-        </li>
-      </ul>
+      <div className="space-y-1.5 text-xs text-slate-200 leading-relaxed">
+        <p>
+          Les <strong className="text-sky-300">Raccourcis du jour</strong> lancent en un geste une{' '}
+          <strong className="text-white">Partie éclair</strong>, le{' '}
+          <strong className="text-amber-300">Défi du jour</strong> (une variante inédite chaque matin, +5 🪙) ou le{' '}
+          <strong className="text-emerald-300">Tour du Chaos</strong> (3 manches à la suite, +10 🪙).
+        </p>
+        <p className="text-[11px] text-slate-300">
+          Juste en dessous, <strong className="text-white">Premiers objectifs</strong> vous donne 4 étapes courtes pour prendre vos repères et gagner vos premières pièces d’or.
+        </p>
+      </div>
+    ),
+  },
+  {
+    targets: ['home-create', 'nav-create', 'bottom-create'],
+    scrollMode: 'frame',
+    dock: 'bottom',
+    title: 'Créer : Mode Express ou Éditeur complet',
+    body: (
+      <div className="space-y-1.5 text-xs text-slate-200 leading-relaxed">
+        <p>
+          Le <strong className="text-sky-300">Mode Express (3 étapes)</strong> vous laisse choisir un nom, une base (Classique, 6×6, Losange 45°, Colline du Roi), 1 ou 2 règles et tester les coups en direct.
+        </p>
+        <p className="text-[11px] text-slate-300">
+          Besoin de plus ? Passez à l’<strong className="text-white">Éditeur complet</strong> pour placer vos pièces une par une, créer des pièces maison et écrire vos règles (le moteur comprend même les diagonales inclinées à 45° !).
+        </p>
+      </div>
+    ),
+  },
+  {
+    targets: ['home-discover', 'nav-play', 'bottom-play'],
+    scrollMode: 'frame',
+    dock: 'bottom',
+    title: 'Jouer (3 rubriques) & Découvrir',
+    body: (
+      <div className="space-y-1.5 text-xs leading-relaxed">
+        <p className="text-slate-200">
+          Dans <strong className="text-white">Jouer</strong>, retrouvez trois onglets :{' '}
+          <strong className="text-white">Partie libre & Amis</strong> (IA jusqu’à 20 niveaux, en ligne, face à face ou Analyse),{' '}
+          <strong className="text-amber-300">Défi du jour</strong> et{' '}
+          <strong className="text-emerald-300">Tour du Chaos</strong>.
+        </p>
+        <p className="text-[11px] text-slate-300">
+          Dans <strong className="text-white">Découvrir</strong>, essayez les créations des autres joueurs et tentez les défis secrets des bots (8, 16 puis 20 bots battus).
+        </p>
+        <div className="rounded-lg bg-sky-500/10 border border-sky-400/25 px-2.5 py-1.5 text-[11px] text-slate-200">
+          Avant chaque partie libre, choisissez entre{' '}
+          <strong className="text-amber-300">Compétitif (avec ÉOL)</strong> et{' '}
+          <strong className="text-emerald-300">Amical (sans ÉOL)</strong>.
+        </div>
+      </div>
     ),
   },
   {
@@ -93,38 +127,19 @@ const TUTORIAL_STEPS: TutorialStep[] = [
     ),
   },
   {
-    targets: ['home-settings', 'home-eol-profile', 'nav-settings'],
+    targets: ['home-eol-profile', 'nav-settings'],
     scrollMode: 'top',
     dock: 'bottom',
-    title: 'Carte de combat, ÉOL & Paramètres',
+    title: 'Carte de combat, ÉOL, Séries & Pièces d’or',
     body: (
       <div className="space-y-1.5 text-xs text-slate-200 leading-relaxed">
         <p>
           Personnalisez votre <strong className="text-sky-300">Carte de combat</strong> (affichée en plein écran face à l’adversaire avant chaque partie) et vos thèmes dans <strong className="text-white">Paramètres</strong>.
         </p>
         <p className="text-[11px] text-slate-300">
-          L’<strong className="text-sky-300">ÉOL</strong> mesure votre capacité à vous adapter aux variantes (départ à 400 ÉOL).
+          L’<strong className="text-sky-300">ÉOL</strong> mesure votre adaptation aux variantes (départ à 400), et vos{' '}
+          <strong className="text-amber-300">pièces d’or</strong> + <strong className="text-white">séries quotidiennes</strong> débloquent au fil des parties de nouvelles pièces, plateaux et effets.
         </p>
-      </div>
-    ),
-  },
-  {
-    targets: ['home-play', 'home-discover'],
-    scrollMode: 'frame',
-    dock: 'bottom',
-    title: 'Jouer & Découvrir',
-    body: (
-      <div className="space-y-1.5 text-xs leading-relaxed">
-        <p className="text-slate-200">
-          <strong className="text-white">Jouez à vos variantes ou à celles de la communauté</strong> contre l’<strong className="text-white">IA</strong>,{' '}
-          <strong className="text-white">en ligne</strong>, en <strong className="text-white">face à face</strong> ou en mode{' '}
-          <strong className="text-white">Analyse</strong>.
-        </p>
-        <div className="rounded-lg bg-sky-500/10 border border-sky-400/25 px-2.5 py-1.5 text-slate-200">
-          Avant de lancer, choisissez librement entre{' '}
-          <strong className="text-amber-300">Compétitif (avec ÉOL)</strong> et{' '}
-          <strong className="text-emerald-300">Amical (sans ÉOL)</strong>.
-        </div>
       </div>
     ),
   },

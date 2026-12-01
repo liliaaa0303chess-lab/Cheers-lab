@@ -54,6 +54,36 @@ export default defineConfig(() => {
               purpose: 'maskable',
             },
           ],
+          shortcuts: [
+            {
+              name: 'Partie éclair',
+              short_name: 'Rapide',
+              description: 'Lancer tout de suite une partie contre un bot de votre niveau',
+              url: '/?go=quick',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+            {
+              name: 'Défi du jour',
+              short_name: 'Défi',
+              description: 'Jouer la variante du jour et gagner des pièces d’or',
+              url: '/?go=daily',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+            {
+              name: 'Tour du Chaos',
+              short_name: 'Chaos',
+              description: 'Enchaîner 3 variantes en mode survie',
+              url: '/?go=chaos',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+            {
+              name: 'Créer une variante',
+              short_name: 'Créer',
+              description: 'Ouvrir directement l’éditeur de variante',
+              url: '/?go=create',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+          ],
         },
         workbox: {
           cleanupOutdatedCaches: true,

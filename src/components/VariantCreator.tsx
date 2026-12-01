@@ -12,6 +12,8 @@ import {
   Info,
   Grid3x3,
   LayoutGrid,
+  SlidersHorizontal,
+  Zap,
 } from 'lucide-react';
 import {
   applyMove,
@@ -53,6 +55,7 @@ import { BoardEditor } from './BoardEditor';
 import { ChessBoard } from './ChessBoard';
 import { ChessPieceArtwork } from './ChessPieceArtwork';
 import { CollapsibleSection } from './CollapsibleSection';
+import { ExpressVariantBuilder } from './ExpressVariantBuilder';
 import { validateFamilyFriendlyText } from '../utils/moderation';
 import { safeUuid } from '../utils/safeId';
 
@@ -121,6 +124,9 @@ export const VariantCreator: React.FC<VariantCreatorProps> = ({
   onTestVariantPlay,
   onNotify,
 }) => {
+  const [creatorMode, setCreatorMode] = useState<'express' | 'full'>(() =>
+    draft.id ? 'full' : 'express'
+  );
   const [setupSide, setSetupSide] = useState<PlayerSide>('white');
   const [selectedTrayPiece, setSelectedTrayPiece] = useState<string>('builtin:P');
   const [capAttacker, setCapAttacker] = useState<PieceTargetFilter>('builtin:B');
@@ -540,10 +546,38 @@ export const VariantCreator: React.FC<VariantCreatorProps> = ({
             {draft.id ? `Modifier : ${draft.name}` : 'Créer une variante'}
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400">
-            Mode simple guidé : configurez le plateau, les pièces, les règles et la position de départ.
+            {creatorMode === 'express'
+              ? 'Mode Express : un nom, une base, une ou deux touches perso et vous pouvez tester.'
+              : 'Éditeur complet : façonnez chaque case, vos propres pièces et vos règles avancées.'}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] p-1">
+            <button
+              type="button"
+              onClick={() => setCreatorMode('express')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors min-h-[36px] ${
+                creatorMode === 'express'
+                  ? 'bg-sky-500 text-slate-950'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-sky-400'
+              }`}
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span>Express</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCreatorMode('full')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors min-h-[36px] ${
+                creatorMode === 'full'
+                  ? 'bg-sky-500 text-slate-950'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-sky-400'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Éditeur complet</span>
+            </button>
+          </div>
           <button
             type="button"
             onClick={() => onChangeDraft(createEmptyDraftVariant(profile))}
@@ -552,25 +586,41 @@ export const VariantCreator: React.FC<VariantCreatorProps> = ({
             <RotateCcw className="w-4 h-4" />
             <span>Réinitialiser</span>
           </button>
-          <button
-            type="button"
-            onClick={handleTestPlay}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 text-sm font-medium min-h-[44px]"
-          >
-            <Play className="w-4 h-4" />
-            <span>Tester la variante</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleSave}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm min-h-[44px]"
-          >
-            <Save className="w-4 h-4" />
-            <span>Enregistrer</span>
-          </button>
+          {creatorMode === 'full' && (
+            <>
+              <button
+                type="button"
+                onClick={handleTestPlay}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 text-sm font-medium min-h-[44px]"
+              >
+                <Play className="w-4 h-4" />
+                <span>Tester la variante</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleSave}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm min-h-[44px]"
+              >
+                <Save className="w-4 h-4" />
+                <span>Enregistrer</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
 
+      {creatorMode === 'express' ? (
+        <ExpressVariantBuilder
+          draft={draft}
+          pieces={pieces}
+          settings={settings}
+          onChangeDraft={onChangeDraft}
+          onTestPlay={handleTestPlay}
+          onSave={handleSave}
+          onSwitchToFull={() => setCreatorMode('full')}
+        />
+      ) : (
+      <>
       <div className="space-y-3">
       {/* 1. Informations générales & visibilité */}
       <CollapsibleSection
@@ -1578,6 +1628,8 @@ export const VariantCreator: React.FC<VariantCreatorProps> = ({
           <span>Enregistrer la variante</span>
         </button>
       </div>
+      </>
+      )}
     </div>
   );
 };

@@ -2254,3 +2254,91 @@ export function resolveEquippedTitle(profile: Profile): string | undefined {
   }
   return unlocked[0];
 }
+
+export interface NewlyUnlockedGoldRewardItem {
+  id: string;
+  tier: 'small' | 'big' | 'title';
+  coinsRequired: number;
+  categoryLabel: string;
+  label: string;
+  description: string;
+}
+
+const SMALL_GOLD_CATEGORY_LABELS: Record<GoldEffectCategory, string> = {
+  visual: 'Effet de plateau',
+  sound: 'Effet sonore',
+  victory: 'Effet de victoire',
+  emblem: 'Emblème',
+  battle_card: 'Carte de combat',
+  piece: 'Pièce & finition',
+  design: 'Design',
+  variant: 'Variante',
+};
+
+const BIG_GOLD_CATEGORY_LABELS: Record<BigGoldCategory, string> = {
+  piece: 'Pièce mythique',
+  variant: 'Variante spéciale',
+  board: 'Plateau prestige',
+  battle_card: 'Carte de combat',
+  design: 'Design prestige',
+  sound_pack: 'Pack audio',
+  prestige: 'Bonus spécial',
+};
+
+export function getNewlyUnlockedGoldRewards(
+  prevCoins: number,
+  nextCoins: number,
+  gold1000Choice?: string
+): NewlyUnlockedGoldRewardItem[] {
+  const prev = Math.max(0, Math.trunc(prevCoins || 0));
+  const next = Math.max(0, Math.trunc(nextCoins || 0));
+  if (next <= prev) return [];
+
+  const unlocked: NewlyUnlockedGoldRewardItem[] = [];
+
+  for (const eff of GOLD_EFFECT_MILESTONES) {
+    if (eff.coinsRequired > prev && eff.coinsRequired <= next) {
+      unlocked.push({
+        id: eff.id,
+        tier: 'small',
+        coinsRequired: eff.coinsRequired,
+        categoryLabel: SMALL_GOLD_CATEGORY_LABELS[eff.category] || 'Récompense',
+        label: eff.label,
+        description: eff.description,
+      });
+    }
+  }
+
+  for (const big of BIG_GOLD_REWARDS) {
+    if (big.coinsRequired > prev && big.coinsRequired <= next) {
+      unlocked.push({
+        id: big.id,
+        tier: 'big',
+        coinsRequired: big.coinsRequired,
+        categoryLabel: BIG_GOLD_CATEGORY_LABELS[big.category] || 'Grande récompense',
+        label: big.label,
+        description: big.description,
+      });
+    }
+  }
+
+  const prevTier = Math.floor(prev / 1000);
+  const nextTier = Math.floor(next / 1000);
+  if (nextTier > prevTier) {
+    const startTier = Math.max(prevTier + 1, nextTier - 19);
+    for (let tier = startTier; tier <= nextTier; tier++) {
+      const title = getTitleForThousandTier(tier, gold1000Choice);
+      unlocked.push({
+        id: `gold_title_${tier}`,
+        tier: 'title',
+        coinsRequired: tier * 1000,
+        categoryLabel: 'Titre honorifique',
+        label: `Titre « ${title} »`,
+        description: 'Nouveau titre débloqué pour votre carte de combat et votre profil.',
+      });
+    }
+  }
+
+  return unlocked.sort((a, b) => a.coinsRequired - b.coinsRequired);
+}
+

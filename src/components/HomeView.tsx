@@ -1,18 +1,19 @@
 import React from 'react';
-import {
-  Compass,
-  Hammer,
-  History,
-  Library,
-  Play,
-  Settings,
-  User,
-} from 'lucide-react';
+import { Compass, Hammer, Play, User } from 'lucide-react';
 import { getPlayerLevel } from '../engine/eol';
 import type { Profile, Variant } from '../types/chess';
 import { getStreakRank } from '../utils/streaks';
 import { ChessPieceArtwork } from './ChessPieceArtwork';
 import { CollapsibleSection } from './CollapsibleSection';
+import { DiscoveryQuestsCard } from './DiscoveryQuestsCard';
+import { QuickPlayWidget } from './QuickPlayWidget';
+import {
+  buildDailyChallenge,
+  getLocalDateKey,
+  isDailyChallengeDone,
+  type DiscoveryQuestMeta,
+  type EngagementState,
+} from '../utils/dailyAndChaos';
 
 export type ScreenId =
   | 'home'
@@ -28,8 +29,13 @@ interface HomeViewProps {
   profile: Profile;
   variantsCount: number;
   recentVariants: Variant[];
+  engagementState?: EngagementState;
   onNavigate: (screen: ScreenId) => void;
   onPlayVariant: (variant: Variant) => void;
+  onQuickWidgetAction?: (action: 'quick' | 'daily' | 'chaos') => void;
+  onToggleHomeWidget?: (visible: boolean) => void;
+  onQuestAction?: (target: DiscoveryQuestMeta['targetAction']) => void;
+  onToggleQuestsCard?: (visible: boolean) => void;
   onOpenChallenges?: (tab?: 'streak' | 'bots') => void;
 }
 
@@ -37,63 +43,28 @@ export const HomeView: React.FC<HomeViewProps> = ({
   profile,
   variantsCount,
   recentVariants,
+  engagementState,
   onNavigate,
   onPlayVariant,
+  onQuickWidgetAction,
+  onToggleHomeWidget,
+  onQuestAction,
+  onToggleQuestsCard,
   onOpenChallenges,
 }) => {
   const { level, title } = getPlayerLevel(profile.eol, profile.gamesPlayed);
+  const todayKey = getLocalDateKey();
+  const dailySpec = buildDailyChallenge(todayKey, profile.eol);
+  const dailyDoneToday = engagementState
+    ? isDailyChallengeDone(engagementState, todayKey)
+    : false;
   const winRate =
     profile.gamesPlayed > 0
       ? Math.round((profile.wins / profile.gamesPlayed) * 100)
       : 0;
   const streak = Math.max(1, profile.loginStreak || 1);
   const { current: streakRank } = getStreakRank(streak);
-
-  const sections: {
-    id: ScreenId;
-    title: string;
-    subtitle: string;
-    icon: React.ReactNode;
-    primary?: boolean;
-  }[] = [
-    {
-      id: 'create',
-      title: 'Créer une variante',
-      subtitle: 'Plateau, pièces personnalisées, pouvoirs et règles de victoire',
-      icon: <Hammer className="w-5 h-5" />,
-      primary: true,
-    },
-    {
-      id: 'discover',
-      title: 'Découvrir une variante',
-      subtitle: 'Variantes publiques, tirage aléatoire et matchmaking ÉOL',
-      icon: <Compass className="w-5 h-5" />,
-    },
-    {
-      id: 'play',
-      title: 'Jouer avec sa variante',
-      subtitle: 'Contre un humain, une IA (20 niveaux), en ligne ou analyse libre',
-      icon: <Play className="w-5 h-5" />,
-    },
-    {
-      id: 'history',
-      title: 'Historique',
-      subtitle: 'Parties jouées, détail des calculs ÉOL et notes attribuées',
-      icon: <History className="w-5 h-5" />,
-    },
-    {
-      id: 'library',
-      title: 'Bibliothèque',
-      subtitle: 'Variantes créées ou dérivées, plateaux, pièces et amis',
-      icon: <Library className="w-5 h-5" />,
-    },
-    {
-      id: 'settings',
-      title: 'Profil & Paramètres',
-      subtitle: 'Thème, carte de combat, pièces d’or, Cloud et tutoriel',
-      icon: <Settings className="w-5 h-5" />,
-    },
-  ];
+  const goldCoins = Math.max(0, Math.trunc(profile.goldCoins || 0));
 
   return (
     <div className="space-y-4 sm:space-y-6">
@@ -102,13 +73,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4">
           <div className="space-y-1">
             <p className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400">
-              Atelier de création & d’adaptation aux variantes
+              Ici, les échecs suivent vos règles
             </p>
             <h1 className="text-xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
-              Bienvenue{profile.nickname ? `, ${profile.nickname}` : ' sur Chess Lab'}
+              Salut{profile.nickname ? `, ${profile.nickname}` : ' — prêt pour une partie ?'}
             </h1>
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 max-w-xl line-clamp-2 sm:line-clamp-none">
-              Inventez vos propres échecs en mode simple, testez vos pièces sur votre plateau réel, affrontez Stockfish ou des joueurs en ligne et progressez au classement ÉOL.
+              Bricolez votre plateau, testez vos pièces sur le vrai terrain, puis lancez une partie contre l’ordi ou un ami.
             </p>
           </div>
 
@@ -204,86 +175,122 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         </div>
 
-        {/* Métriques de profil en chiffres tabulaires */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 mt-4 sm:mt-5 pt-3.5 sm:pt-5 border-t border-slate-200 dark:border-slate-800">
-          <div data-tutorial="home-eol-metric" className="rounded-lg p-1 -m-1">
-            <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">Classement ÉOL</div>
-            <div className="text-lg sm:text-xl font-bold font-mono-num text-slate-900 dark:text-slate-50 mt-0.5">
-              {profile.eol}
-            </div>
-          </div>
-          <div>
-            <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">Parties jouées</div>
-            <div className="text-lg sm:text-xl font-bold font-mono-num text-slate-900 dark:text-slate-50 mt-0.5">
-              {profile.gamesPlayed}
-            </div>
-          </div>
-          <div>
-            <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">Taux de victoire</div>
-            <div className="text-lg sm:text-xl font-bold font-mono-num text-slate-900 dark:text-slate-50 mt-0.5">
-              {winRate}%
-            </div>
-          </div>
-          <div>
-            <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">Variantes locales</div>
-            <div className="text-lg sm:text-xl font-bold font-mono-num text-slate-900 dark:text-slate-50 mt-0.5">
-              {variantsCount}
-            </div>
-          </div>
+        {/* Résumé léger en une ligne */}
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 mt-4 pt-3.5 border-t border-slate-200 dark:border-slate-800 text-xs sm:text-sm text-slate-600 dark:text-slate-300">
+          <span
+            data-tutorial="home-eol-metric"
+            className="font-semibold font-mono-num text-slate-900 dark:text-slate-100"
+          >
+            {profile.eol} ÉOL
+          </span>
+          <button
+            type="button"
+            data-tutorial="home-history"
+            onClick={() => onNavigate('history')}
+            className="inline-flex items-center gap-1.5 font-mono-num hover:text-sky-400 transition-colors underline decoration-slate-400/40 underline-offset-4"
+            title="Voir l’historique de vos parties"
+          >
+            <span>
+              {profile.gamesPlayed} partie{profile.gamesPlayed > 1 ? 's' : ''}
+              {profile.gamesPlayed > 0 ? ` · ${winRate}% victoires` : ''}
+            </span>
+            <span className="text-sky-400 font-sans text-xs font-medium">Historique →</span>
+          </button>
+          <span className="font-mono-num text-amber-500 dark:text-amber-300 font-medium">
+            🪙 {goldCoins} or
+          </span>
+          <span className="text-slate-500 dark:text-slate-400 font-mono-num">
+            {variantsCount} variante{variantsCount > 1 ? 's' : ''} prête{variantsCount > 1 ? 's' : ''}
+          </span>
         </div>
       </section>
 
-      {/* Accès rapide (toujours ouvert) */}
-      <CollapsibleSection
-        title="Accès rapide"
-        subtitle="Créer, découvrir, jouer, historique, bibliothèque et paramètres"
-        badge="6 rubriques"
-        icon={<Compass className="w-4 h-4 text-sky-400" />}
-        lockedOpen
-      >
-        <div
-          data-tutorial="home-quick-grid"
-          className="grid grid-cols-2 gap-2 sm:gap-3 rounded-xl"
-        >
-          {sections.map((sec) => (
+      {/* Raccourcis du jour */}
+      {engagementState && onQuickWidgetAction && (
+        engagementState.showHomeWidget ? (
+          <div data-tutorial="home-play">
+            <QuickPlayWidget
+              engagement={engagementState}
+              dailySpec={dailySpec}
+              doneToday={dailyDoneToday}
+              quickVariant={recentVariants[0]}
+              onLaunchQuickPlay={() => onQuickWidgetAction('quick')}
+              onLaunchDaily={() => onQuickWidgetAction('daily')}
+              onLaunchChaos={() => onQuickWidgetAction('chaos')}
+              onHideWidget={() => onToggleHomeWidget?.(false)}
+            />
+          </div>
+        ) : (
+          <div data-tutorial="home-play" className="flex justify-end">
             <button
-              key={sec.id}
               type="button"
-              data-tutorial={`home-${sec.id}`}
-              onClick={() => onNavigate(sec.id)}
-              className={`group flex items-center sm:items-start gap-2.5 sm:gap-4 p-2.5 sm:p-4 rounded-xl border text-left transition-colors duration-150 min-h-[52px] ${
-                sec.primary
-                  ? 'col-span-2 border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/15 dark:bg-sky-500/10'
-                  : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0f151f] hover:border-slate-300 dark:hover:border-slate-700'
-              }`}
+              onClick={() => onToggleHomeWidget?.(true)}
+              className="text-xs text-slate-500 hover:text-sky-400 transition-colors"
             >
-              <span
-                className={`w-8 h-8 sm:w-10 sm:h-10 rounded-lg flex items-center justify-center shrink-0 ${
-                  sec.primary
-                    ? 'bg-sky-500 text-slate-950'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
-                }`}
-              >
-                {sec.icon}
-              </span>
-              <div className="min-w-0">
-                <div className="font-semibold text-[13px] sm:text-base text-slate-900 dark:text-slate-100 leading-tight">
-                  {sec.title}
-                </div>
-                <p className="text-[11px] sm:text-sm text-slate-600 dark:text-slate-400 mt-0.5 leading-snug truncate sm:whitespace-normal sm:line-clamp-2">
-                  {sec.subtitle}
-                </p>
-              </div>
+              Afficher le widget « Raccourcis du jour »
             </button>
-          ))}
-        </div>
-      </CollapsibleSection>
+          </div>
+        )
+      )}
+
+      {/* Premiers objectifs (courts et atteignables) */}
+      {engagementState && !engagementState.hideQuestsCard && onQuestAction && (
+        <DiscoveryQuestsCard
+          engagement={engagementState}
+          onQuestAction={onQuestAction}
+          onHideCard={() => onToggleQuestsCard?.(false)}
+        />
+      )}
+
+      {/* Deux accès rapides complémentaires à la barre du haut : Créer & Découvrir */}
+      <div
+        data-tutorial="home-quick-grid"
+        className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+      >
+        <button
+          type="button"
+          data-tutorial="home-create"
+          onClick={() => onNavigate('create')}
+          className="flex items-center gap-3.5 p-4 rounded-2xl border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/15 text-left transition-colors min-h-[68px]"
+        >
+          <span className="w-10 h-10 rounded-xl bg-sky-500 text-slate-950 flex items-center justify-center shrink-0">
+            <Hammer className="w-5 h-5" />
+          </span>
+          <div className="min-w-0">
+            <div className="font-semibold text-sm sm:text-base text-slate-900 dark:text-slate-100">
+              Créer une variante
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 leading-snug">
+              Mode Express en 3 étapes pour aller vite, ou éditeur complet.
+            </p>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          data-tutorial="home-discover"
+          onClick={() => onNavigate('discover')}
+          className="flex items-center gap-3.5 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] hover:border-sky-400/60 text-left transition-colors min-h-[68px]"
+        >
+          <span className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center shrink-0">
+            <Compass className="w-5 h-5" />
+          </span>
+          <div className="min-w-0">
+            <div className="font-semibold text-sm sm:text-base text-slate-900 dark:text-slate-100">
+              Découvrir des variantes
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 leading-snug">
+              Testez les idées d’autres joueurs contre un bot ou en ligne.
+            </p>
+          </div>
+        </button>
+      </div>
 
       {/* Variantes prêtes à jouer (toujours ouvert) */}
       {recentVariants.length > 0 && (
         <CollapsibleSection
-          title="Lancer rapidement une partie"
-          subtitle="Vos variantes prêtes à jouer en un clic"
+          title="Prêtes à jouer tout de suite"
+          subtitle="Trois variantes pour démarrer une partie en un clic"
           badge={`${Math.min(3, recentVariants.length)}`}
           icon={<Play className="w-4 h-4 text-emerald-400" />}
           lockedOpen
@@ -316,6 +323,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
             ))}
           </div>
         </CollapsibleSection>
+      )}
+
+      {engagementState?.hideQuestsCard && onToggleQuestsCard && (
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={() => onToggleQuestsCard(true)}
+            className="text-xs text-slate-500 hover:text-sky-400 transition-colors"
+          >
+            Réafficher « Premiers objectifs »
+          </button>
+        </div>
       )}
     </div>
   );

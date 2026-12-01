@@ -80,6 +80,9 @@ interface SettingsViewProps {
   onResetAllData: () => void;
   onOpenTutorial: () => void;
   onTestBattleIntro?: () => void;
+  showHomeWidget?: boolean;
+  onToggleHomeWidget?: (visible: boolean) => void;
+  openGoldNonce?: number;
   onNotify: (msg: string) => void;
 }
 
@@ -131,6 +134,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onResetAllData,
   onOpenTutorial,
   onTestBattleIntro,
+  showHomeWidget = true,
+  onToggleHomeWidget,
+  openGoldNonce = 0,
   onNotify,
 }) => {
   const [nickname, setNickname] = useState(profile.nickname);
@@ -153,6 +159,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const unlockedEmblems = getUnlockedEmblemSymbols(goldCoins);
   const unlockedTitles = getUnlockedTitlesForProfile(profile);
   const nextTitleInfo = getNextThousandTitleInfo(goldCoins);
+  const nextSmallMilestone = GOLD_EFFECT_MILESTONES.find((m) => goldCoins < m.coinsRequired);
+  const nextBigMilestone = BIG_GOLD_REWARDS.find((r) => goldCoins < r.coinsRequired);
   const unlockedStreakRanks = getUnlockedRankSymbols(
     Math.max(1, profile.bestLoginStreak || profile.loginStreak || 1)
   );
@@ -177,6 +185,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   useEffect(() => {
     loadLeaderboard();
   }, [firebaseUser, loadLeaderboard]);
+
+  useEffect(() => {
+    if (openGoldNonce > 0) {
+      setOpenSections((prev) => ({ ...prev, gold: true }));
+    }
+  }, [openGoldNonce]);
 
   const { level, title, nextThreshold } = getPlayerLevel(profile.eol, profile.gamesPlayed);
 
@@ -656,6 +670,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </span>
                 </label>
 
+                {onToggleHomeWidget && (
+                  <label className="flex items-center gap-2 text-sm cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={showHomeWidget}
+                      onChange={(e) => onToggleHomeWidget(e.target.checked)}
+                      className="accent-sky-500"
+                    />
+                    <span>
+                      Afficher le widget « Raccourcis du jour » sur l’écran d’accueil
+                    </span>
+                  </label>
+                )}
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1 items-center">
                   <div className="grid grid-cols-4 w-36 aspect-square rounded-lg overflow-hidden border-2 border-slate-600">
                     {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => {
@@ -1018,8 +1046,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   Pièces d’or
                 </div>
                 <div className="text-xs text-slate-500 dark:text-slate-400 truncate font-mono-num">
-                  {goldCoins} Pièce{goldCoins > 1 ? 's' : ''} d’or · {unlockedEffects.length} effet
-                  {unlockedEffects.length > 1 ? 's' : ''} débloqué{unlockedEffects.length > 1 ? 's' : ''}
+                  {goldCoins} 🪙 · {unlockedEffects.length} récompense{unlockedEffects.length > 1 ? 's' : ''}
+                  {nextSmallMilestone ? ` · prochain palier à ${nextSmallMilestone.coinsRequired} 🪙` : ''}
                 </div>
               </div>
             </div>
@@ -1034,38 +1062,49 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="px-5 pb-5 pt-4 border-t border-slate-200 dark:border-slate-800 space-y-4">
               <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 flex items-center justify-between gap-3">
                 <div>
-                  <div className="text-xs text-amber-200/80">Votre solde</div>
+                  <div className="text-xs text-amber-200/80">Votre cagnotte</div>
                   <div className="text-xl font-black font-mono-num text-amber-300">
                     🪙 {goldCoins} Pièce{goldCoins > 1 ? 's' : ''} d’or
                   </div>
                 </div>
-                <span className="text-xs text-slate-300 text-right max-w-[220px]">
-                  Les pièces d’or s’accumulent à l’infini. Personnalisez ici vos effets et récompenses.
+                <span className="text-xs text-slate-300 text-right max-w-[240px]">
+                  {nextSmallMilestone
+                    ? `Encore ${nextSmallMilestone.coinsRequired - goldCoins} 🪙 avant « ${nextSmallMilestone.label} ».`
+                    : 'Vos pièces d’or débloquent des effets, pièces et thèmes au fil des parties.'}
                 </span>
               </div>
 
               <div className="grid grid-cols-3 gap-2 text-center">
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0f151f] p-2.5">
-                  <div className="text-[11px] text-slate-400">Petites (×10)</div>
+                  <div className="text-[11px] text-slate-400">Paliers ×10</div>
                   <div className="text-sm font-bold font-mono-num text-emerald-400">
-                    {unlockedEffects.length} / {GOLD_EFFECT_MILESTONES.length}
+                    {unlockedEffects.length} débloqué{unlockedEffects.length > 1 ? 's' : ''}
+                  </div>
+                  <div className="text-[10px] text-slate-500 font-mono-num mt-0.5">
+                    {nextSmallMilestone ? `prochain à ${nextSmallMilestone.coinsRequired} 🪙` : 'palier max atteint'}
                   </div>
                 </div>
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0f151f] p-2.5">
-                  <div className="text-[11px] text-slate-400">Grosses (×100)</div>
+                  <div className="text-[11px] text-slate-400">Paliers ×100</div>
                   <div className="text-sm font-bold font-mono-num text-sky-400">
-                    {unlockedBigRewards.length} / {BIG_GOLD_REWARDS.length}
+                    {unlockedBigRewards.length} débloqué{unlockedBigRewards.length > 1 ? 's' : ''}
+                  </div>
+                  <div className="text-[10px] text-slate-500 font-mono-num mt-0.5">
+                    {nextBigMilestone ? `prochain à ${nextBigMilestone.coinsRequired} 🪙` : 'palier max atteint'}
                   </div>
                 </div>
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0f151f] p-2.5">
-                  <div className="text-[11px] text-slate-400">Titres (×1 000)</div>
+                  <div className="text-[11px] text-slate-400">Titres ×1 000</div>
                   <div className="text-sm font-bold font-mono-num text-amber-300">
-                    {unlockedTitles.length} (∞)
+                    {unlockedTitles.length} obtenu{unlockedTitles.length > 1 ? 's' : ''}
+                  </div>
+                  <div className="text-[10px] text-slate-500 font-mono-num mt-0.5">
+                    prochain à {nextTitleInfo.threshold.toLocaleString('fr-FR')} 🪙
                   </div>
                 </div>
               </div>
 
-              {/* 1. Petites récompenses : tous les 10 jusqu'à 1 000 */}
+              {/* 1. Petites récompenses : tous les 10 */}
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
                 <button
                   type="button"
@@ -1074,10 +1113,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 >
                   <div>
                     <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                      Petites récompenses — Tous les 10 (10 → 1 000 🪙)
+                      Petits paliers (tous les 10 🪙)
                     </div>
                     <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                      {unlockedEffects.length} / 100 débloquées (cartes de combat, pièces, variantes, design, sons, victoire)
+                      {unlockedEffects.length} débloquée{unlockedEffects.length > 1 ? 's' : ''} — cartes, pièces, styles et sons
                     </div>
                   </div>
                   <ChevronDown
@@ -1281,10 +1320,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 >
                   <div>
                     <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                      Grosses récompenses — Tous les 100 (100 → 10 000 🪙)
+                      Grands paliers (tous les 100 🪙)
                     </div>
                     <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                      {unlockedBigRewards.length} / 100 débloquées (pièces mythiques, variantes, cartes, design, plateaux, audio)
+                      {unlockedBigRewards.length} débloquée{unlockedBigRewards.length > 1 ? 's' : ''} — pièces mythiques, plateaux et variantes
                     </div>
                   </div>
                   <ChevronDown

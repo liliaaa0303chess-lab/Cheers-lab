@@ -21,13 +21,31 @@ import {
   getBotChallengeProgress,
   mergeBotChallenges,
 } from '../src/utils/botChallenge';
-import { getStarterVariants } from '../src/utils/defaultVariants';
+import { STARTER_PIECES, getStarterVariants } from '../src/utils/defaultVariants';
 import {
   getBattleCardGoldDecorations,
+  getNewlyUnlockedGoldRewards,
   getNextThousandTitleInfo,
   getUnlockedBigGoldRewards,
   getUnlockedGoldEffects,
 } from '../src/utils/goldRewards';
+import {
+  CHAOS_FINAL_REWARD_GOLD,
+  CHAOS_STAGE2_REWARD_GOLD,
+  DAILY_REWARD_GOLD,
+  advanceChaosRun,
+  buildDailyChallenge,
+  completeDailyChallenge,
+  createDefaultEngagementState,
+  evaluateDiscoveryQuests,
+  recordVariantMatchOutcome,
+  startNewChaosRun,
+} from '../src/utils/dailyAndChaos';
+import {
+  applyExpressBaseToDraft,
+  getActiveExpressTwists,
+  toggleExpressTwistOnDraft,
+} from '../src/utils/expressVariant';
 
 function makeTestProfile(overrides: Partial<Profile> = {}): Profile {
   return {
@@ -255,6 +273,240 @@ async function run() {
     assert.ok(typeof decos.badgeSymbol === 'string' && decos.badgeSymbol.length > 0);
     assert.equal(decos.shimmer, true);
     assert.ok(getStarterVariants().length >= 4);
+
+    const unlocked10 = getNewlyUnlockedGoldRewards(8, 12);
+    assert.equal(unlocked10.length, 1);
+    assert.equal(unlocked10[0].coinsRequired, 10);
+    assert.ok(unlocked10[0].label.length > 0);
+
+    const unlocked1000 = getNewlyUnlockedGoldRewards(995, 1005);
+    assert.ok(unlocked1000.some((item) => item.tier === 'title' && item.coinsRequired === 1000));
+    assert.ok(unlocked1000.some((item) => item.tier === 'small' && item.coinsRequired === 1000));
+    assert.ok(unlocked1000.some((item) => item.tier === 'big' && item.coinsRequired === 1000));
+    assert.equal(getNewlyUnlockedGoldRewards(50, 50).length, 0);
+  }
+
+  // -------------------------------------------------------------------------
+  // 6. Daily Challenge, Chaos Run & Variant Records
+  // -------------------------------------------------------------------------
+  {
+    // Determinism & playable state across multiple dates (covers all 6 templates)
+    const sampleDates = [
+      '2026-12-01',
+      '2026-12-02',
+      '2026-12-03',
+      '2026-12-04',
+      '2026-12-05',
+      '2026-12-06',
+      '2026-12-07',
+      '2026-12-08',
+    ];
+    for (const d of sampleDates) {
+      const a = buildDailyChallenge(d, 700);
+      const b = buildDailyChallenge(d, 700);
+      assert.equal(a.title, b.title, `Daily challenge for ${d} must be deterministic`);
+      const gs = createInitialGameState(a.variant, a.variant.customPieceDefs || []);
+      const moves = getAllLegalMovesForSide(gs, 'white', true);
+      assert.ok(moves.length > 0, `Daily variant "${a.title}" must have legal opening moves`);
+    }
+
+    // Daily streak & idempotent reward
+    let eng = createDefaultEngagementState();
+    const d1 = completeDailyChallenge(eng, '2026-12-01');
+    assert.equal(d1.awardedGold, DAILY_REWARD_GOLD);
+    assert.equal(d1.nextState.daily.streak, 1);
+
+    const d1Repeat = completeDailyChallenge(d1.nextState, '2026-12-01');
+    assert.equal(d1Repeat.awardedGold, 0);
+    assert.equal(d1Repeat.alreadyDone, true);
+
+    const d2 = completeDailyChallenge(d1Repeat.nextState, '2026-12-02');
+    assert.equal(d2.nextState.daily.streak, 2);
+
+    // Chaos survival run (3 stages -> gold bonuses & reset on loss)
+    const starters = getStarterVariants();
+    eng = startNewChaosRun(d2.nextState, starters, 42);
+    assert.equal(eng.chaos.active, true);
+    assert.equal(eng.chaos.variantIds.length, 3);
+
+    const s1 = advanceChaosRun(eng, true);
+    assert.equal(s1.awardedGold, 0);
+    assert.equal(s1.nextState.chaos.stage, 1);
+
+    const s2 = advanceChaosRun(s1.nextState, true);
+    assert.equal(s2.awardedGold, CHAOS_STAGE2_REWARD_GOLD);
+    assert.equal(s2.nextState.chaos.stage, 2);
+
+    const s3 = advanceChaosRun(s2.nextState, true);
+    assert.equal(s3.awardedGold, CHAOS_FINAL_REWARD_GOLD);
+    assert.equal(s3.clearedFullRun, true);
+    assert.equal(s3.nextState.chaos.fullRunsCleared, 1);
+    assert.equal(s3.nextState.chaos.active, false);
+
+    // Loss resets active run
+    const run2 = startNewChaosRun(s3.nextState, starters, 99);
+    const lost = advanceChaosRun(run2, false);
+    assert.equal(lost.endedByLoss, true);
+    assert.equal(lost.nextState.chaos.active, false);
+
+    // Variant records
+    let recState = recordVariantMatchOutcome(lost.nextState, 'var_classic', {
+      result: 'win',
+      movesCount: 24,
+      aiLevel: 6,
+    });
+    recState = recordVariantMatchOutcome(recState, 'var_classic', {
+      result: 'win',
+      movesCount: 18,
+      aiLevel: 9,
+    });
+    const rec = recState.variantRecords['var_classic'];
+    assert.equal(rec.wins, 2);
+    assert.equal(rec.bestStreak, 2);
+    assert.equal(rec.highestBotLevel, 9);
+    assert.equal(rec.fastestWinMoves, 18);
+  }
+
+  // -------------------------------------------------------------------------
+  // 7. Discovery Mini-Quests & Express Variant Builder
+  // -------------------------------------------------------------------------
+  {
+    const starters = getStarterVariants();
+    let qState = createDefaultEngagementState();
+    const emptyRes = evaluateDiscoveryQuests(
+      qState,
+      {
+        playerId: 'test_user',
+        playerNickname: 'Testeur',
+        gamesPlayed: 0,
+        history: [],
+        variants: starters,
+        dailyCompletedDates: [],
+      },
+      { persist: false }
+    );
+    assert.equal(emptyRes.changed, false);
+    assert.equal(emptyRes.awardedGold, 0);
+
+    const step1 = evaluateDiscoveryQuests(
+      qState,
+      {
+        playerId: 'test_user',
+        playerNickname: 'Testeur',
+        gamesPlayed: 1,
+        history: [
+          {
+            id: 'g1',
+            type: 'Partie contre IA',
+            mode: 'ai',
+            variantId: 'var_classic_8x8',
+            variantName: 'Échecs Classiques',
+            opponentName: 'Bot 3',
+            result: 'win',
+            date: new Date().toISOString(),
+          },
+        ],
+        variants: starters,
+        dailyCompletedDates: [],
+      },
+      { persist: false }
+    );
+    assert.equal(step1.changed, true);
+    assert.equal(step1.awardedGold, 3);
+    assert.equal(step1.newlyCompleted[0].id, 'first_game');
+
+    // Re-evaluating same state must not double-pay gold
+    const step1Repeat = evaluateDiscoveryQuests(
+      step1.nextState,
+      {
+        playerId: 'test_user',
+        playerNickname: 'Testeur',
+        gamesPlayed: 1,
+        history: [
+          {
+            id: 'g1',
+            type: 'Partie contre IA',
+            mode: 'ai',
+            variantId: 'var_classic_8x8',
+            variantName: 'Échecs Classiques',
+            opponentName: 'Bot 3',
+            result: 'win',
+            date: new Date().toISOString(),
+          },
+        ],
+        variants: starters,
+        dailyCompletedDates: [],
+      },
+      { persist: false }
+    );
+    assert.equal(step1Repeat.changed, false);
+    assert.equal(step1Repeat.awardedGold, 0);
+
+    // Completing create_variant, daily_win, and community_play pays remaining 12 gold once
+    const stepAll = evaluateDiscoveryQuests(
+      step1.nextState,
+      {
+        playerId: 'test_user',
+        playerNickname: 'Testeur',
+        gamesPlayed: 2,
+        history: [
+          {
+            id: 'g_comm',
+            type: 'Partie contre IA',
+            mode: 'ai',
+            variantId: 'var_chaos_chess',
+            variantName: 'Échecs du Chaos',
+            creatorName: 'Architecte_X',
+            opponentName: 'Bot 4',
+            result: 'win',
+            date: new Date().toISOString(),
+          },
+          {
+            id: 'cr_1',
+            type: 'Variante créée',
+            variantId: 'var_custom_1',
+            variantName: 'Ma variante',
+            opponentName: 'Création',
+            result: 'saved',
+            date: new Date().toISOString(),
+          },
+        ],
+        variants: starters,
+        dailyCompletedDates: ['2026-12-01'],
+      },
+      { persist: false }
+    );
+    assert.equal(stepAll.newlyCompleted.length, 3);
+    assert.equal(stepAll.awardedGold, 12);
+    assert.equal(stepAll.nextState.quests.community_play, true);
+
+    // Express Variant Builder bases & twists
+    const baseDraft: Variant = {
+      ...starters[0],
+      id: '',
+      name: 'Mon Express',
+      pieces: [],
+      customPieceDefs: [],
+    };
+    const miniDraft = applyExpressBaseToDraft(baseDraft, 'mini6');
+    assert.equal(miniDraft.board.rows, 6);
+    assert.equal(miniDraft.board.cols, 6);
+
+    const twisted = toggleExpressTwistOnDraft(
+      toggleExpressTwistOnDraft(
+        toggleExpressTwistOnDraft(miniDraft, 'rot45', STARTER_PIECES),
+        'kingHill',
+        STARTER_PIECES
+      ),
+      'customPieces',
+      STARTER_PIECES
+    );
+    const flags = getActiveExpressTwists(twisted);
+    assert.equal(flags.rot45, true);
+    assert.equal(flags.kingHill, true);
+    assert.equal(flags.customPieces, true);
+    const expressGs = createInitialGameState(twisted, STARTER_PIECES);
+    assert.ok(getAllLegalMovesForSide(expressGs, 'white', true).length > 0);
   }
 
   console.log('All Chess Lab engine & progression tests passed!');
