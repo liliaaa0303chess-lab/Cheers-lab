@@ -40,7 +40,6 @@ import {
   getPromotionChoicesForState,
   getSpecialPowerMoves,
   isKingPiece,
-  isStandardChessCompatible,
   SIDE_LABELS,
   type GameState,
   type LegalMove,
@@ -115,6 +114,7 @@ import {
   advanceChaosRun,
   buildDailyChallenge,
   completeDailyChallenge,
+  getActiveChaosWinStreakDays,
   getChaosStageMeta,
   getLocalDateKey,
   isDailyChallengeDone,
@@ -123,6 +123,14 @@ import {
   startNewChaosRun,
   type EngagementState,
 } from '../utils/dailyAndChaos';
+import {
+  applyUndoGoldMultiplier,
+  canUseUndo,
+  formatUndoButtonText,
+  getUndoPolicy,
+  isBotChallengeValidWithUndos,
+  isUndoPenaltyActive,
+} from '../utils/undoPolicy';
 
 interface WaitingPlayerInfo {
   userId: string;
@@ -313,6 +321,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
   const [undoMovesLenStack, setUndoMovesLenStack] = useState<number[]>(
     () => restoredLocalGame?.undoMovesLenStack || []
   );
+  const [undosUsed, setUndosUsed] = useState<number>(() => restoredLocalGame?.undosUsed || 0);
   const [recordedMoves, setRecordedMoves] = useState<ReplayMove[]>(
     () => restoredLocalGame?.recordedMoves || []
   );
@@ -523,6 +532,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
           recordedMoves,
           undoStack,
           undoMovesLenStack,
+          undosUsed,
           clocks,
           isFullscreen,
           savedAt: Date.now(),
@@ -541,6 +551,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     mode,
     gameState,
     recordedMoves.length,
+    undosUsed,
     isFullscreen,
     activeChallengeCtx,
     activeRubric,
@@ -667,6 +678,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
       setGameState(fresh);
       setUndoStack([]);
       setUndoMovesLenStack([]);
+      setUndosUsed(0);
       setRecordedMoves([]);
       setSelectedSquare(null);
       setSelectedDropPieceId(null);
@@ -789,6 +801,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     setGameState(fresh);
     setUndoStack([]);
     setUndoMovesLenStack([]);
+    setUndosUsed(0);
     setRecordedMoves([]);
     setSelectedSquare(null);
     setLastEolBreakdown(null);
@@ -860,7 +873,8 @@ export const GamePlay: React.FC<GamePlayProps> = ({
       setEngagement(nextEng);
     }
     const stageIdx = Math.max(0, Math.min(2, nextEng.chaos.stage));
-    const stageMeta = getChaosStageMeta(stageIdx, recommendedAiLevel);
+    const activeChaosStreak = getActiveChaosWinStreakDays(nextEng.chaos);
+    const stageMeta = getChaosStageMeta(stageIdx, recommendedAiLevel, activeChaosStreak);
     const vId = nextEng.chaos.variantIds[stageIdx];
     const targetVar = variants.find((v) => v.id === vId) || variants[0];
     if (!targetVar) return;
@@ -1110,6 +1124,12 @@ export const GamePlay: React.FC<GamePlayProps> = ({
 
     const oppStats = resolveOppStats();
     const ctx = activeChallengeCtxRef.current;
+    const endUndoPolicy = getUndoPolicy({
+      mode,
+      activeCompetitive,
+      challengeKind: ctx.kind,
+    });
+    const undoHalved = isUndoPenaltyActive(undosUsed, endUndoPolicy);
 
     let nextEng = recordVariantMatchOutcome(engagementRef.current, gameState.variant.id, {
       result,
@@ -1125,9 +1145,9 @@ export const GamePlay: React.FC<GamePlayProps> = ({
         bonusGold = res.awardedGold;
         if (res.awardedGold > 0) {
           setChallengeOutcomeNote(
-            `Défi du jour validé ! +${res.awardedGold} pièces d’or ajoutées.`
+            `Défi du jour validé ! +${res.awardedGold} éclats d’or ajoutés.`
           );
-          onNotify(`Défi du jour réussi ! +${res.awardedGold} pièces d’or.`);
+          onNotify(`Défi du jour réussi ! +${res.awardedGold} éclats d’or.`);
         } else {
           setChallengeOutcomeNote('Défi du jour remporté à nouveau !');
         }
@@ -1137,24 +1157,34 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     } else if (ctx.kind === 'chaos') {
       const res = advanceChaosRun(nextEng, result === 'win');
       nextEng = res.nextState;
-      bonusGold = res.awardedGold;
+      bonusGold = applyUndoGoldMultiplier(res.awardedGold, undosUsed, endUndoPolicy);
+      const reducedNote =
+        undoHalved && res.awardedGold > 0 ? ' (÷2 suite à la 2e annulation)' : '';
       if (res.clearedFullRun) {
         setChaosNextStageReady(false);
+        const streakLabel =
+          res.winStreakDays > 0
+            ? ` · Série : ${res.winStreakDays} jour${res.winStreakDays > 1 ? 's' : ''}`
+            : '';
         setChallengeOutcomeNote(
-          `Tour du Chaos terminé (3/3) ! +${res.awardedGold} pièces d’or.`
+          `Tour du Chaos terminé (3/3) ! +${bonusGold} éclats d’or${reducedNote}${streakLabel}.`
         );
-        onNotify(`Tour du Chaos terminé ! +${res.awardedGold} pièces d’or.`);
+        onNotify(`Tour du Chaos terminé ! +${bonusGold} éclats d’or${reducedNote}${streakLabel}.`);
       } else if (res.endedByLoss) {
         setChaosNextStageReady(false);
         setChallengeOutcomeNote('Série stoppée sur cette manche — relancez un tirage quand vous voulez.');
       } else {
         setChaosNextStageReady(true);
         setChallengeOutcomeNote(
-          res.awardedGold > 0
-            ? `Manche ${res.clearedStageNumber}/3 gagnée (+${res.awardedGold} or) ! En route pour la finale.`
+          bonusGold > 0
+            ? `Manche ${res.clearedStageNumber}/3 gagnée (+${bonusGold} éclats d’or${reducedNote}) ! En route pour la finale.`
             : `Manche ${res.clearedStageNumber}/3 gagnée ! Prêt pour la suivante.`
         );
       }
+    } else if (mode === 'ai' && result === 'win' && !isBotChallengeValidWithUndos(undosUsed)) {
+      setChallengeOutcomeNote(
+        'Défi sans faute des bots non validé sur cette partie (2+ annulations utilisées).'
+      );
     }
     setEngagement(nextEng);
 
@@ -1174,6 +1204,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
         isOpponentCreator: oppStats.isCreator,
         movesCount: gameState.moveHistory.length,
         modeMultiplier,
+        rewardMultiplier: undoHalved ? 0.5 : 1,
       });
       setLastEolBreakdown(breakdown);
 
@@ -1204,6 +1235,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
         result,
         reason: gameState.endReason || undefined,
         movesCount: gameState.moveHistory.length,
+        undosUsed,
         replayMoves: recordedMoves,
         date: new Date().toISOString(),
         eolBreakdown: breakdown,
@@ -1242,6 +1274,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
         result,
         reason: gameState.endReason || undefined,
         movesCount: gameState.moveHistory.length,
+        undosUsed,
         replayMoves: recordedMoves,
         date: new Date().toISOString(),
         userRating: userRatings[gameState.variant.id],
@@ -1782,20 +1815,30 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     };
   }, [onlineWs, customPieces, profile.id, profile.nickname, profile.eol, settings.sound, settings.volume]);
 
+  const wsConnectingPromiseRef = useRef<Promise<WebSocket> | null>(null);
+
   const openWsConnection = (): Promise<WebSocket> => {
-    return new Promise((resolve, reject) => {
-      if (onlineWsRef.current && onlineWsRef.current.readyState === WebSocket.OPEN) {
-        resolve(onlineWsRef.current);
-        return;
-      }
+    if (onlineWsRef.current && onlineWsRef.current.readyState === WebSocket.OPEN) {
+      return Promise.resolve(onlineWsRef.current);
+    }
+    if (wsConnectingPromiseRef.current) {
+      return wsConnectingPromiseRef.current;
+    }
+    const pending = new Promise<WebSocket>((resolve, reject) => {
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
       ws.onopen = () => {
+        wsConnectingPromiseRef.current = null;
         setOnlineWs(ws);
         resolve(ws);
       };
-      ws.onerror = () => reject(new Error('Connexion temps réel impossible'));
+      ws.onerror = () => {
+        wsConnectingPromiseRef.current = null;
+        reject(new Error('Connexion temps réel impossible'));
+      };
     });
+    wsConnectingPromiseRef.current = pending;
+    return pending;
   };
 
   // Auto-reconnect to saved online game if user returns within 5 minutes (reload or app switch)
@@ -2144,16 +2187,47 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     executePlayerMove(matched);
   }, [phase, mode, gameState, queuedPremove, myHumanControlSide, aiThinking, pendingPromotion]);
 
+  const undoPolicy = getUndoPolicy({
+    mode,
+    activeCompetitive,
+    challengeKind: activeChallengeCtx.kind,
+  });
+
   const canUndo =
     (mode === 'ai' || mode === 'local') &&
     phase === 'playing' &&
     Boolean(gameState && !gameState.winner) &&
+    canUseUndo(undosUsed, undoPolicy) &&
     (mode === 'local'
       ? undoStack.length > 0
       : undoStack.some((s) => getCurrentTurnSide(s) === myPlayerSide));
 
+  const notifyAfterUndo = (nextUndos: number) => {
+    if (undoPolicy.unlimited) {
+      if (mode === 'ai' && nextUndos === 2) {
+        onNotify('Coup annulé (Amical illimité · défi sans faute des bots désactivé sur cette partie).');
+      } else {
+        onNotify('Dernier coup annulé.');
+      }
+      return;
+    }
+    if (nextUndos === 1) {
+      if (undoPolicy.maxUndos <= 1) {
+        onNotify('Dernier coup annulé (1re annulation gratuite utilisée — quota atteint sur ce défi).');
+      } else {
+        onNotify('Dernier coup annulé (1re annulation gratuite · une 2e divisera les gains par 2).');
+      }
+      return;
+    }
+    onNotify('Dernier coup annulé (2e annulation : gains divisés par 2 et défi de bot non validé).');
+  };
+
   const handleUndo = () => {
     if (mode === 'online' || mode === 'analysis' || !gameState || gameState.winner) return;
+    if (!canUseUndo(undosUsed, undoPolicy)) {
+      onNotify('Limite d’annulations atteinte sur cette partie à enjeu.');
+      return;
+    }
     if (undoStack.length === 0) return;
     setPendingPromotion(null);
     setSelectedDropPieceId(null);
@@ -2163,12 +2237,14 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     if (mode === 'local') {
       const target = undoStack[undoStack.length - 1];
       const len = undoMovesLenStack[undoMovesLenStack.length - 1] ?? Math.max(0, recordedMoves.length - 1);
+      const nextUndos = undosUsed + 1;
+      setUndosUsed(nextUndos);
       setUndoStack((prev) => prev.slice(0, -1));
       setUndoMovesLenStack((prev) => prev.slice(0, -1));
       setRecordedMoves((prev) => prev.slice(0, len));
       setGameState(target);
       setSelectedSquare(null);
-      onNotify('Dernier coup annulé.');
+      notifyAfterUndo(nextUndos);
       return;
     }
 
@@ -2182,13 +2258,15 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     if (targetIdx === -1) return;
     const restored = undoStack[targetIdx];
     const targetMovesLen = undoMovesLenStack[targetIdx] ?? 0;
+    const nextUndos = undosUsed + 1;
+    setUndosUsed(nextUndos);
     setAiThinking(false);
     setUndoStack(undoStack.slice(0, targetIdx));
     setUndoMovesLenStack(undoMovesLenStack.slice(0, targetIdx));
     setRecordedMoves((prev) => prev.slice(0, targetMovesLen));
     setGameState(restored);
     setSelectedSquare(null);
-    onNotify('Votre dernier coup a été annulé.');
+    notifyAfterUndo(nextUndos);
   };
 
   const tryCommitPlayerMove = (matched: LegalMove, currentTurn: PlayerSide) => {
@@ -2895,6 +2973,9 @@ export const GamePlay: React.FC<GamePlayProps> = ({
                   lastEolBreakdown.modeMultiplier < 1 && (
                     <span className="text-slate-400"> · ×0.50 (IA / Local)</span>
                   )}
+                {lastEolBreakdown.undoPenaltyApplied && (
+                  <span className="text-amber-300"> · ÷2 (2e annulation)</span>
+                )}
               </span>
             ) : (
               <span className="text-amber-300">{lastEolBreakdown.reasonIfUncounted}</span>
@@ -3831,10 +3912,15 @@ export const GamePlay: React.FC<GamePlayProps> = ({
                   type="button"
                   onClick={handleUndo}
                   disabled={!canUndo}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-700 bg-[#0d131d] text-xs min-h-[36px] disabled:opacity-40 whitespace-nowrap"
+                  title={undoPolicy.label}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs min-h-[36px] disabled:opacity-40 whitespace-nowrap ${
+                    !undoPolicy.unlimited && undosUsed >= undoPolicy.penaltyStartsAfter && canUndo
+                      ? 'border-amber-500/60 bg-amber-500/10 text-amber-300'
+                      : 'border-slate-700 bg-[#0d131d]'
+                  }`}
                 >
                   <Undo2 className="w-3.5 h-3.5 text-sky-400" />
-                  <span>Annuler</span>
+                  <span>{formatUndoButtonText(undosUsed, undoPolicy)}</span>
                 </button>
               )}
               <button
@@ -4353,10 +4439,15 @@ export const GamePlay: React.FC<GamePlayProps> = ({
                     type="button"
                     onClick={handleUndo}
                     disabled={!canUndo}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-sm min-h-[44px] disabled:opacity-40 whitespace-nowrap"
+                    title={undoPolicy.label}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-sm min-h-[44px] disabled:opacity-40 whitespace-nowrap ${
+                      !undoPolicy.unlimited && undosUsed >= undoPolicy.penaltyStartsAfter && canUndo
+                        ? 'border-amber-500/60 bg-amber-500/10 text-amber-500 dark:text-amber-300'
+                        : 'border-slate-300 dark:border-slate-700'
+                    }`}
                   >
                     <Undo2 className="w-4 h-4 text-sky-400" />
-                    <span>Annuler</span>
+                    <span>{formatUndoButtonText(undosUsed, undoPolicy)}</span>
                   </button>
                 )}
 
@@ -4466,6 +4557,8 @@ export const GamePlay: React.FC<GamePlayProps> = ({
                             ` · Créateur ×${lastEolBreakdown.creatorMultiplier.toFixed(2)}`}
                           {lastEolBreakdown.discoveryLossProtectionApplied &&
                             ' · Protection découverte −20 %'}
+                          {lastEolBreakdown.undoPenaltyApplied &&
+                            ' · 2e annulation (−50 % gains)'}
                         </div>
                       </>
                     ) : (

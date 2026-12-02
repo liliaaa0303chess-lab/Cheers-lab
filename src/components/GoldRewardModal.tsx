@@ -1,6 +1,7 @@
 import React from 'react';
-import { Coins, Settings, Sparkles, X } from 'lucide-react';
+import { Settings, Sparkles, X } from 'lucide-react';
 import type { NewlyUnlockedGoldRewardItem } from '../utils/goldRewards';
+import { GoldShardIcon } from './GoldShardIcon';
 
 interface GoldRewardModalProps {
   rewards: NewlyUnlockedGoldRewardItem[];
@@ -24,16 +25,19 @@ export const GoldRewardModal: React.FC<GoldRewardModalProps> = ({
       aria-modal="true"
       aria-labelledby="gold-reward-title"
     >
-      <div className="w-full max-w-md rounded-2xl border border-amber-400/50 bg-[#121923] text-slate-100 p-5 sm:p-6 shadow-2xl space-y-4">
+      <div className="w-full max-w-md rounded-2xl border border-amber-400/50 bg-[#121923] text-slate-100 p-5 sm:p-6 shadow-[0_20px_60px_rgba(245,158,11,0.18)] space-y-4">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-xl bg-amber-400/15 border border-amber-400/40 flex items-center justify-center shrink-0">
-              <Coins className="w-5 h-5 text-amber-300" />
+            <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-amber-400/25 via-amber-500/15 to-yellow-500/10 border border-amber-300/45 flex items-center justify-center shrink-0">
+              <GoldShardIcon className="w-6 h-6" />
             </div>
             <div className="min-w-0">
               <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300 font-mono-num">
                 <Sparkles className="w-3.5 h-3.5" />
-                <span>Palier atteint · {totalGoldCoins} 🪙</span>
+                <span className="inline-flex items-center gap-1">
+                  Palier atteint · {totalGoldCoins.toLocaleString('fr-FR')}
+                  <GoldShardIcon className="w-3.5 h-3.5" />
+                </span>
               </div>
               <h2
                 id="gold-reward-title"
@@ -60,11 +64,14 @@ export const GoldRewardModal: React.FC<GoldRewardModalProps> = ({
           {rewards.map((item) => (
             <div
               key={item.id}
-              className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3.5 space-y-1"
+              className="rounded-xl border border-amber-400/35 bg-gradient-to-br from-amber-500/15 to-amber-500/5 p-3.5 space-y-1"
             >
               <div className="flex items-center justify-between gap-2 text-[11px] text-amber-300 font-semibold">
                 <span>{item.categoryLabel}</span>
-                <span className="font-mono-num">{item.coinsRequired.toLocaleString('fr-FR')} 🪙</span>
+                <span className="inline-flex items-center gap-1 font-mono-num">
+                  {item.coinsRequired.toLocaleString('fr-FR')}
+                  <GoldShardIcon className="w-3 h-3" />
+                </span>
               </div>
               <div className="text-sm font-bold text-white">
                 Vous avez gagné : « {item.label} »

@@ -165,6 +165,9 @@
         "wins": {
           "type": "integer"
         },
+        "goldCoins": {
+          "type": "integer"
+        },
         "isPublic": {
           "type": "boolean"
         },

@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Award, Coins, Crown, PartyPopper, Play, Sparkles, X } from 'lucide-react';
+import { Award, Crown, PartyPopper, Play, Sparkles, X } from 'lucide-react';
 import type { Profile } from '../types/chess';
 import {
   BOT_REBELLION_16_EXCUSES,
@@ -23,6 +23,7 @@ import {
   SECRET_SOVEREIGN_PIECE,
 } from '../utils/botChallenge';
 import { ChessPieceArtwork } from './ChessPieceArtwork';
+import { GoldShardIcon } from './GoldShardIcon';
 
 export type BotChallengeTier = '8bots' | '16bots' | '20respect';
 
@@ -52,11 +53,106 @@ export const BotRebellionModal: React.FC<BotRebellionModalProps> = ({
     initialTier === '20respect' ? 20 : initialTier === '16bots' ? 16 : 8
   );
 
+  const [showPieceRain, setShowPieceRain] = useState(false);
+  const [fadingPieceRain, setFadingPieceRain] = useState(false);
+  const rainElapsedRef = useRef(0);
+  const rainVisibleSinceRef = useRef<number | null>(null);
+
   useEffect(() => {
-    if (open) {
-      setTier(initialTier);
-      setSelectedBot(initialTier === '20respect' ? 20 : initialTier === '16bots' ? 16 : 8);
+    if (!open) {
+      setShowPieceRain(false);
+      setFadingPieceRain(false);
+      rainElapsedRef.current = 0;
+      rainVisibleSinceRef.current = null;
+      return;
     }
+
+    setTier(initialTier);
+    setSelectedBot(initialTier === '20respect' ? 20 : initialTier === '16bots' ? 16 : 8);
+    setShowPieceRain(true);
+    setFadingPieceRain(false);
+    rainElapsedRef.current = 0;
+    rainVisibleSinceRef.current = null;
+
+    let rafId: number | null = null;
+    let fadeTimer: ReturnType<typeof setTimeout> | null = null;
+    let stopTimer: ReturnType<typeof setTimeout> | null = null;
+    let cancelled = false;
+
+    const clearTimers = () => {
+      if (fadeTimer) {
+        clearTimeout(fadeTimer);
+        fadeTimer = null;
+      }
+      if (stopTimer) {
+        clearTimeout(stopTimer);
+        stopTimer = null;
+      }
+    };
+
+    const scheduleFromElapsed = () => {
+      clearTimers();
+      if (cancelled) return;
+      const elapsed = rainElapsedRef.current;
+      const remFade = Math.max(0, 4300 - elapsed);
+      const remStop = Math.max(0, 5000 - elapsed);
+      if (remFade === 0) {
+        setFadingPieceRain(true);
+      } else {
+        fadeTimer = setTimeout(() => {
+          if (!cancelled) setFadingPieceRain(true);
+        }, remFade);
+      }
+      if (remStop === 0) {
+        setShowPieceRain(false);
+      } else {
+        stopTimer = setTimeout(() => {
+          if (!cancelled) setShowPieceRain(false);
+        }, remStop);
+      }
+    };
+
+    const startClock = () => {
+      if (cancelled || rainVisibleSinceRef.current !== null) return;
+      rafId = requestAnimationFrame(() => {
+        if (cancelled) return;
+        if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+        rainVisibleSinceRef.current = performance.now();
+        scheduleFromElapsed();
+      });
+    };
+
+    const pauseClock = () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      if (rainVisibleSinceRef.current !== null) {
+        rainElapsedRef.current += Math.max(0, performance.now() - rainVisibleSinceRef.current);
+        rainVisibleSinceRef.current = null;
+      }
+      clearTimers();
+    };
+
+    const onVis = () => {
+      if (document.visibilityState === 'visible') startClock();
+      else pauseClock();
+    };
+
+    if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+      startClock();
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVis);
+    }
+
+    return () => {
+      cancelled = true;
+      pauseClock();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVis);
+      }
+    };
   }, [open, initialTier]);
 
   if (!open || typeof document === 'undefined') return null;
@@ -119,27 +215,33 @@ export const BotRebellionModal: React.FC<BotRebellionModalProps> = ({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4"
       onClick={onClose}
     >
-      {/* Pluie de pièces animées */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 overflow-hidden select-none"
-      >
-        {Array.from({ length: 18 }, (_, i) => {
-          const sym = confetti[i % confetti.length];
-          const left = `${(i * 19 + 5) % 94}%`;
-          const delay = `${(i % 6) * 0.25}s`;
-          const top = `${10 + ((i * 23) % 75)}%`;
-          return (
-            <span
-              key={i}
-              style={{ left, top, animationDelay: delay }}
-              className="absolute w-7 h-7 sm:w-8 sm:h-8 opacity-40 animate-bounce motion-reduce:animate-none"
-            >
-              <ChessPieceArtwork symbol={sym} side="gold" mode="board" />
-            </span>
-          );
-        })}
-      </div>
+      {/* Pluie de pièces animées (passe par-dessus tout, 5 s visibles max) */}
+      {showPieceRain &&
+        createPortal(
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none fixed inset-0 z-[9999] overflow-hidden select-none transition-opacity duration-700 ${
+              fadingPieceRain ? 'opacity-0' : 'opacity-100'
+            }`}
+          >
+            {Array.from({ length: 18 }, (_, i) => {
+              const sym = confetti[i % confetti.length];
+              const left = `${(i * 19 + 5) % 94}%`;
+              const delay = `${(i % 6) * 0.15}s`;
+              const top = `${10 + ((i * 23) % 75)}%`;
+              return (
+                <span
+                  key={i}
+                  style={{ left, top, animationDelay: delay }}
+                  className="absolute w-7 h-7 sm:w-8 sm:h-8 opacity-55 animate-bounce motion-reduce:animate-none"
+                >
+                  <ChessPieceArtwork symbol={sym} side="gold" mode="board" />
+                </span>
+              );
+            })}
+          </div>,
+          document.body
+        )}
 
       <div
         className={`relative w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl border ${
@@ -286,12 +388,12 @@ export const BotRebellionModal: React.FC<BotRebellionModalProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
             <div className="rounded-xl border border-amber-400/40 bg-[#121824] p-3 flex items-start gap-3">
-              <span className="w-10 h-10 rounded-xl bg-amber-400/20 border border-amber-400/40 flex items-center justify-center text-amber-300 shrink-0">
-                <Coins className="w-5 h-5" />
+              <span className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-400/25 to-amber-500/10 border border-amber-400/40 flex items-center justify-center shrink-0">
+                <GoldShardIcon className="w-5 h-5" />
               </span>
               <div className="min-w-0">
                 <div className="font-bold text-amber-300 font-mono-num">
-                  +{goldBonus.toLocaleString('fr-FR')} Pièces d’or
+                  +{goldBonus.toLocaleString('fr-FR')} Éclats d’or
                 </div>
                 <div className="text-[11px] text-slate-400 mt-0.5 leading-snug">
                   {isRespect

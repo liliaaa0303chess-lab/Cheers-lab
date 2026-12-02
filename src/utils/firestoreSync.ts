@@ -2,6 +2,7 @@ import type { User } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -43,6 +44,7 @@ export interface LeaderboardCard {
   eol: number;
   gamesPlayed: number;
   wins: number;
+  goldCoins?: number;
   isPublic: boolean;
 }
 
@@ -148,10 +150,10 @@ export async function syncUserProfileToFirestore(
   const avatarColor = normalizeHexColor(profile.avatarColor, '#7ebcff');
   const avatarSymbol = clampStr(profile.avatarSymbol || '♔', 8);
   const eol = Math.max(100, Math.min(5000, Number(profile.eol) || 400));
-  const gamesPlayed = Math.max(0, Math.trunc(profile.gamesPlayed || 0));
-  const wins = Math.max(0, Math.trunc(profile.wins || 0));
-  const draws = Math.max(0, Math.trunc(profile.draws || 0));
-  const losses = Math.max(0, Math.trunc(profile.losses || 0));
+  const gamesPlayed = Math.max(0, Math.min(1000000, Math.trunc(profile.gamesPlayed || 0)));
+  const wins = Math.max(0, Math.min(1000000, Math.trunc(profile.wins || 0)));
+  const draws = Math.max(0, Math.min(1000000, Math.trunc(profile.draws || 0)));
+  const losses = Math.max(0, Math.min(1000000, Math.trunc(profile.losses || 0)));
   const discoveredVariants = (profile.discoveredVariants || [])
     .slice(0, 500)
     .map((id) => sanitizeId(String(id), 'var'));
@@ -181,12 +183,15 @@ export async function syncUserProfileToFirestore(
   const botRespectUnlocked = Boolean(profile.botRespectUnlocked || botProg.is20Complete);
 
   const goldCoins = Math.max(0, Math.min(1000000, Math.trunc(profile.goldCoins || 0)));
-  const goldEffectIds = Array.isArray(profile.goldEffectIds)
-    ? Array.from(new Set(profile.goldEffectIds.map((id) => clampStr(String(id), 64)))).slice(0, 256)
-    : undefined;
   const disabledGoldEffects = Array.isArray(profile.disabledGoldEffects)
     ? Array.from(new Set(profile.disabledGoldEffects.map((id) => clampStr(String(id), 64)))).slice(0, 256)
-    : undefined;
+    : [];
+  const goldEffectIds =
+    !Array.isArray(profile.disabledGoldEffects) &&
+    Array.isArray(profile.goldEffectIds) &&
+    profile.goldEffectIds.length > 0
+      ? Array.from(new Set(profile.goldEffectIds.map((id) => clampStr(String(id), 64)))).slice(0, 256)
+      : undefined;
   const gold100Choice =
     profile.gold100Choice === 'board_piece' || profile.gold100Choice === 'signature_mate'
       ? profile.gold100Choice
@@ -205,7 +210,7 @@ export async function syncUserProfileToFirestore(
   const battleCardStyle = normalizeBattleCardStyle(profile.battleCardStyle);
   const showBattleIntro = profile.showBattleIntro !== false;
 
-  const userWritablePayload = {
+  const baseUserWritablePayload = {
     nickname,
     avatarColor,
     avatarSymbol,
@@ -223,8 +228,7 @@ export async function syncUserProfileToFirestore(
     botRebellion16Unlocked,
     botRespectUnlocked,
     goldCoins,
-    ...(goldEffectIds ? { goldEffectIds } : {}),
-    ...(disabledGoldEffects ? { disabledGoldEffects } : {}),
+    disabledGoldEffects,
     gold100Choice,
     gold1000Choice,
     customGoldTitle,
@@ -241,11 +245,15 @@ export async function syncUserProfileToFirestore(
     if (!snap.exists()) {
       await setDoc(userRef, {
         uid,
-        ...userWritablePayload,
+        ...baseUserWritablePayload,
+        ...(goldEffectIds ? { goldEffectIds } : {}),
         createdAt: serverTimestamp(),
       });
     } else {
-      await updateDoc(userRef, userWritablePayload);
+      await updateDoc(userRef, {
+        ...baseUserWritablePayload,
+        goldEffectIds: goldEffectIds ?? deleteField(),
+      });
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, userPath);
@@ -261,6 +269,7 @@ export async function syncUserProfileToFirestore(
       eol,
       gamesPlayed,
       wins,
+      goldCoins,
       isPublic: true,
       updatedAt: serverTimestamp(),
     });
@@ -322,9 +331,12 @@ export async function loadUserProfileFromFirestore(
       bestLoginStreak: typeof d.bestLoginStreak === 'number' ? d.bestLoginStreak : undefined,
       lastStreakDate: typeof d.lastStreakDate === 'string' ? d.lastStreakDate : undefined,
       goldCoins: typeof d.goldCoins === 'number' ? d.goldCoins : undefined,
-      goldEffectIds: Array.isArray(d.goldEffectIds)
-        ? (d.goldEffectIds as string[])
-        : undefined,
+      goldEffectIds:
+        !Array.isArray(d.disabledGoldEffects) &&
+        Array.isArray(d.goldEffectIds) &&
+        d.goldEffectIds.length > 0
+          ? (d.goldEffectIds as string[])
+          : undefined,
       disabledGoldEffects: Array.isArray(d.disabledGoldEffects)
         ? (d.disabledGoldEffects as string[])
         : undefined,
@@ -332,11 +344,19 @@ export async function loadUserProfileFromFirestore(
         d.gold100Choice === 'board_piece' || d.gold100Choice === 'signature_mate'
           ? d.gold100Choice
           : undefined,
-      gold1000Choice: typeof d.gold1000Choice === 'string' ? d.gold1000Choice : undefined,
+      gold1000Choice:
+        typeof d.gold1000Choice === 'string' && d.gold1000Choice.length > 0
+          ? d.gold1000Choice
+          : undefined,
       customGoldTitle: typeof d.customGoldTitle === 'string' ? d.customGoldTitle : undefined,
-      equippedTitle: typeof d.equippedTitle === 'string' ? d.equippedTitle : undefined,
+      equippedTitle:
+        typeof d.equippedTitle === 'string' && d.equippedTitle.length > 0
+          ? d.equippedTitle
+          : undefined,
       equippedStreakPiece:
-        typeof d.equippedStreakPiece === 'string' ? d.equippedStreakPiece : undefined,
+        typeof d.equippedStreakPiece === 'string' && d.equippedStreakPiece.length > 0
+          ? d.equippedStreakPiece
+          : undefined,
       battleCardStyle: normalizeBattleCardStyle(d.battleCardStyle),
       showBattleIntro:
         typeof d.showBattleIntro === 'boolean' ? d.showBattleIntro : undefined,
@@ -553,15 +573,42 @@ export async function publishVariantToFirestore(
     .map((p) => clampStr(String(p), 128));
   const customPieceDefs = (variant.customPieceDefs || []).slice(0, 64);
 
+  const validVisibility =
+    variant.visibility === 'public' || variant.visibility === 'link'
+      ? variant.visibility
+      : 'private';
+  const validDifficulties = ['Très simple', 'Simple', 'Moyenne', 'Complexe', 'Extrême'] as const;
+  const difficulty = (validDifficulties as readonly string[]).includes(variant.difficulty)
+    ? variant.difficulty
+    : 'Moyenne';
+  const validVictoryTypes = [
+    'checkmate_or_king',
+    'eliminate_all',
+    'king_of_hill',
+    'capture_count',
+    'custom',
+  ] as const;
+  const victoryType = (validVictoryTypes as readonly string[]).includes(variant.victoryType)
+    ? variant.victoryType
+    : 'checkmate_or_king';
+  const cleanRuleConstraints =
+    variant.ruleConstraints && typeof variant.ruleConstraints === 'object'
+      ? Object.fromEntries(
+          Object.entries(variant.ruleConstraints)
+            .filter(([, val]) => val !== undefined)
+            .slice(0, 32)
+        )
+      : undefined;
+
   const editablePayload = {
     name: clampStr(variant.name.trim() || 'Variante sans nom', 80),
     description: clampStr(variant.description, 600),
-    visibility: variant.visibility,
+    visibility: validVisibility,
     players: Math.max(2, Math.min(6, Math.trunc(variant.players || 2))),
-    difficulty: variant.difficulty,
+    difficulty,
     controlledDifficulty,
-    victoryType: variant.victoryType,
-    ...(typeof variant.captureTarget === 'number'
+    victoryType,
+    ...(typeof variant.captureTarget === 'number' && Number.isFinite(variant.captureTarget)
       ? { captureTarget: Math.max(1, Math.min(64, Math.trunc(variant.captureTarget))) }
       : {}),
     goal: clampStr(variant.goal, 300),
@@ -569,15 +616,21 @@ export async function publishVariantToFirestore(
     duration: Math.max(0, Math.min(180, Math.trunc(variant.duration || 0))),
     turnOrder: clampStr(variant.turnOrder, 120),
     rules: clampStr(variant.rules, 2000),
-    ...(variant.ruleConstraints ? { ruleConstraints: variant.ruleConstraints } : {}),
+    ...(cleanRuleConstraints && Object.keys(cleanRuleConstraints).length > 0
+      ? { ruleConstraints: cleanRuleConstraints }
+      : {}),
     board: prepareBoardForFirestore(variant.board),
     pieces,
     customPieceDefs,
     setup: prepareSetupForFirestore(variant.setup),
-    creator: clampStr(variant.creator || user.displayName || 'Créateur', 32),
+    creator: clampStr((variant.creator || user.displayName || 'Créateur').trim() || 'Créateur', 32),
     commentsEnabled: variant.commentsEnabled !== false,
     ...(Array.isArray(variant.versions)
-      ? { versions: variant.versions.slice(0, 100) }
+      ? {
+          versions: variant.versions
+            .filter((ver) => ver && typeof ver === 'object')
+            .slice(0, 100),
+        }
       : {}),
     updatedAt: serverTimestamp(),
   };
@@ -628,11 +681,12 @@ export async function deleteVariantFromFirestore(
 ): Promise<void> {
   if (!user.emailVerified) return;
   const safeId = sanitizeId(variantId, 'var');
+  const creatorUid = sanitizeId(user.uid, 'usr');
   const path = `variants/${safeId}`;
   try {
     const ref = doc(db, 'variants', safeId);
     const snap = await getDoc(ref);
-    if (snap.exists() && snap.data().creatorUid === user.uid) {
+    if (snap.exists() && snap.data().creatorUid === creatorUid) {
       await deleteDoc(ref);
     }
   } catch (error) {
@@ -830,26 +884,136 @@ export async function recordGameInFirestore(
   }
 }
 
-export async function fetchLeaderboardFromFirestore(): Promise<LeaderboardCard[]> {
-  const path = 'leaderboard';
+function docTimestampMs(val: unknown): number {
+  if (val instanceof Timestamp) return val.toMillis();
+  return 0;
+}
+
+async function fetchMergedPublicLeaderboardCards(): Promise<LeaderboardCard[]> {
+  let lbDocs: Array<{ id: string; data: Record<string, unknown> }> = [];
+  let pubDocs: Array<{ id: string; data: Record<string, unknown> }> = [];
+
   try {
-    const q = query(
-      collection(db, 'leaderboard'),
-      where('isPublic', '==', true),
-      limit(500)
+    const lbSnap = await getDocs(
+      query(collection(db, 'leaderboard'), where('isPublic', '==', true), limit(500))
     );
-    const snap = await getDocs(q);
-    return snap.docs
-      .map((d) => d.data() as LeaderboardCard)
-      .sort(
-        (a, b) =>
-          (b.eol || 0) - (a.eol || 0) ||
-          (b.wins || 0) - (a.wins || 0) ||
-          (b.gamesPlayed || 0) - (a.gamesPlayed || 0)
-      );
+    lbDocs = lbSnap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, unknown> }));
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
+    handleFirestoreError(error, OperationType.LIST, 'leaderboard');
   }
+
+  try {
+    const pubSnap = await getDocs(
+      query(collection(db, 'publicProfiles'), where('isPublic', '==', true), limit(500))
+    );
+    pubDocs = pubSnap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, unknown> }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'publicProfiles');
+  }
+
+  const merged = new Map<string, { card: LeaderboardCard; updatedMs: number }>();
+
+  for (const { id, data } of lbDocs) {
+    const uid = String(data.uid || id);
+    const updatedMs = docTimestampMs(data.updatedAt);
+    merged.set(uid, {
+      updatedMs,
+      card: {
+        uid,
+        nickname: String(data.nickname || 'Joueur'),
+        avatarColor: String(data.avatarColor || '#7ebcff'),
+        avatarSymbol: String(data.avatarSymbol || '♔'),
+        eol: Number(data.eol || 400),
+        gamesPlayed: Number(data.gamesPlayed || 0),
+        wins: Number(data.wins || 0),
+        goldCoins: typeof data.goldCoins === 'number' ? Math.max(0, Math.trunc(data.goldCoins)) : undefined,
+        isPublic: Boolean(data.isPublic),
+      },
+    });
+  }
+
+  for (const { id, data } of pubDocs) {
+    const uid = String(data.uid || id);
+    const pubUpdatedMs = docTimestampMs(data.updatedAt);
+    const pubGold =
+      typeof data.goldCoins === 'number' ? Math.max(0, Math.trunc(data.goldCoins)) : 0;
+    const prev = merged.get(uid);
+    if (!prev) {
+      merged.set(uid, {
+        updatedMs: pubUpdatedMs,
+        card: {
+          uid,
+          nickname: String(data.nickname || 'Joueur'),
+          avatarColor: String(data.avatarColor || '#7ebcff'),
+          avatarSymbol: String(data.avatarSymbol || '♔'),
+          eol: Number(data.eol || 400),
+          gamesPlayed: Number(data.gamesPlayed || 0),
+          wins: Number(data.wins || 0),
+          goldCoins: pubGold,
+          isPublic: Boolean(data.isPublic),
+        },
+      });
+    } else {
+      const usePubFields = pubUpdatedMs >= prev.updatedMs;
+      const resolvedGold =
+        typeof prev.card.goldCoins === 'number' && prev.updatedMs > pubUpdatedMs
+          ? prev.card.goldCoins
+          : pubGold;
+      merged.set(uid, {
+        updatedMs: Math.max(prev.updatedMs, pubUpdatedMs),
+        card: {
+          ...prev.card,
+          ...(usePubFields
+            ? {
+                nickname: String(data.nickname || prev.card.nickname),
+                avatarColor: String(data.avatarColor || prev.card.avatarColor),
+                avatarSymbol: String(data.avatarSymbol || prev.card.avatarSymbol),
+                eol: Number(data.eol ?? prev.card.eol),
+                gamesPlayed: Number(data.gamesPlayed ?? prev.card.gamesPlayed),
+                wins: Number(data.wins ?? prev.card.wins),
+              }
+            : {}),
+          goldCoins: resolvedGold,
+        },
+      });
+    }
+  }
+
+  return Array.from(merged.values()).map((entry) => ({
+    ...entry.card,
+    goldCoins: Math.max(0, Math.trunc(entry.card.goldCoins ?? 0)),
+  }));
+}
+
+export async function fetchBothLeaderboardsFromFirestore(): Promise<{
+  eol: LeaderboardCard[];
+  gold: LeaderboardCard[];
+}> {
+  const cards = await fetchMergedPublicLeaderboardCards();
+  const eol = [...cards].sort(
+    (a, b) =>
+      (b.eol || 0) - (a.eol || 0) ||
+      (b.wins || 0) - (a.wins || 0) ||
+      (b.gamesPlayed || 0) - (a.gamesPlayed || 0)
+  );
+  const gold = [...cards].sort(
+    (a, b) =>
+      (b.goldCoins || 0) - (a.goldCoins || 0) ||
+      (b.eol || 0) - (a.eol || 0) ||
+      (b.wins || 0) - (a.wins || 0) ||
+      (b.gamesPlayed || 0) - (a.gamesPlayed || 0)
+  );
+  return { eol, gold };
+}
+
+export async function fetchLeaderboardFromFirestore(): Promise<LeaderboardCard[]> {
+  const { eol } = await fetchBothLeaderboardsFromFirestore();
+  return eol;
+}
+
+export async function fetchGoldLeaderboardFromFirestore(): Promise<LeaderboardCard[]> {
+  const { gold } = await fetchBothLeaderboardsFromFirestore();
+  return gold;
 }
 
 export async function updatePresenceInFirestore(
@@ -1481,6 +1645,9 @@ export async function fetchFullPlayerProfileFirestore(
             cells: Array.isArray(data.cells) ? (data.cells as number[]) : [],
             blocked: Array.isArray(data.blocked) ? (data.blocked as number[]) : [],
             special: Array.isArray(data.special) ? (data.special as number[]) : [],
+            ...(typeof data.specialEffectType === 'string'
+              ? { specialEffectType: data.specialEffectType as BoardConfig['specialEffectType'] }
+              : {}),
             specialEffect: String(data.specialEffect || ''),
             texture: (data.texture as BoardConfig['texture']) || 'plain',
             light: String(data.light || '#dce5ef'),

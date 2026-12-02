@@ -15,6 +15,7 @@ import {
   CHAOS_FINAL_REWARD_GOLD,
   CHAOS_STAGE2_REWARD_GOLD,
   DAILY_REWARD_GOLD,
+  getActiveChaosWinStreakDays,
   getChaosStageMeta,
   type DailyChallengeSpec,
   type EngagementState,
@@ -23,6 +24,7 @@ import {
 
 const CHAOS_TOTAL_REWARD_GOLD = CHAOS_STAGE2_REWARD_GOLD + CHAOS_FINAL_REWARD_GOLD;
 import { SIDE_LABELS } from '../engine/chessEngine';
+import { GoldShardIcon } from './GoldShardIcon';
 
 export type PlayRubricId = 'classic' | 'daily' | 'chaos';
 
@@ -56,7 +58,7 @@ export const PlayRubricTabs: React.FC<PlayRubricTabsProps> = ({
     {
       id: 'daily',
       label: 'Défi du jour',
-      hint: dailyDoneToday ? 'Fait aujourd’hui' : `+${DAILY_REWARD_GOLD} or`,
+      hint: dailyDoneToday ? 'Fait aujourd’hui' : `+${DAILY_REWARD_GOLD} éclats`,
       icon: <Calendar className="w-4 h-4 shrink-0" />,
     },
     {
@@ -221,7 +223,7 @@ export const DailyChallengePanel: React.FC<DailyChallengePanelProps> = ({
           <div className="flex items-center gap-2.5 text-sm text-emerald-700 dark:text-emerald-200 font-medium">
             <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
             <span>
-              Défi d’aujourd’hui validé ! Vos {spec.rewardGold} pièces d’or sont déjà en poche.
+              Défi d’aujourd’hui validé ! Vos {spec.rewardGold} éclats d’or sont déjà en poche.
             </span>
           </div>
           <button
@@ -236,8 +238,9 @@ export const DailyChallengePanel: React.FC<DailyChallengePanelProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
             Récompense du jour :{' '}
-            <strong className="text-amber-500 dark:text-amber-300">
-              +{spec.rewardGold} pièces d’or
+            <strong className="inline-flex items-center gap-1 text-amber-500 dark:text-amber-300">
+              <GoldShardIcon className="w-3.5 h-3.5 shrink-0" />
+              <span>+{spec.rewardGold} éclats d’or</span>
             </strong>{' '}
             dès votre première victoire aujourd’hui (hors classement ÉOL pour garder le défi juste).
           </div>
@@ -271,10 +274,15 @@ export const ChaosRunPanel: React.FC<ChaosRunPanelProps> = ({
   onResetRun,
 }) => {
   const { chaos } = engagement;
-  const currentStageMeta = getChaosStageMeta(chaos.stage, recommendedAiLevel);
+  const activeChaosStreak = getActiveChaosWinStreakDays(chaos);
+  const currentStageMeta = getChaosStageMeta(
+    chaos.stage,
+    recommendedAiLevel,
+    activeChaosStreak
+  );
 
   const stageRows = [0, 1, 2].map((idx) => {
-    const meta = getChaosStageMeta(idx, recommendedAiLevel);
+    const meta = getChaosStageMeta(idx, recommendedAiLevel, activeChaosStreak);
     const vId = chaos.variantIds[idx];
     const variantObj = vId ? variants.find((v) => v.id === vId) : undefined;
     const isCompleted = chaos.active && idx < chaos.stage;
@@ -298,14 +306,24 @@ export const ChaosRunPanel: React.FC<ChaosRunPanelProps> = ({
           <h2 className="text-xl font-bold text-slate-900 dark:text-slate-50">Tour du Chaos</h2>
           <p className="text-sm text-slate-600 dark:text-slate-300 max-w-2xl">
             Enchaînez trois variantes différentes sans perdre. Chaque victoire corse l’adversaire et
-            remplit le coffre, mais une seule défaite remet la série à zéro.
+            remplit le coffre, mais une seule défaite remet la série à zéro. Chaque jour de série de
+            victoires relève très légèrement le niveau des bots.
           </p>
         </div>
-        <div className="text-left sm:text-right shrink-0">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Séries complètes</div>
-          <div className="text-lg font-bold font-mono-num text-slate-900 dark:text-slate-100 flex items-center sm:justify-end gap-1.5">
-            <Trophy className="w-4 h-4 text-amber-400" />
-            <span>{chaos.fullRunsCleared}</span>
+        <div className="flex items-start gap-4 text-left sm:text-right shrink-0">
+          <div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">Série victoires</div>
+            <div className="text-lg font-bold font-mono-num text-slate-900 dark:text-slate-100 flex items-center sm:justify-end gap-1.5">
+              <Flame className="w-4 h-4 text-orange-400" />
+              <span>{activeChaosStreak} j</span>
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">Séries complètes</div>
+            <div className="text-lg font-bold font-mono-num text-slate-900 dark:text-slate-100 flex items-center sm:justify-end gap-1.5">
+              <Trophy className="w-4 h-4 text-amber-400" />
+              <span>{chaos.fullRunsCleared}</span>
+            </div>
           </div>
         </div>
       </div>
@@ -335,7 +353,10 @@ export const ChaosRunPanel: React.FC<ChaosRunPanelProps> = ({
                 {row.meta.title}
               </span>
               {row.meta.rewardGold > 0 && (
-                <span className="font-mono-num text-amber-400">+{row.meta.rewardGold} or</span>
+                <span className="inline-flex items-center gap-1 font-mono-num text-amber-400">
+                  +{row.meta.rewardGold}
+                  <GoldShardIcon className="w-3 h-3 shrink-0" />
+                </span>
               )}
             </div>
             <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
@@ -343,6 +364,7 @@ export const ChaosRunPanel: React.FC<ChaosRunPanelProps> = ({
             </div>
             <div className="text-xs text-slate-500 dark:text-slate-400">
               Bot Niv.{row.meta.botLevel}
+              {(row.meta.streakBonus || 0) > 0 ? ` (+${row.meta.streakBonus} série)` : ''}
               {row.isCompleted ? ' · Validée' : row.isCurrent ? ' · Prochaine manche' : ''}
             </div>
           </div>
@@ -353,7 +375,7 @@ export const ChaosRunPanel: React.FC<ChaosRunPanelProps> = ({
         <p className="text-xs text-slate-500 dark:text-slate-400">
           {chaos.active
             ? `Série en cours : vous attaquez la manche ${chaos.stage + 1}/3 (${currentStageMeta.title}).`
-            : `Récompense totale si vous tenez les 3 manches : +${CHAOS_TOTAL_REWARD_GOLD} pièces d’or.`}
+            : `Récompense totale si vous tenez les 3 manches : +${CHAOS_TOTAL_REWARD_GOLD} éclats d’or.`}
         </p>
         <div className="flex flex-wrap items-center gap-2">
           {chaos.active && (

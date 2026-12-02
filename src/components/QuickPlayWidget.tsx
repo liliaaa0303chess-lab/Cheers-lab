@@ -8,6 +8,7 @@ import {
   type DailyChallengeSpec,
   type EngagementState,
 } from '../utils/dailyAndChaos';
+import { GoldShardIcon } from './GoldShardIcon';
 
 const CHAOS_TOTAL_REWARD_GOLD = CHAOS_STAGE2_REWARD_GOLD + CHAOS_FINAL_REWARD_GOLD;
 
@@ -93,8 +94,18 @@ export const QuickPlayWidget: React.FC<QuickPlayWidgetProps> = ({
               <Calendar className="w-3.5 h-3.5 shrink-0" />
               <span>Défi du jour</span>
             </div>
-            <div className="text-xs text-slate-700 dark:text-slate-200 truncate mt-0.5 font-medium">
-              {doneToday ? 'Validé aujourd’hui' : `${dailySpec.title} (+${DAILY_REWARD_GOLD} or)`}
+            <div className="text-xs text-slate-700 dark:text-slate-200 truncate mt-0.5 font-medium flex items-center gap-1">
+              {doneToday ? (
+                <span>Validé aujourd’hui</span>
+              ) : (
+                <>
+                  <span className="truncate">{dailySpec.title}</span>
+                  <span className="inline-flex items-center gap-0.5 text-amber-500 dark:text-amber-300 font-mono-num shrink-0">
+                    (+{DAILY_REWARD_GOLD}
+                    <GoldShardIcon className="w-3 h-3 shrink-0" />)
+                  </span>
+                </>
+              )}
             </div>
           </div>
           {doneToday ? (
@@ -114,10 +125,18 @@ export const QuickPlayWidget: React.FC<QuickPlayWidgetProps> = ({
               <Flame className="w-3.5 h-3.5 shrink-0" />
               <span>Tour du Chaos</span>
             </div>
-            <div className="text-xs text-slate-700 dark:text-slate-200 truncate mt-0.5 font-medium">
-              {engagement.chaos.active
-                ? `Reprendre manche ${engagement.chaos.stage + 1}/3`
-                : `Série 3 manches (+${CHAOS_TOTAL_REWARD_GOLD} or)`}
+            <div className="text-xs text-slate-700 dark:text-slate-200 truncate mt-0.5 font-medium flex items-center gap-1">
+              {engagement.chaos.active ? (
+                <span>Reprendre manche {engagement.chaos.stage + 1}/3</span>
+              ) : (
+                <>
+                  <span>Série 3 manches</span>
+                  <span className="inline-flex items-center gap-0.5 text-amber-500 dark:text-amber-300 font-mono-num shrink-0">
+                    (+{CHAOS_TOTAL_REWARD_GOLD}
+                    <GoldShardIcon className="w-3 h-3 shrink-0" />)
+                  </span>
+                </>
+              )}
             </div>
           </div>
           <Play className="w-4 h-4 text-emerald-400 shrink-0" />

@@ -139,7 +139,7 @@ export const BOT_REBELLION_16_EXCUSES: BotExcuse[] = [
     level: 16,
     label: 'Champion',
     approxEol: 2860,
-    quote: '« Prends notre coffre-fort mythique (+1 500 Or, le Léviathan & le Souverain) et laisse-nous souffler ! »',
+    quote: '« Prends notre coffre-fort mythique (+1 200 Éclats d’or, le Léviathan & le Souverain) et laisse-nous souffler ! »',
   },
 ];
 
@@ -171,7 +171,7 @@ export const BOT_RESPECT_20_QUOTES: BotExcuse[] = [
 ];
 
 // ---------- Palier 1 : Grève des 8 Bots (32/32) ----------
-export const SECRET_REBELLION_GOLD_BONUS = 250;
+export const SECRET_REBELLION_GOLD_BONUS = 200;
 export const SECRET_REBELLION_TITLE = 'Briseur des 8 Bots';
 export const SECRET_REBELLION_PIECE_ID = 'piece_cosmic_pony';
 export const SECRET_AUTOMATON_PIECE_ID = 'piece_supreme_automaton';
@@ -236,7 +236,7 @@ export const SECRET_REBELLION_PIECES: PieceDef[] = [
 export const SECRET_REBELLION_VARIANT_ID = 'var_secret_8bots_rebellion';
 
 // ---------- Palier 2 : Grève des 16 Bots (64/64) ----------
-export const SECRET_REBELLION_16_GOLD_BONUS = 1500;
+export const SECRET_REBELLION_16_GOLD_BONUS = 1200;
 export const SECRET_REBELLION_16_TITLE = 'Dompteur des 16 Bots';
 export const SECRET_LEVIATHAN_PIECE_ID = 'piece_syndicate_leviathan';
 export const SECRET_SOVEREIGN_PIECE_ID = 'piece_cyber_sovereign';
@@ -301,7 +301,7 @@ export const SECRET_REBELLION_16_PIECES: PieceDef[] = [
 export const SECRET_REBELLION_16_VARIANT_ID = 'var_secret_16bots_rebellion';
 
 // ---------- Palier 3 : Respect Éternel des 20 Bots (80/80) ----------
-export const BOT_RESPECT_GOLD_BONUS = 3000;
+export const BOT_RESPECT_GOLD_BONUS = 2500;
 export const BOT_RESPECT_TITLE = 'Respect Éternel des Bots';
 export const BOT_RESPECT_ORACLE_PIECE_ID = 'piece_eternal_oracle';
 export const BOT_RESPECT_GOLEM_PIECE_ID = 'piece_bot_golem';

@@ -5,6 +5,7 @@ import {
   type DiscoveryQuestMeta,
   type EngagementState,
 } from '../utils/dailyAndChaos';
+import { GoldShardIcon } from './GoldShardIcon';
 
 interface DiscoveryQuestsCardProps {
   engagement: EngagementState;
@@ -39,7 +40,7 @@ export const DiscoveryQuestsCard: React.FC<DiscoveryQuestsCardProps> = ({
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
             {allDone
               ? 'Vous avez fait le tour des bases — bon jeu sur le plateau.'
-              : 'Quatre étapes rapides pour prendre vos repères et gagner vos premières pièces d’or.'}
+              : 'Quatre étapes rapides pour prendre vos repères et gagner vos premiers éclats d’or.'}
           </p>
         </div>
 
@@ -83,8 +84,9 @@ export const DiscoveryQuestsCard: React.FC<DiscoveryQuestsCardProps> = ({
                     >
                       {quest.title}
                     </span>
-                    <span className="text-[11px] font-mono-num font-semibold text-amber-500 dark:text-amber-300">
-                      +{quest.rewardGold} 🪙
+                    <span className="inline-flex items-center gap-0.5 text-[11px] font-mono-num font-semibold text-amber-500 dark:text-amber-300">
+                      +{quest.rewardGold}
+                      <GoldShardIcon className="w-3 h-3 shrink-0" />
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">

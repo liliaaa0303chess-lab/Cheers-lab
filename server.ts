@@ -141,6 +141,7 @@ interface OnlineRoom {
   status: 'waiting' | 'active' | 'finished';
   winnerSide: string | null;
   createdAt: number;
+  finishedAt?: number;
 }
 
 interface QueueEntry {
@@ -529,16 +530,20 @@ async function startServer() {
       return;
     }
     const existing = db.profiles[id];
+    const clampFiniteInt = (val: unknown, fallback: number, min: number, max: number) => {
+      if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+      return Math.max(min, Math.min(max, Math.round(val)));
+    };
     const updated = {
       id,
       nickname,
-      eol: typeof body.eol === 'number' ? Math.max(100, Math.round(body.eol)) : existing?.eol ?? 400,
-      gamesPlayed: typeof body.gamesPlayed === 'number' ? Math.max(0, body.gamesPlayed) : existing?.gamesPlayed ?? 0,
-      wins: typeof body.wins === 'number' ? Math.max(0, body.wins) : existing?.wins ?? 0,
-      draws: typeof body.draws === 'number' ? Math.max(0, body.draws) : existing?.draws ?? 0,
-      losses: typeof body.losses === 'number' ? Math.max(0, body.losses) : existing?.losses ?? 0,
+      eol: clampFiniteInt(body.eol, existing?.eol ?? 400, 100, 5000),
+      gamesPlayed: clampFiniteInt(body.gamesPlayed, existing?.gamesPlayed ?? 0, 0, 1000000),
+      wins: clampFiniteInt(body.wins, existing?.wins ?? 0, 0, 1000000),
+      draws: clampFiniteInt(body.draws, existing?.draws ?? 0, 0, 1000000),
+      losses: clampFiniteInt(body.losses, existing?.losses ?? 0, 0, 1000000),
       avatarColor: typeof body.avatarColor === 'string' ? body.avatarColor.slice(0, 16) : '#7ebcff',
-      avatarSymbol: typeof body.avatarSymbol === 'string' ? body.avatarSymbol.slice(0, 4) : '♔',
+      avatarSymbol: typeof body.avatarSymbol === 'string' ? body.avatarSymbol.slice(0, 8) : '♔',
       updatedAt: new Date().toISOString(),
     };
     db.profiles[id] = updated;
@@ -618,7 +623,8 @@ async function startServer() {
   // Create or update variant on server
   app.post('/api/variants', (req, res) => {
     const body = req.body as Variant;
-    if (!body || typeof body.id !== 'string' || typeof body.name !== 'string' || !body.board) {
+    const rawId = typeof body?.id === 'string' ? body.id.trim().slice(0, 128) : '';
+    if (!body || !rawId || typeof body.name !== 'string' || !body.name.trim() || !body.board) {
       res.status(400).json({ error: 'Données de variante invalides' });
       return;
     }
@@ -639,18 +645,26 @@ async function startServer() {
     const controlledDifficulty = computeControlledDifficulty(body);
     const cleanVariant: Variant = {
       ...body,
+      id: rawId,
       name: body.name.trim().slice(0, 80),
-      description: (body.description || '').slice(0, 600),
+      description: String(body.description || '').slice(0, 600),
+      goal: String(body.goal || '').slice(0, 300),
+      rules: String(body.rules || '').slice(0, 2000),
+      creator: String(body.creator || 'Créateur').trim().slice(0, 32) || 'Créateur',
+      creatorId: typeof body.creatorId === 'string' ? body.creatorId.trim().slice(0, 128) : '',
+      players: Number.isFinite(body.players) ? Math.max(2, Math.min(6, Math.trunc(body.players))) : 2,
+      actions: Number.isFinite(body.actions) ? Math.max(1, Math.min(10, Math.trunc(body.actions))) : 1,
+      duration: Number.isFinite(body.duration) ? Math.max(0, Math.min(180, Math.trunc(body.duration))) : 0,
       controlledDifficulty,
       commentsEnabled: body.commentsEnabled !== false,
-      comments: Array.isArray(body.comments) ? body.comments : [],
-      versions: Array.isArray(body.versions) ? body.versions : [],
+      comments: Array.isArray(body.comments) ? body.comments.slice(0, 200) : [],
+      versions: Array.isArray(body.versions) ? body.versions.slice(0, 100) : [],
     };
 
     const idx = db.variants.findIndex((v) => v.id === cleanVariant.id);
     if (idx >= 0) {
       const existing = db.variants[idx];
-      if (existing.creatorId !== cleanVariant.creatorId) {
+      if (!existing.creatorId || !cleanVariant.creatorId || existing.creatorId !== cleanVariant.creatorId) {
         res.status(403).json({ error: 'Non autorisé à modifier cette variante' });
         return;
       }
@@ -669,7 +683,14 @@ async function startServer() {
   // Rate variant (1 rating per user per variant, overwritable)
   app.post('/api/variants/:id/rate', (req, res) => {
     const { userId, stars } = req.body || {};
-    if (typeof userId !== 'string' || typeof stars !== 'number' || stars < 1 || stars > 5) {
+    if (
+      typeof userId !== 'string' ||
+      !userId.trim() ||
+      typeof stars !== 'number' ||
+      !Number.isFinite(stars) ||
+      stars < 1 ||
+      stars > 5
+    ) {
       res.status(400).json({ error: 'Note invalide' });
       return;
     }
@@ -738,8 +759,8 @@ async function startServer() {
     }
     if (typeof userId === 'string' && db.profiles[userId]) {
       const p = db.profiles[userId];
-      if (typeof playerEolAfter === 'number') {
-        p.eol = Math.max(100, Math.round(playerEolAfter));
+      if (typeof playerEolAfter === 'number' && Number.isFinite(playerEolAfter)) {
+        p.eol = Math.max(100, Math.min(5000, Math.round(playerEolAfter)));
       }
       if (result === 'win' || result === 'loss' || result === 'draw') {
         p.gamesPlayed += 1;
@@ -762,6 +783,8 @@ async function startServer() {
       wss.handleUpgrade(request, socket, head, (ws) => {
         wss.emit('connection', ws, request);
       });
+    } else if (pathname !== '/__vite_ws') {
+      socket.destroy();
     }
   });
 
@@ -790,6 +813,7 @@ async function startServer() {
             aliveSides[0] || (timedOutSide === 'white' ? 'black' : 'white');
           if (aliveSides.length <= 1) {
             room.status = 'finished';
+            room.finishedAt = now;
             room.winnerSide = winnerSide;
           } else {
             room.turnSide = aliveSides[0];
@@ -820,6 +844,7 @@ async function startServer() {
           const aliveSides = room.activeSides.filter((s) => !room.eliminatedSides.includes(s));
           if (aliveSides.length <= 1) {
             room.status = 'finished';
+            room.finishedAt = now;
             room.winnerSide = aliveSides[0] || 'draw';
           } else if (room.turnSide === p.side) {
             room.turnSide = aliveSides[0];
@@ -860,6 +885,20 @@ async function startServer() {
               turnSide: room.turnSide,
             });
           }
+        }
+      }
+    }
+
+    // 5. Prune stale finished/abandoned rooms once per minute to prevent unbounded memory growth
+    if (tickCount % 60 === 0) {
+      for (const [id, r] of rooms.entries()) {
+        const finishedExpired =
+          r.status === 'finished' && now - (r.finishedAt || r.createdAt) > 15 * 60 * 1000;
+        const waitingExpired =
+          r.status === 'waiting' && now - r.createdAt > 2 * 60 * 60 * 1000;
+        if (finishedExpired || waitingExpired) {
+          rooms.delete(id);
+          roomByCode.delete(r.code);
         }
       }
     }
@@ -924,9 +963,11 @@ async function startServer() {
           sendToUser(toUid, { type: 'friend:game_invite_received', invite: msg.invite });
         }
       } else if (type === 'matchmaking:join') {
-        const userId = String(msg.userId || '');
+        const userId = String(msg.userId || '').trim().slice(0, 128);
+        if (!userId) return;
         const nickname = sanitizeNick(msg.nickname, 'Joueur');
-        const eol = Number(msg.eol || 400);
+        const rawEol = Number(msg.eol);
+        const eol = Number.isFinite(rawEol) ? Math.max(100, Math.min(5000, Math.round(rawEol))) : 400;
         const mode = msg.mode === 'random' ? 'random' : 'specific';
         const competitive = msg.competitive !== false;
         const variantId = typeof msg.variantId === 'string' ? msg.variantId : null;
@@ -955,14 +996,16 @@ async function startServer() {
       } else if (type === 'matchmaking:leave') {
         matchmakingQueue = matchmakingQueue.filter((q) => q.ws !== ws);
       } else if (type === 'room:create') {
-        const userId = String(msg.userId || '');
+        const userId = String(msg.userId || '').trim().slice(0, 128);
+        if (!userId) return;
         const nickname = sanitizeNick(msg.nickname, 'Hôte');
-        const eol = Number(msg.eol || 400);
+        const rawEol = Number(msg.eol);
+        const eol = Number.isFinite(rawEol) ? Math.max(100, Math.min(5000, Math.round(rawEol))) : 400;
         const competitive = msg.competitive !== false;
         const variant = msg.variant as Variant;
         const theme = msg.theme as PlayerConn['theme'];
         const card = (msg.card as CardMeta | undefined) || undefined;
-        if (!variant) return;
+        if (!variant || !variant.board) return;
         boundUserId = userId;
         registerOnlineSocket(userId, ws);
 
@@ -1007,9 +1050,11 @@ async function startServer() {
         });
       } else if (type === 'room:join') {
         const code = String(msg.code || '').trim().toUpperCase();
-        const userId = String(msg.userId || '');
+        const userId = String(msg.userId || '').trim().slice(0, 128);
+        if (!userId) return;
         const nickname = sanitizeNick(msg.nickname, 'Invité');
-        const eol = Number(msg.eol || 400);
+        const rawEol = Number(msg.eol);
+        const eol = Number.isFinite(rawEol) ? Math.max(100, Math.min(5000, Math.round(rawEol))) : 400;
         const theme = msg.theme as PlayerConn['theme'];
         const card = (msg.card as CardMeta | undefined) || undefined;
         boundUserId = userId;
@@ -1063,7 +1108,7 @@ async function startServer() {
       } else if (type === 'room:start_with_ai') {
         const roomId = String(msg.roomId || boundRoomId || '');
         const room = rooms.get(roomId);
-        if (!room || room.status !== 'waiting') return;
+        if (!room || room.status !== 'waiting' || room.players.length === 0) return;
         if (room.hostUserId !== boundUserId) return;
         const aiLevels = Array.isArray(msg.aiLevels)
           ? (msg.aiLevels.map((n) => Number(n)) as number[])
@@ -1173,6 +1218,7 @@ async function startServer() {
         }
         if (msg.winner) {
           room.status = 'finished';
+          room.finishedAt = Date.now();
           room.winnerSide = String(msg.winner);
         }
 
@@ -1204,6 +1250,7 @@ async function startServer() {
         const accepted = Boolean(msg.accepted);
         if (accepted) {
           room.status = 'finished';
+          room.finishedAt = Date.now();
           room.winnerSide = 'draw';
         } else {
           room.drawOfferFrom = null;
@@ -1217,6 +1264,7 @@ async function startServer() {
         if (!room || room.status !== 'active') return;
         if (room.players.length <= 2 && room.aiSeats.length === 0) {
           room.status = 'finished';
+          room.finishedAt = Date.now();
         }
         const resigner = room.players.find((p) => p.ws === ws || p.userId === boundUserId);
         if (resigner) {
@@ -1242,6 +1290,7 @@ async function startServer() {
         const winnerSide: PlayerSide = remainingHumanOrAi[0] || (timedOutSide === 'white' ? 'black' : 'white');
         if (activeSides.length <= 2) {
           room.status = 'finished';
+          room.finishedAt = Date.now();
           room.winnerSide = winnerSide;
         }
         for (const p of room.players) {
@@ -1306,9 +1355,16 @@ async function startServer() {
     app.use(
       express.static(distDir, {
         setHeaders: (res, filePath) => {
+          const base = path.basename(filePath);
           if (filePath.endsWith('.webmanifest')) {
             res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
-          } else if (filePath.endsWith('index.html') || filePath.endsWith('sw.js')) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          } else if (
+            base === 'index.html' ||
+            base === 'sw.js' ||
+            base === 'registerSW.js' ||
+            base.startsWith('workbox-')
+          ) {
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
           }
         },

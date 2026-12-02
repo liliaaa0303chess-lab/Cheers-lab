@@ -141,6 +141,7 @@ export interface CompiledVariantRules {
   onlySpecialPieces: string[];
   maxStepsPerMove: number; // 0 = unlimited
   wrapHorizontal: boolean;
+  wrapVertical: boolean;
   noCapturePieces: string[];
   captureRestrictions: VariantCaptureRestriction[];
   checksTarget: number; // 0 = disabled
@@ -156,6 +157,19 @@ export interface CompiledVariantRules {
   teamSharedElimination: boolean;
   allowTeammateCapture: boolean;
   allowPieceDrops: boolean;
+  cannonPieces: string[];
+  immobilizerPieces: string[];
+  passThroughAlliesPieces: string[];
+  startingShieldPieces: string[];
+  atomicCapturePieces: string[];
+  kamikazeOnCapturePieces: string[];
+  loseAllTypeLoses: string[];
+  promotionDepth: number; // 1 = last rank, >1 = last N ranks, -1 = enemy half
+  promotionChoicesOverride: string[];
+  royalPiecesOverride: string[];
+  pointsTarget: number; // 0 = disabled, >0 = capture value target in standard points (P=1, N/B=3, R=5, Q=9)
+  maxTurnsLimit: number; // 0 = unlimited
+  surviveWinnerSide?: PlayerSide;
   pieceEvolutionOnCaptures: {
     filter: string;
     threshold: number;
@@ -187,6 +201,12 @@ export interface ParsedPieceConfig {
   extraSlides: [number, number][];
   nightrider: boolean;
   berolina: boolean;
+  cannon?: boolean;
+  immobilizer?: boolean;
+  passThroughAllies?: boolean;
+  kamikaze?: boolean;
+  atomic?: boolean;
+  startShielded?: boolean;
   extraRange?: number;
   canJump?: boolean;
   powerConditions: {
@@ -703,7 +723,13 @@ export function parseTurnOrderSides(turnOrder: string, playerCount: number): {
   return { sides: defaultOrder, isCustom: false };
 }
 
+const PIECE_CONFIG_CACHE = new Map<string, ParsedPieceConfig>();
+
 export function parsePieceTextConfig(piece: PieceDef): ParsedPieceConfig {
+  const cacheKey = `${piece.id}|${piece.customMoves || ''}|${piece.conditions || ''}|${piece.powers || ''}|${piece.limitsText || ''}|${piece.powerType || ''}|${piece.moves?.forwardOnly ? 1 : 0}|${piece.moves?.noCapture ? 1 : 0}|${piece.moves?.canJump ? 1 : 0}`;
+  const cached = PIECE_CONFIG_CACHE.get(cacheKey);
+  if (cached) return cached;
+
   const cleanMoves = normalizeFr(piece.customMoves || '');
   const cleanCond = normalizeFr(piece.conditions || '');
   const cleanPower = normalizeFr(piece.powers || '');
@@ -1011,9 +1037,9 @@ function extractNounException(clean: string): {
 }
 
 function hasProhibitivePolarity(clean: string): boolean {
-  const hasNegSubject = /\b(?:aucune?s?|nul(?:le)?s?|personne|rien|nulle\s+part|pas\s+une?)\b/.test(clean);
+  const hasNegSubject = /\b(?:aucune?s?|nul(?:le)?s?|personne|rien|nulle\s+part|pas\s+une?|no\s+(?:piece|pieces|knight|bishop|rook|queen|king|pawn)s?)\b/.test(clean);
   const hasNegVerb =
-    /\b(?:ne\s+(?:peut|peuvent|doit|doivent|sait|savent|mange|mangent|bouffe|bouffent|capture|capturent|prend|prennent|va|vont|bouge|bougent|recule|reculent|saute|sautent|se\s+deplace|se\s+deplacent)\s+(?:pas|jamais|plus|aucunement|rien)|n'(?:a|ont)\s+(?:pas|jamais|aucun)\b|n'(?:est|sont)\s+pas\s+autorise(?:e|s|es)?|interdit|interdiction|prohibe|defense\s+de|impossible\s+de|incapables?\s+de|pas\s+le\s+droit|pas\s+de\s+recul|sans\s+(?:pouvoir|droit\s+de|reculer)|immobiles?|reste(?:nt)?\s+(?:immobiles?|fixes?|sur\s+place)|invulnerables?|immunises?|incapturables?|protege(?:e|s|es)?)\b/.test(
+    /\b(?:ne\s+(?:peut|peuvent|doit|doivent|sait|savent|mange|mangent|bouffe|bouffent|capture|capturent|prend|prennent|va|vont|bouge|bougent|recule|reculent|saute|sautent|se\s+deplace|se\s+deplacent)\s+(?:pas|jamais|plus|aucunement|rien)|n'(?:a|ont)\s+(?:pas|jamais|aucun)\b|n'(?:est|sont)\s+pas\s+autorise(?:e|s|es)?|interdit|interdiction|prohibe|defense\s+de|impossible\s+de|incapables?\s+de|pas\s+le\s+droit|pas\s+de\s+recul|sans\s+(?:pouvoir|droit\s+de|reculer)|immobiles?|reste(?:nt)?\s+(?:immobiles?|fixes?|sur\s+place)|invulnerables?|immunises?|incapturables?|protege(?:e|s|es)?|cannot|can't|forbidden|must\s+not)\b/.test(
       clean
     );
   return hasNegSubject || hasNegVerb;
@@ -1103,6 +1129,7 @@ export function compileVariantRules(
   const onlySpecialPieces = new Set<string>(rc.onlySpecialPieces || []);
   let maxStepsPerMove = rc.maxStepsPerMove || 0;
   let wrapHorizontal = false;
+  let wrapVertical = false;
   const noCapturePieces = new Set<string>();
   const captureRestrictions: VariantCaptureRestriction[] = [...(rc.captureRestrictions || [])];
 
@@ -1120,6 +1147,19 @@ export function compileVariantRules(
   let teamSharedElimination = Boolean(rc.teamSharedElimination);
   let allowTeammateCapture = false;
   let allowPieceDrops = Boolean(rc.allowPieceDrops);
+  const cannonPieces = new Set<string>();
+  const immobilizerPieces = new Set<string>();
+  const passThroughAlliesPieces = new Set<string>();
+  const startingShieldPieces = new Set<string>();
+  const atomicCapturePieces = new Set<string>();
+  const kamikazeOnCapturePieces = new Set<string>();
+  const loseAllTypeLoses = new Set<string>();
+  let promotionDepth = 1;
+  const promotionChoicesOverride = new Set<string>();
+  const royalPiecesOverride = new Set<string>();
+  let pointsTarget = 0;
+  let maxTurnsLimit = 0;
+  let surviveWinnerSide: PlayerSide | undefined;
   const pieceEvolutionOnCaptures: CompiledVariantRules['pieceEvolutionOnCaptures'] = [];
   const timedRules: CompiledVariantRules['timedRules'] = [];
   const locationTriggers: LocationTriggerRule[] = [];
@@ -1199,6 +1239,39 @@ export function compileVariantRules(
         source: 'piece',
         category: 'capture',
       });
+    }
+    if (parsed.cannon) {
+      cannonPieces.add(cp.id);
+      activeRules.push({
+        label: `${cp.name} : capture façon Canon (saute 1 pièce écran)`,
+        source: 'piece',
+        category: 'capture',
+      });
+    }
+    if (parsed.immobilizer) {
+      immobilizerPieces.add(cp.id);
+      activeRules.push({
+        label: `${cp.name} : immobilise les ennemis adjacents`,
+        source: 'piece',
+        category: 'special',
+      });
+    }
+    if (parsed.passThroughAllies) {
+      passThroughAlliesPieces.add(cp.id);
+      activeRules.push({
+        label: `${cp.name} : traverse les pièces alliées`,
+        source: 'piece',
+        category: 'movement',
+      });
+    }
+    if (parsed.atomic) {
+      atomicCapturePieces.add(cp.id);
+    }
+    if (parsed.kamikaze) {
+      kamikazeOnCapturePieces.add(cp.id);
+    }
+    if (parsed.startShielded) {
+      startingShieldPieces.add(cp.id);
     }
   }
 
@@ -1300,7 +1373,31 @@ export function compileVariantRules(
     return direct;
   };
 
-  for (const { raw: rawSentence, fromRules } of combinedClauses) {
+  // Expand "X non plus" / "idem pour X" / "de même pour X" using the predicate of the immediately preceding clause
+  const expandedClauses: { raw: string; fromRules: boolean }[] = [];
+  let prevCleanPredicate = '';
+  for (const item of combinedClauses) {
+    const cl = normalizeFr(item.raw);
+    const nonPlusMatch = cl.match(/^(?:et\s+)?(.+?)\s+(?:non\s+plus|aussi|egalement)$/);
+    const idemMatch = cl.match(/^(?:idem|de\s+meme|pareil)\s+(?:pour|avec)\s+(.+)$/);
+    if ((nonPlusMatch || idemMatch) && prevCleanPredicate) {
+      const targetTxt = (nonPlusMatch ? nonPlusMatch[1] : idemMatch![1]).trim();
+      const refs = extractPieceRefs(targetTxt, keywordMap);
+      if (refs.length > 0 && !refs.includes('all')) {
+        expandedClauses.push({ raw: `${targetTxt} ${prevCleanPredicate}`, fromRules: item.fromRules });
+        continue;
+      }
+    }
+    expandedClauses.push(item);
+    const splitVerbMatch = cl.match(
+      /\b(?:ne\s+(?:peut|peuvent)|n'a|n'ont|peut|peuvent|mange|mangent|capture|capturent|se\s+deplace|se\s+deplacent|bouge|bougent|est|sont|gagne|gagnent|perd|perdent|explose|explosent|immobilise|immobilisent)\b.*$/
+    );
+    if (splitVerbMatch) {
+      prevCleanPredicate = splitVerbMatch[0];
+    }
+  }
+
+  for (const { raw: rawSentence, fromRules } of expandedClauses) {
     const clean = normalizeFr(rawSentence);
     if (!clean || isStandardBoilerplate(clean)) continue;
 
@@ -1562,9 +1659,9 @@ export function compileVariantRules(
             if (z && o) return { subjPart, zone: z, outcome: o };
           }
 
-          // 3. Relative / inline outcome without connector: "Un pion qui arrive en e4 devient une dame"
+          // 3. Relative / inline outcome without connector: "Un pion qui arrive en e4 devient une dame" / "Si le roi va sur e4 il gagne"
           const inlineOutcomeRe =
-            /\s+(?=(?:devient|deviennent|se\s+transforme|promu|evolue|se\s+change|gagne|perd|remporte|victoire|rejoue|joue\s+encore|teleporte|est\s+teleporte|gele|est\s+gele|paralyse|recoit|obtient|acquiert|detruit|est\s+detruit|meurt|meurent|disparait|explose|se\s+duplique|duplique|change\s+de\s+camp|trahit|rejoint|bouge\s+(?:aussi\s+)?comme|reste\s+immobile|termine\s+le\s+tour)\b)/;
+            /\s+(?=(?:(?:il|elle|ils|elles|on|ca)\s+)?(?:devient|deviennent|se\s+transforme|promu|evolue|se\s+change|gagne|perd|remporte|victoire|rejoue|joue\s+encore|teleporte|est\s+teleporte|gele|est\s+gele|paralyse|recoit|obtient|acquiert|detruit|est\s+detruit|meurt|meurent|disparait|explose|se\s+duplique|duplique|change\s+de\s+camp|trahit|rejoint|bouge\s+(?:aussi\s+)?comme|reste\s+immobile|termine\s+le\s+tour)\b)/;
           const inlineMatch = rest.match(inlineOutcomeRe);
           if (inlineMatch && inlineMatch.index !== undefined && inlineMatch.index > 0) {
             const locCandidate = rest.slice(0, inlineMatch.index).trim();
@@ -1638,7 +1735,7 @@ export function compileVariantRules(
 
     const hasBackwardKeyword =
       !locationTriggerMatched &&
-      (/\b(?:reculer|recule|reculent|reculant|reculons|recul|en\s+arriere|vers\s+l'arriere|marche\s+arriere)\b/.test(
+      (/\b(?:reculer|recule|reculent|reculant|reculons|recul|en\s+arriere|vers\s+l'arriere|marche\s+arriere|backwards?)\b/.test(
         mainClause
       ) ||
         /(?:ne\s+(?:peut|peuvent)\s+qu'avancer|avancent?\s+uniquement|uniquement\s+vers\s+l'avant|seulement\s+vers\s+l'avant)/.test(
@@ -1680,7 +1777,7 @@ export function compileVariantRules(
 
       if (isExclusiveStart) {
         const allowedRefs = extractPieceRefs(
-          mainClause.split(/\b(?:a\s+le\s+droit|ont\s+le\s+droit|peut|peuvent)\b/)[0],
+          mainClause.split(/\b(?:a\s+le\s+droit|ont\s+le\s+droit|peut|peuvent|can)\b/)[0],
           keywordMap
         );
         noBackwardAll = true;
@@ -1700,7 +1797,7 @@ export function compileVariantRules(
         )
       ) {
         const subjectPart = mainClause.split(
-          /\b(?:ne\s+(?:peut|peuvent)|n'a|n'ont|a\s+le\s+droit|ont\s+le\s+droit|peut|peuvent|interdit|interdiction|impossible|recul|uniquement|seulement|avancent)\b/
+          /\b(?:ne\s+(?:peut|peuvent)|n'a|n'ont|a\s+le\s+droit|ont\s+le\s+droit|peut|peuvent|can(?:not|'t)?|interdit|interdiction|impossible|recul|backwards?|uniquement|seulement|avancent)\b/
         )[0];
         const refs = resolveSubjectRefs(subjectPart, mainClause);
 
@@ -1935,9 +2032,11 @@ export function compileVariantRules(
       }
     }
 
-    // 2b. Jumping permission OR ban
+    // 2b. Jumping permission OR ban (exclude cannon screen-capture & pass-through-allies)
     if (
-      /\b(?:sauter|passer\s+par[- ]dessus|traverser\s+les\s+pieces)\b/.test(mainClause)
+      (/\b(?:sauter|passer\s+par[- ]dessus|traverser\s+les\s+pieces|(?:can|cannot|can't|must\s+not)\s+jump)\b/.test(mainClause) &&
+        !/\b(?:alliee?s?|cannon|canon)\b/.test(mainClause) &&
+        !(captureVerbPattern.test(mainClause) && /\b(?:une?\s+|1\s+)?piece\b/.test(mainClause)))
     ) {
       sentenceMatched = true;
       const refs = resolveSubjectRefs(mainClause, mainClause);
@@ -1952,7 +2051,7 @@ export function compileVariantRules(
           });
         }
       } else if (
-        /\b(?:peut|peuvent|a\s+le\s+droit|ont\s+le\s+droit|saute|sautent|traverse|traversent)\b/.test(
+        /\b(?:peut|peuvent|a\s+le\s+droit|ont\s+le\s+droit|saute|sautent|traverse|traversent|can\s+jump)\b/.test(
           mainClause
         )
       ) {
@@ -2201,9 +2300,34 @@ export function compileVariantRules(
       }
     }
 
-    // 2e. Cylindrical / wrap-around board
+    // 2e. Cylindrical / Vertical / Toroidal wrap-around board
     if (
-      /\b(?:(?:plateau|echiquier)\s+(?:est\s+|devient\s+)?cylindrique|bords?\s+(?:gauche\s+et\s+droit\s+|lateraux\s+)?(?:se\s+rejoignent|communiquent|(?:sont\s+)?connectes)|traverser\s+les\s+bords|passer\s+d'un\s+bord\s+a\s+l'autre)\b/.test(
+      /\b(?:(?:plateau|echiquier)\s+(?:est\s+|devient\s+)?torique|toroidal(?:\s+board)?|torus|tous\s+les\s+bords\s+(?:communiquent|se\s+rejoignent|sont\s+connectes)|bords?\s+connectes\s+dans\s+tous\s+les\s+sens)\b/.test(
+        clean
+      )
+    ) {
+      sentenceMatched = true;
+      wrapHorizontal = true;
+      wrapVertical = true;
+      activeRules.push({
+        label: 'Plateau torique (tous les bords communiquent)',
+        source: 'text',
+        category: 'movement',
+      });
+    } else if (
+      /\b(?:bords?\s+(?:haut\s+et\s+bas|verticaux)\s+(?:se\s+rejoignent|communiquent|(?:sont\s+)?connectes)|wrap\s+vertical)\b/.test(
+        clean
+      )
+    ) {
+      sentenceMatched = true;
+      wrapVertical = true;
+      activeRules.push({
+        label: 'Bords haut et bas connectés (wrap vertical)',
+        source: 'text',
+        category: 'movement',
+      });
+    } else if (
+      /\b(?:(?:plateau|echiquier)\s+(?:est\s+|devient\s+)?cylindrique|cylinder(?:\s+chess)?|bords?\s+(?:gauche\s+et\s+droit\s+|lateraux\s+)?(?:se\s+rejoignent|communiquent|(?:sont\s+)?connectes)|traverser\s+les\s+bords|passer\s+d'un\s+bord\s+a\s+l'autre)\b/.test(
         clean
       )
     ) {
@@ -2214,6 +2338,93 @@ export function compileVariantRules(
         source: 'text',
         category: 'movement',
       });
+    }
+
+    // 2g. Cannon (screen capture), Immobilizer aura, Pass-through allies, Starting shields
+    if (
+      /\b(?:mode\s+canon|comme\s+(?:un|des)\s+canons?|sont\s+des\s+canons?|capture(?:r|nt)?\s+en\s+sautant\s+par[- ]dessus\s+(?:une?\s+|1\s+)?piece|mange(?:r|nt)?\s+en\s+sautant\s+par[- ]dessus\s+(?:une?\s+|1\s+)?piece)\b/.test(
+        mainClause
+      ) &&
+      !isProhibitive
+    ) {
+      sentenceMatched = true;
+      const beforePart = mainClause.split(/\b(?:capture|mange|joue|sont|mode\s+canon)\b/)[0];
+      const refs = resolveSubjectRefs(beforePart, mainClause);
+      const targets = refs.length > 0 ? refs : ['builtin:R'];
+      for (const t of targets) {
+        cannonPieces.add(t);
+        activeRules.push({
+          label: `${getPieceFilterLabel(t, allCustomPieces)} : capture façon Canon (saute par-dessus 1 pièce)`,
+          source: 'text',
+          category: 'capture',
+        });
+      }
+    }
+
+    if (
+      /\b(?:immobilis(?:e|er|ent)|paralyse(?:r|nt)?|gele(?:r|nt)?)\s+(?:les?\s+)?(?:pieces?\s+)?(?:adjacentes?|voisines?|autour|(?:ennemi(?:e|s|es)?|adversaires?|adverses?)\s+(?:adjacents?|adjacentes?|voisins?|voisines?|autour))\b|\bpieces?\s+(?:ennemi(?:e|s|es)?\s+|adverses?\s+)?(?:adjacentes?|voisines?|autour)\s+(?:au|a\s+la|du|de\s+la|des)\s+.+?\s+(?:ne\s+peuvent\s+pas\s+bouger|sont\s+(?:gelees?|immobiles?|paralysees?))\b|\baura\s+paralysante\b/.test(
+        clean
+      )
+    ) {
+      sentenceMatched = true;
+      const passiveImm = clean.match(
+        /(?:adjacentes?|voisines?|autour)\s+(?:au|a\s+la|a\s+l'|du|de\s+la|de\s+l'|des)\s+(.+?)\s+(?:ne\s+peuvent|sont)\b/
+      );
+      const refs = passiveImm
+        ? extractPieceRefs(passiveImm[1], keywordMap)
+        : resolveSubjectRefs(mainClause.split(/\b(?:immobilis|paralyse|gele)\b/)[0], mainClause);
+      const targets = refs.length > 0 ? refs : ['all'];
+      for (const t of targets) {
+        immobilizerPieces.add(t);
+        activeRules.push({
+          label: `${getPieceFilterLabel(t, allCustomPieces)} : immobilise les ennemis adjacents`,
+          source: 'text',
+          category: 'special',
+        });
+      }
+    }
+
+    if (
+      /\b(?:traverse(?:r|nt)?|passe(?:r|nt)?\s+a\s+travers)\s+(?:les?\s+|ses?\s+|leurs?\s+)?(?:pieces?\s+)?alliee?s?\b/.test(
+        mainClause
+      ) &&
+      !isProhibitive
+    ) {
+      sentenceMatched = true;
+      const refs = resolveSubjectRefs(
+        mainClause.split(/\b(?:traverse|passe)\b/)[0],
+        mainClause
+      );
+      const targets = refs.length > 0 ? refs : ['all'];
+      for (const t of targets) {
+        passThroughAlliesPieces.add(t);
+        activeRules.push({
+          label: `${getPieceFilterLabel(t, allCustomPieces)} : traverse les pièces alliées`,
+          source: 'text',
+          category: 'movement',
+        });
+      }
+    }
+
+    if (
+      /\b(?:commence(?:nt)?\s+avec\s+(?:un\s+)?bouclier|bouclier\s+(?:au\s+depart|initial|des\s+le\s+debut)|ont\s+un\s+bouclier\s+(?:au\s+depart|des\s+le\s+debut))\b/.test(
+        clean
+      )
+    ) {
+      sentenceMatched = true;
+      const refs = resolveSubjectRefs(
+        mainClause.split(/\b(?:commence|ont|bouclier)\b/)[0],
+        mainClause
+      );
+      const targets = refs.length > 0 ? refs : ['all'];
+      for (const t of targets) {
+        startingShieldPieces.add(t);
+        activeRules.push({
+          label: `${getPieceFilterLabel(t, allCustomPieces)} : commence la partie avec un bouclier`,
+          source: 'text',
+          category: 'special',
+        });
+      }
     }
 
     // 3. Special combat rules: friendly capture, turn-N capture ban, bonus action, promote on capture, kamikaze, atomic, defended pieces, hierarchy
@@ -2234,7 +2445,7 @@ export function compileVariantRules(
 
     if (
       /\b(?:pas\s+de|aucune?|interdit\s+de)\s+(?:capture|prise|manger)\b/.test(mainClause) &&
-      /\b(?:premier|1er)\s+tour\b/.test(mainClause)
+      /\b(?:premier|1er)\s+tour\b/.test(clean)
     ) {
       sentenceMatched = true;
       noCaptureBeforeTurn = Math.max(noCaptureBeforeTurn, 2);
@@ -2243,17 +2454,18 @@ export function compileVariantRules(
         source: 'text',
         category: 'capture',
       });
-    } else {
-      const beforeTurnCap = mainClause.match(
-        /\b(?:pas\s+de|aucune?)\s+(?:capture|prise)\s+(?:avant\s+le|pendant\s+les?)\s+(\d+|deux|trois|quatre|cinq)e?\s+tours?\b/
+    } else if (/\b(?:pas\s+de|aucune?|interdit\s+de)\s+(?:capture|prise|manger)\b/.test(clean)) {
+      const beforeTurnCap = clean.match(
+        /\b(avant\s+le|pendant\s+les?)\s+(\d+|deux|trois|quatre|cinq|six|sept|huit|dix)e?\s+(?:premiers?\s+)?tours?\b/
       );
       if (beforeTurnCap) {
-        const n = parseFrenchNumber(beforeTurnCap[1]);
+        const n = parseFrenchNumber(beforeTurnCap[2]);
         if (n && n > 1) {
           sentenceMatched = true;
-          noCaptureBeforeTurn = Math.max(noCaptureBeforeTurn, n);
+          const threshold = /^pendant/.test(beforeTurnCap[1]) ? n + 1 : n;
+          noCaptureBeforeTurn = Math.max(noCaptureBeforeTurn, threshold);
           activeRules.push({
-            label: `Aucune capture avant le ${n}e tour`,
+            label: `Aucune capture avant le ${threshold}e tour`,
             source: 'text',
             category: 'capture',
           });
@@ -2454,29 +2666,63 @@ export function compileVariantRules(
     }
 
     if (
-      /\b(?:echecs?\s+atomiques?|atomique|explosion\s+(?:lors|a\s+chaque|apres)\s+(?:des\s+|les\s+|une\s+)?captures?|captures?\s+explosives?|explosent?\s+(?:autour|les\s+pieces))\b/.test(
+      /\b(?:echecs?\s+atomiques?|atomic(?:\s+chess)?|atomique|explosion\s+(?:lors|a\s+chaque|apres)\s+(?:des\s+|les\s+|une\s+)?captures?|captures?\s+explosives?|explosent?\s+(?:autour|les\s+pieces|en\s+capturant|quand\s+(?:il|elle|ils|elles)\s+(?:capture|mange)))\b/.test(
         clean
       )
     ) {
       sentenceMatched = true;
-      atomicCapture = true;
-      activeRules.push({
-        label: 'Échecs atomiques (chaque capture fait exploser les pièces non-pions autour)',
-        source: 'text',
-        category: 'capture',
-      });
+      const beforeExp = mainClause.split(/\b(?:explose|explosent|atomique|explosion)\b/)[0];
+      const refs = resolveSubjectRefs(beforeExp, mainClause);
+      if (
+        refs.length > 0 &&
+        !refs.includes('all') &&
+        !/\b(?:echecs?\s+atomiques?|captures?\s+explosives?)\b/.test(clean)
+      ) {
+        for (const r of refs) {
+          atomicCapturePieces.add(r);
+          activeRules.push({
+            label: `${getPieceFilterLabel(r, allCustomPieces)} : explose autour lors d'une capture`,
+            source: 'text',
+            category: 'capture',
+          });
+        }
+      } else {
+        atomicCapture = true;
+        activeRules.push({
+          label: 'Échecs atomiques (chaque capture fait exploser les pièces non-pions autour)',
+          source: 'text',
+          category: 'capture',
+        });
+      }
     } else if (
-      /\b(?:captures?\s+(?:sont\s+)?(?:kamikazes?|mutuelles?)|kamikazes?|attaquant\s+(?:est\s+(?:aussi\s+)?detruit|disparait)|detruit\s+aussi\s+l'attaquant|meurt\s+aussi\s+en\s+(?:mangeant|capturant))\b/.test(
+      /\b(?:captures?\s+(?:sont\s+)?(?:kamikazes?|mutuelles?)|kamikazes?|attaquant\s+(?:est\s+(?:aussi\s+)?detruit|disparait)|detruit\s+aussi\s+l'attaquant|meur(?:t|ent)\s+aussi\s+en\s+(?:mangeant|capturant))\b/.test(
         clean
       )
     ) {
       sentenceMatched = true;
-      kamikazeOnCapture = true;
-      activeRules.push({
-        label: 'Capture kamikaze (la pièce qui capture est aussi détruite)',
-        source: 'text',
-        category: 'capture',
-      });
+      const beforeKami = mainClause.split(/\b(?:sont\s+kamikazes?|kamikazes?|meur|disparait)\b/)[0];
+      const refs = resolveSubjectRefs(beforeKami, mainClause);
+      if (
+        refs.length > 0 &&
+        !refs.includes('all') &&
+        !/\b(?:captures?\s+(?:sont\s+)?(?:kamikazes?|mutuelles?)|attaquant)\b/.test(clean)
+      ) {
+        for (const r of refs) {
+          kamikazeOnCapturePieces.add(r);
+          activeRules.push({
+            label: `${getPieceFilterLabel(r, allCustomPieces)} : kamikaze (détruite en capturant)`,
+            source: 'text',
+            category: 'capture',
+          });
+        }
+      } else {
+        kamikazeOnCapture = true;
+        activeRules.push({
+          label: 'Capture kamikaze (la pièce qui capture est aussi détruite)',
+          source: 'text',
+          category: 'capture',
+        });
+      }
     }
 
     if (
@@ -2930,9 +3176,9 @@ export function compileVariantRules(
       }
     }
 
-    // 7. Mandatory capture
+    // 7. Mandatory capture (FR + EN)
     if (
-      /(?:\b(?:prise|capture)s?\s+obligatoire|\bcaptures?\s+forcees?|\boblig[eé]s?\s+de\s+(?:manger|capturer|prendre)|\bdoit\s+(?:manger|capturer|prendre)\s+si\s+possible|\bdoivent\s+(?:manger|capturer|prendre)\s+si\s+possible|\bqui\s+peut\s+prendre\s+doit\s+prendre|\bil\s+faut\s+(?:manger|capturer|prendre)\s+si\s+possible)/.test(
+      /(?:\b(?:prise|capture)s?\s+obligatoire|\bmandatory\s+capture\b|\bcaptures?\s+forcees?|\boblig[eé]s?\s+de\s+(?:manger|capturer|prendre)|\bdoit\s+(?:manger|capturer|prendre)\s+si\s+possible|\bdoivent\s+(?:manger|capturer|prendre)\s+si\s+possible|\bqui\s+peut\s+prendre\s+doit\s+prendre|\bil\s+faut\s+(?:manger|capturer|prendre)\s+si\s+possible)/.test(
         clean
       )
     ) {
@@ -2947,9 +3193,9 @@ export function compileVariantRules(
       }
     }
 
-    // 8. Standard chess rule toggles (castling, en passant, double step, promotion)
+    // 8. Standard chess rule toggles (castling, en passant, double step, promotion, promotion zone & choices)
     if (
-      /(?:\bpas\s+de\s+roque|\broque\s+interdit|\bsans\s+roque|\baucun\s+roque|\bne\s+(?:peut|peuvent)\s+pas\s+roquer|\broque\s+desactive)/.test(
+      /(?:\bpas\s+de\s+roque|\bno\s+castling\b|\broque\s+interdit|\bsans\s+roque|\baucun\s+roque|\bne\s+(?:peut|peuvent)\s+pas\s+roquer|\broque\s+desactive)/.test(
         clean
       )
     ) {
@@ -2960,7 +3206,7 @@ export function compileVariantRules(
       }
     }
     if (
-      /(?:\bpas\s+de\s+prise\s+en\s+passant|\ben\s+passant\s+interdit|\bsans\s+prise\s+en\s+passant|\bpas\s+d'en\s+passant)/.test(
+      /(?:\bpas\s+de\s+prise\s+en\s+passant|\bno\s+en\s+passant\b|\ben\s+passant\s+interdit|\bsans\s+prise\s+en\s+passant|\bpas\s+d'en\s+passant)/.test(
         clean
       )
     ) {
@@ -2990,7 +3236,7 @@ export function compileVariantRules(
       }
     }
     if (
-      /(?:\bpas\s+de\s+promotion|\bpromotion(?:\s+des\s+pions)?\s+interdite|\baucune\s+promotion|\bsans\s+promotion|\bpions?\s+ne\s+(?:se\s+)?promeuvent\s+pas|\bpions?\s+ne\s+se\s+transforment?\s+pas)/.test(
+      /(?:\bpas\s+de\s+promotion|\bno\s+promotion\b|\bpromotion(?:\s+des\s+pions)?\s+interdite|\baucune\s+promotion|\bsans\s+promotion|\bpions?\s+ne\s+(?:se\s+)?promeuvent\s+pas|\bpions?\s+ne\s+se\s+transforment?\s+pas)/.test(
         clean
       )
     ) {
@@ -3004,12 +3250,60 @@ export function compileVariantRules(
         });
       }
     } else {
+      const promoZoneMatch = clean.match(
+        /(?:promeu(?:t|vent)|promotion)[^.]*(?:sur\s+les|dans\s+les)\s+(\d+|deux|trois|quatre)\s+dernieres?\s+rangees?/
+      );
+      if (promoZoneMatch) {
+        const depthN = parseFrenchNumber(promoZoneMatch[1]);
+        if (depthN && depthN >= 2) {
+          sentenceMatched = true;
+          promotionDepth = Math.max(promotionDepth, Math.min(4, depthN));
+          activeRules.push({
+            label: `Promotion des pions sur les ${promotionDepth} dernières rangées`,
+            source: 'text',
+            category: 'general',
+          });
+        }
+      } else if (
+        /\b(?:promeu(?:t|vent)|promotion)[^.]*(?:camp\s+adverse|moitie\s+adverse|avant[- ]derniere\s+rangee)\b/.test(
+          clean
+        )
+      ) {
+        sentenceMatched = true;
+        if (/avant[- ]derniere/.test(clean)) {
+          promotionDepth = Math.max(promotionDepth, 2);
+          activeRules.push({
+            label: 'Promotion des pions dès l’avant-dernière rangée',
+            source: 'text',
+            category: 'general',
+          });
+        } else {
+          promotionDepth = -1;
+          activeRules.push({
+            label: 'Promotion des pions dans tout le camp adverse',
+            source: 'text',
+            category: 'general',
+          });
+        }
+      }
+
       const promoTargetMatch = clean.match(
-        /(?:promeu(?:t|vent)|promotion|se\s+transforme(?:nt)?)\s+(?:uniquement\s+)?en\s+([a-z0-9' -]+)/
+        /(?:promeu(?:t|vent)|promotion|se\s+transforme(?:nt)?)\s+(?:uniquement\s+|seulement\s+)?en\s+([a-z0-9' ,-]+)/
       );
       if (promoTargetMatch && !clean.includes('case speciale') && !/\b(?:capture|mange)\b/.test(clean)) {
-        const refs = extractPieceRefs(promoTargetMatch[1], keywordMap);
-        if (refs.length > 0 && refs[0] !== 'all' && refs[0] !== 'builtin:Q') {
+        const refs = extractPieceRefs(promoTargetMatch[1], keywordMap).filter(
+          (r) => r !== 'all' && r !== 'custom' && r !== 'builtin'
+        );
+        if (refs.length > 1) {
+          sentenceMatched = true;
+          promoteToPieceId = undefined;
+          for (const r of refs) promotionChoicesOverride.add(r);
+          activeRules.push({
+            label: `Promotion des pions limitée à : ${refs.map((r) => getPieceFilterLabel(r, allCustomPieces)).join(', ')}`,
+            source: 'text',
+            category: 'general',
+          });
+        } else if (refs.length === 1 && (refs[0] !== 'builtin:Q' || /\buniquement\b/.test(clean))) {
           sentenceMatched = true;
           promoteToPieceId = refs[0];
           activeRules.push({
@@ -3023,7 +3317,7 @@ export function compileVariantRules(
 
     // 9. No check / custom victory rules (1-check win, N-check win, antichess, stalemate=win, king of hill, opposite rank)
     if (
-      /(?:\bpas\s+d'echec\b|\bechec\s+ignore|\bsans\s+echec\b|\broi\s+capturable\s+directement|\bpas\s+d'echec\s+et\s+mat)/.test(
+      /(?:\bpas\s+d'echec\b|\bno\s+check\b|\bechec\s+ignore|\bsans\s+echec\b|\broi\s+capturable\s+directement|\bpas\s+d'echec\s+et\s+mat)/.test(
         clean
       )
     ) {
@@ -3055,6 +3349,14 @@ export function compileVariantRules(
           category: 'victory',
         });
       }
+    } else if (/\b(?:three[- ]check|3[- ]check)\b/.test(clean)) {
+      sentenceMatched = true;
+      checksTarget = 3;
+      activeRules.push({
+        label: 'Victoire après 3 échecs infligés',
+        source: 'text',
+        category: 'victory',
+      });
     } else if (/\b(?:premier\s+qui\s+fait\s+echec\s+gagne|faire\s+echec\s+(?:fait\s+)?gagne(?:r)?)\b/.test(clean)) {
       sentenceMatched = true;
       checksTarget = 1;
@@ -3077,7 +3379,7 @@ export function compileVariantRules(
     }
 
     if (
-      /\b(?:pat\s+(?:fait\s+)?gagne(?:r)?|mettre\s+pat\s+gagne|celui\s+qui\s+est\s+pat\s+perd|pas\s+de\s+pat)\b/.test(
+      /\b(?:pat\s+(?:fait\s+)?gagne(?:r)?|stalemate\s+wins?|mettre\s+pat\s+gagne|celui\s+qui\s+est\s+pat\s+perd|pas\s+de\s+pat)\b/.test(
         clean
       )
     ) {
@@ -3111,7 +3413,7 @@ export function compileVariantRules(
     if (
       /(?:amener|placer|atteindre|aller\s+sur)[^.]*case\s+speciale[^.]*(?:gagne|victoire)/.test(clean) ||
       /(?:gagne|victoire)[^.]*(?:en\s+atteignant|sur|avec)[^.]*case\s+speciale/.test(clean) ||
-      /\broi\s+de\s+la\s+colline\b/.test(clean)
+      /\b(?:roi\s+de\s+la\s+colline|king\s+of\s+the\s+hill)\b/.test(clean)
     ) {
       const refs = extractPieceRefs(clean, keywordMap);
       const finalWinRefs = refs.length > 0 ? refs : ['builtin:K'];
@@ -3124,7 +3426,7 @@ export function compileVariantRules(
       });
     }
 
-    // 9b. Additional Victory Conditions (Bare King / Lose All Pawns / Center Hill / Eliminate All / Multi-king)
+    // 9b. Additional Victory Conditions (Bare King / Extinction of any piece type / Center Hill / Royal piece override / Points / Survival / Multi-king)
     if (
       /\b(?:depouillement|roi\s+seul\s+perd|si\s+un\s+(?:camp|joueur)\s+n'a\s+plus\s+que\s+son\s+roi[^.]*perd|gagner\s+en\s+ne\s+laissant\s+que\s+le\s+roi)\b/.test(
         clean
@@ -3139,6 +3441,18 @@ export function compileVariantRules(
       });
     }
 
+    const extinctionMatch =
+      clean.match(
+        /\b(?:perdre|n'avoir\s+plus)\s+(?:tous|toutes|aucun|aucune)\s+(?:ses|leurs|de|des)\s+(.+?)\s+(?:fait\s+perdre|perd)\b/
+      ) ||
+      clean.match(
+        /\bsi\s+un\s+(?:camp|joueur)\s+n'a\s+plus\s+(?:de|d')\s*(.+?)\s*[, ]+(?:il\s+)?perd\b/
+      ) ||
+      clean.match(
+        /\bgagner\s+en\s+(?:mangeant|capturant|eliminant)\s+(?:tous|toutes)\s+les\s+(.+?)(?:\s+adverses?)?$/
+      ) ||
+      clean.match(/\bextinction\s+(?:des|du|de\s+la)\s+(.+)$/);
+
     if (
       /\b(?:gagner\s+en\s+(?:mangeant|capturant)\s+tous\s+les\s+pions|perdre\s+tous\s+ses\s+pions\s+fait\s+perdre|plus\s+(?:aucun|de)\s+pion\s+(?:fait\s+perdre|perd)|extinction\s+des\s+pions)\b/.test(
         clean
@@ -3151,6 +3465,103 @@ export function compileVariantRules(
         source: 'text',
         category: 'victory',
       });
+    } else if (extinctionMatch) {
+      const refs = extractPieceRefs(extinctionMatch[1], keywordMap).filter(
+        (r) => r !== 'all' && r !== 'custom' && r !== 'builtin'
+      );
+      if (refs.length > 0) {
+        sentenceMatched = true;
+        for (const r of refs) {
+          if (r === 'builtin:P') {
+            loseAllPawnsLoses = true;
+            activeRules.push({
+              label: 'Extinction des pions : perdre tous ses pions fait perdre',
+              source: 'text',
+              category: 'victory',
+            });
+          } else {
+            loseAllTypeLoses.add(r);
+            activeRules.push({
+              label: `Extinction (${getPieceFilterLabel(r, allCustomPieces)}) : en perdre toutes fait perdre`,
+              source: 'text',
+              category: 'victory',
+            });
+          }
+        }
+      }
+    }
+
+    const royalMatch = clean.match(
+      /^(.+?)\s+(?:est\s+royale?|sont\s+royau(?:x|les)|remplace(?:nt)?\s+le\s+roi)\b/
+    );
+    if (royalMatch) {
+      const refs = extractPieceRefs(royalMatch[1], keywordMap).filter(
+        (r) => r !== 'all' && r !== 'custom' && r !== 'builtin'
+      );
+      if (refs.length > 0) {
+        sentenceMatched = true;
+        for (const r of refs) {
+          royalPiecesOverride.add(r);
+          activeRules.push({
+            label: `Pièce royale : ${getPieceFilterLabel(r, allCustomPieces)} (échec & mat s’appliquent à elle)`,
+            source: 'text',
+            category: 'victory',
+          });
+        }
+      }
+    }
+
+    const pointsMatch =
+      clean.match(
+        /\b(?:gagner|victoire)\s+(?:avec|en\s+atteignant|a)\s+(\d+|cinq|dix|quinze|vingt|trente)\s+points?\b/
+      ) ||
+      clean.match(
+        /\b(?:premier|le\s+premier)\s+(?:a|qui\s+atteint)\s+(\d+|cinq|dix|quinze|vingt|trente)\s+points?\s+gagne\b/
+      );
+    if (pointsMatch) {
+      const pts = parseFrenchNumber(pointsMatch[1]);
+      if (pts && pts > 0) {
+        sentenceMatched = true;
+        pointsTarget = Math.max(pointsTarget, pts);
+        activeRules.push({
+          label: `Victoire aux points : atteindre ${pointsTarget} points de capture`,
+          source: 'text',
+          category: 'victory',
+        });
+      }
+    }
+
+    const surviveMatch = clean.match(
+      /\b(?:les\s+)?(\w+)\s+gagnent\s+s'ils\s+survivent\s+(\d+|cinq|dix|quinze|vingt|trente)\s+tours?\b/
+    );
+    const drawTurnMatch = clean.match(
+      /\b(?:match\s+nul|nulle)\s+(?:au\s+bout\s+de|apres)\s+(\d+|dix|quinze|vingt|trente|cinquante)\s+tours?\b/
+    );
+    if (surviveMatch) {
+      const sides = extractSideMentionsInOrder(surviveMatch[1]);
+      const turns = parseFrenchNumber(surviveMatch[2]);
+      if (sides.length > 0 && turns && turns > 0) {
+        sentenceMatched = true;
+        maxTurnsLimit = turns;
+        surviveWinnerSide = sides[0];
+        activeRules.push({
+          label: `Survie : ${SIDE_NOUNS_PLURAL[sides[0]]} gagnent après ${turns} tours`,
+          source: 'text',
+          category: 'victory',
+        });
+      }
+    } else if (drawTurnMatch) {
+      const turns = parseFrenchNumber(drawTurnMatch[1]);
+      if (turns && turns > 0) {
+        sentenceMatched = true;
+        maxTurnsLimit = turns;
+        surviveWinnerSide = undefined;
+        activeRules.push({
+          label: `Limite de durée : match nul après ${turns} tours`,
+          source: 'text',
+          category: 'victory',
+        });
+      }
     }
 
     if (
@@ -3785,6 +4196,7 @@ export function compileVariantRules(
     onlySpecialPieces.size > 0 ||
     maxStepsPerMove > 0 ||
     wrapHorizontal ||
+    wrapVertical ||
     noCapturePieces.size > 0 ||
     captureRestrictions.length > 0 ||
     checksTarget > 0 ||
@@ -3796,6 +4208,18 @@ export function compileVariantRules(
     turnOrderParsed.isCustom ||
     teamSharedElimination ||
     allowPieceDrops ||
+    cannonPieces.size > 0 ||
+    immobilizerPieces.size > 0 ||
+    passThroughAlliesPieces.size > 0 ||
+    startingShieldPieces.size > 0 ||
+    atomicCapturePieces.size > 0 ||
+    kamikazeOnCapturePieces.size > 0 ||
+    loseAllTypeLoses.size > 0 ||
+    promotionDepth !== 1 ||
+    promotionChoicesOverride.size > 0 ||
+    royalPiecesOverride.size > 0 ||
+    pointsTarget > 0 ||
+    maxTurnsLimit > 0 ||
     pieceEvolutionOnCaptures.length > 0 ||
     timedRules.length > 0 ||
     locationTriggers.length > 0 ||
@@ -3873,6 +4297,7 @@ export function compileVariantRules(
     onlySpecialPieces: Array.from(onlySpecialPieces),
     maxStepsPerMove,
     wrapHorizontal,
+    wrapVertical,
     noCapturePieces: Array.from(noCapturePieces),
     captureRestrictions,
     checksTarget,
@@ -3888,6 +4313,19 @@ export function compileVariantRules(
     teamSharedElimination,
     allowTeammateCapture,
     allowPieceDrops,
+    cannonPieces: Array.from(cannonPieces),
+    immobilizerPieces: Array.from(immobilizerPieces),
+    passThroughAlliesPieces: Array.from(passThroughAlliesPieces),
+    startingShieldPieces: Array.from(startingShieldPieces),
+    atomicCapturePieces: Array.from(atomicCapturePieces),
+    kamikazeOnCapturePieces: Array.from(kamikazeOnCapturePieces),
+    loseAllTypeLoses: Array.from(loseAllTypeLoses),
+    promotionDepth,
+    promotionChoicesOverride: Array.from(promotionChoicesOverride),
+    royalPiecesOverride: Array.from(royalPiecesOverride),
+    pointsTarget,
+    maxTurnsLimit,
+    surviveWinnerSide,
     pieceEvolutionOnCaptures,
     timedRules,
     locationTriggers,

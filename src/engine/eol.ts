@@ -122,6 +122,7 @@ export interface ComputeEolInput {
   movesCount: number;
   recentSamePairGames?: number;
   modeMultiplier?: number; // 1 = en ligne, 0.5 = IA ou local face-à-face
+  rewardMultiplier?: number; // 1 = normal, 0.5 = 2e annulation en compétitif
 }
 
 export function computeEolTransfer(input: ComputeEolInput): EolBreakdown {
@@ -137,9 +138,12 @@ export function computeEolTransfer(input: ComputeEolInput): EolBreakdown {
     movesCount,
     recentSamePairGames = 0,
     modeMultiplier = 1,
+    rewardMultiplier = 1,
   } = input;
 
   const effectiveModeMult = modeMultiplier > 0 && modeMultiplier <= 1 ? modeMultiplier : 1;
+  const effectiveRewardMult = rewardMultiplier > 0 && rewardMultiplier <= 1 ? rewardMultiplier : 1;
+  const undoPenaltyApplied = effectiveRewardMult < 1;
   const controlledDiff = variant.controlledDifficulty || computeControlledDifficulty(variant);
   const diffMult = DIFFICULTY_COEFFICIENTS[controlledDiff];
   const gap = Math.abs(playerEol - opponentEol);
@@ -222,6 +226,9 @@ export function computeEolTransfer(input: ComputeEolInput): EolBreakdown {
           ? Math.max(1, Math.round(delta * effectiveModeMult))
           : -Math.max(1, Math.round(Math.abs(delta) * effectiveModeMult));
     }
+    if (delta > 0 && undoPenaltyApplied) {
+      delta = Math.max(1, Math.floor(delta * effectiveRewardMult));
+    }
 
     const playerAfter = Math.max(100, playerEol + delta);
     const oppAfter = Math.max(100, opponentEol - delta);
@@ -245,6 +252,7 @@ export function computeEolTransfer(input: ComputeEolInput): EolBreakdown {
       creatorMultiplier,
       modeMultiplier: effectiveModeMult,
       discoveryLossProtectionApplied: false,
+      undoPenaltyApplied: delta > 0 && undoPenaltyApplied,
       capped: false,
     };
   }
@@ -267,6 +275,9 @@ export function computeEolTransfer(input: ComputeEolInput): EolBreakdown {
       capped = true;
     }
     gain = Math.max(1, Math.round(gain * effectiveModeMult));
+    if (undoPenaltyApplied) {
+      gain = Math.max(1, Math.floor(gain * effectiveRewardMult));
+    }
 
     const oppLoss = oppFam.isDiscovery ? Math.max(1, Math.round(gain * 0.8)) : gain;
     const playerAfter = playerEol + gain;
@@ -291,6 +302,7 @@ export function computeEolTransfer(input: ComputeEolInput): EolBreakdown {
       creatorMultiplier: creatorMult,
       modeMultiplier: effectiveModeMult,
       discoveryLossProtectionApplied: false,
+      undoPenaltyApplied,
       capped,
     };
   }

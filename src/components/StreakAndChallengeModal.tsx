@@ -4,12 +4,16 @@ import { Award, Check, Crown, Lock, Sparkles, Trophy, X } from 'lucide-react';
 import type { Profile } from '../types/chess';
 import {
   ALL_CHALLENGE_BOT_LEVELS,
+  BOT_RESPECT_GOLD_BONUS,
   CHALLENGE_VARIANTS,
   getBotChallengeProgress,
+  SECRET_REBELLION_16_GOLD_BONUS,
+  SECRET_REBELLION_GOLD_BONUS,
 } from '../utils/botChallenge';
 import { getStreakRank, getStreakRewardSummary } from '../utils/streaks';
 import type { BotChallengeTier } from './BotRebellionModal';
 import { ChessPieceArtwork } from './ChessPieceArtwork';
+import { GoldShardIcon } from './GoldShardIcon';
 
 interface StreakAndChallengeModalProps {
   open: boolean;
@@ -147,17 +151,20 @@ export const StreakAndChallengeModal: React.FC<StreakAndChallengeModalProps> = (
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-slate-100">
                   <Award className="w-4 h-4 text-sky-400 shrink-0" />
-                  <span>Pièces d’or quotidiennes (Jour {streak} · ∞)</span>
+                  <span>Éclats d’or quotidiens (Jour {streak} · ∞)</span>
                 </div>
-                <span className="text-xs font-mono-num font-bold text-amber-400">
-                  {goldCoins} Pièces d’or
+                <span className="inline-flex items-center gap-1 text-xs font-mono-num font-bold text-amber-400">
+                  <GoldShardIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {goldCoins} Éclat{goldCoins > 1 ? 's' : ''} d’or
+                  </span>
                 </span>
               </div>
               <p className="text-xs text-slate-700 dark:text-slate-300 font-medium">
                 {todayReward.rewardLabel}
               </p>
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                Les pièces d’or quotidiennes (+2 🪙/jour) continuent à l’infini, tandis que les prix bonus tous les 10 jours s’arrêtent au 1000e jour ({streak <= 1000 ? `${streak} / 1000 j` : '1000 / 1000 j atteints'}). Personnalisez vos effets dans <span className="font-semibold">Paramètres → Pièces d’or</span>.
+                Les éclats d’or quotidiens (+1 éclat/jour) continuent à l’infini, tandis que les prix bonus tous les 10 jours s’arrêtent au 1000e jour ({streak <= 1000 ? `${streak} / 1000 j` : '1000 / 1000 j atteints'}). Personnalisez vos effets dans <span className="font-semibold">Paramètres → Éclats d’or</span>.
               </p>
             </div>
           </div>
@@ -182,8 +189,14 @@ export const StreakAndChallengeModal: React.FC<StreakAndChallengeModalProps> = (
                         {botProg.completed8}/{botProg.total8}
                       </span>
                     </div>
-                    <div className="text-[11px] text-slate-600 dark:text-slate-300/90 mt-0.5">
-                      +250 🪙, titre « Briseur des 8 Bots », Poney Cosmique (🦄), Automate Suprême (🤖) & variante 8×8.
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300/90 mt-0.5 flex flex-wrap items-center gap-1">
+                      <span className="inline-flex items-center gap-0.5 font-mono-num font-semibold text-amber-500 dark:text-amber-300">
+                        +{SECRET_REBELLION_GOLD_BONUS.toLocaleString('fr-FR')}
+                        <GoldShardIcon className="w-3 h-3 shrink-0" />
+                      </span>
+                      <span>
+                        , titre « Briseur des 8 Bots », Poney Cosmique (🦄), Automate Suprême (🤖) & variante 8×8.
+                      </span>
                     </div>
                   </div>
                   {profile.botRebellionUnlocked && onOpenRebellionScene && (
@@ -222,8 +235,14 @@ export const StreakAndChallengeModal: React.FC<StreakAndChallengeModalProps> = (
                         {botProg.completed16}/{botProg.total16}
                       </span>
                     </div>
-                    <div className="text-[11px] text-slate-600 dark:text-slate-300/90 mt-0.5">
-                      +1 500 🪙, titre « Dompteur des 16 Bots », Léviathan (🐉), Souverain Cybernétique (☄) & variante 10×10.
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300/90 mt-0.5 flex flex-wrap items-center gap-1">
+                      <span className="inline-flex items-center gap-0.5 font-mono-num font-semibold text-amber-500 dark:text-amber-300">
+                        +{SECRET_REBELLION_16_GOLD_BONUS.toLocaleString('fr-FR')}
+                        <GoldShardIcon className="w-3 h-3 shrink-0" />
+                      </span>
+                      <span>
+                        , titre « Dompteur des 16 Bots », Léviathan (🐉), Souverain Cybernétique (☄) & variante 10×10.
+                      </span>
                     </div>
                   </div>
                   {profile.botRebellion16Unlocked && onOpenRebellionScene && (
@@ -272,8 +291,14 @@ export const StreakAndChallengeModal: React.FC<StreakAndChallengeModalProps> = (
                         {botProg.completed20}/{botProg.total20}
                       </span>
                     </div>
-                    <div className="text-[11px] text-slate-600 dark:text-slate-300/90 mt-0.5">
-                      +3 000 🪙, titre « Respect Éternel des Bots », L’Oracle Éternel (👑), Golem d’Éternité (◆), Carte dorée & Sanctuaire 10×10.
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300/90 mt-0.5 flex flex-wrap items-center gap-1">
+                      <span className="inline-flex items-center gap-0.5 font-mono-num font-semibold text-amber-500 dark:text-amber-300">
+                        +{BOT_RESPECT_GOLD_BONUS.toLocaleString('fr-FR')}
+                        <GoldShardIcon className="w-3 h-3 shrink-0" />
+                      </span>
+                      <span>
+                        , titre « Respect Éternel des Bots », L’Oracle Éternel (👑), Golem d’Éternité (◆), Carte dorée & Sanctuaire 10×10.
+                      </span>
                     </div>
                   </div>
                   {profile.botRespectUnlocked && onOpenRebellionScene && (

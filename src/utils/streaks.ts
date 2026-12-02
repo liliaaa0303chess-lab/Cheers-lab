@@ -89,40 +89,40 @@ export function getStreakRewardSummary(streak: number): {
 } {
   const safe = Math.max(1, Math.trunc(streak || 1));
   const rewardDay = isStreakRewardDay(safe);
-  const coinsAwarded = 2 + (rewardDay ? 5 : 0);
+  const coinsAwarded = 1 + (rewardDay ? 4 : 0);
 
   if (safe === 30) {
     return {
       isRewardDay: true,
-      rewardLabel: 'Prix des 10 jours (Jour 30 / 1000) : +2 Pièces d’or + 5 bonus + Pièce « Dame Éclipse »',
+      rewardLabel: 'Prix des 10 jours (Jour 30 / 1000) : +1 Éclat d’or + 4 bonus + Pièce « Dame Éclipse »',
       coinsAwarded,
     };
   }
   if (safe === 60) {
     return {
       isRewardDay: true,
-      rewardLabel: 'Prix des 10 jours (Jour 60 / 1000) : +2 Pièces d’or + 5 bonus + Pièce « Roi Fantôme »',
+      rewardLabel: 'Prix des 10 jours (Jour 60 / 1000) : +1 Éclat d’or + 4 bonus + Pièce « Roi Fantôme »',
       coinsAwarded,
     };
   }
   if (safe === 1000) {
     return {
       isRewardDay: true,
-      rewardLabel: 'Dernier prix des 10 jours (Jour 1000 / 1000) : +2 Pièces d’or + 5 bonus · Les pièces d’or continuent ensuite à l’infini !',
+      rewardLabel: 'Dernier prix des 10 jours (Jour 1000 / 1000) : +1 Éclat d’or + 4 bonus · Les éclats d’or continuent ensuite à l’infini !',
       coinsAwarded,
     };
   }
   if (rewardDay) {
     return {
       isRewardDay: true,
-      rewardLabel: `Prix des 10 jours (Jour ${safe} / 1000) : +2 Pièces d’or + 5 bonus`,
+      rewardLabel: `Prix des 10 jours (Jour ${safe} / 1000) : +1 Éclat d’or + 4 bonus`,
       coinsAwarded,
     };
   }
   if (safe > 1000) {
     return {
       isRewardDay: false,
-      rewardLabel: '+2 Pièces d’or du jour (infini) · Les prix tous les 10 jours se sont arrêtés à 1000 j',
+      rewardLabel: '+1 Éclat d’or du jour (infini) · Les prix tous les 10 jours se sont arrêtés à 1000 j',
       coinsAwarded,
     };
   }
@@ -130,7 +130,7 @@ export function getStreakRewardSummary(streak: number): {
   const nextTen = Math.min(1000, Math.floor(safe / 10) * 10 + 10);
   return {
     isRewardDay: false,
-    rewardLabel: `+2 Pièces d’or du jour (infini) · Prochain prix tous les 10 jours : Jour ${nextTen} / 1000`,
+    rewardLabel: `+1 Éclat d’or du jour (infini) · Prochain prix tous les 10 jours : Jour ${nextTen} / 1000`,
     coinsAwarded,
   };
 }

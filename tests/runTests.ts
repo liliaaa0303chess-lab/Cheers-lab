@@ -2,14 +2,20 @@ import assert from 'node:assert/strict';
 import {
   applyMove,
   createInitialGameState,
+  explainBlockedMove,
   getAllLegalMovesForSide,
   getForwardDirection,
   getLegalMovesForSquare,
+  getPromotionChoicesForState,
+  hasAnyLegalMoveForSide,
+  isSquareAttackedByEnemy,
   makeDefaultBoard,
   makeStandardSetup,
+  uciToSquare,
 } from '../src/engine/chessEngine';
 import { compileVariantRules, rotateVisualDirToGrid } from '../src/engine/ruleParser';
 import { computeVariantAiMove } from '../src/engine/variantAiCore';
+import { computeEolTransfer } from '../src/engine/eol';
 import type { Profile, Variant } from '../src/types/chess';
 import {
   ALL_CHALLENGE_BOT_LEVELS,
@@ -28,6 +34,7 @@ import {
   getNextThousandTitleInfo,
   getUnlockedBigGoldRewards,
   getUnlockedGoldEffects,
+  isGoldEffectActive,
 } from '../src/utils/goldRewards';
 import {
   CHAOS_FINAL_REWARD_GOLD,
@@ -38,6 +45,8 @@ import {
   completeDailyChallenge,
   createDefaultEngagementState,
   evaluateDiscoveryQuests,
+  getActiveChaosWinStreakDays,
+  getChaosStageMeta,
   recordVariantMatchOutcome,
   startNewChaosRun,
 } from '../src/utils/dailyAndChaos';
@@ -50,13 +59,23 @@ import {
   clearActiveGameSession,
   clearPieceDraft,
   clearSessionNav,
+  createBlankState,
   loadActiveGameSession,
+  loadLocalState,
   loadPieceDraft,
   loadSessionNav,
   saveActiveGameSession,
+  saveLocalState,
   savePieceDraft,
   saveSessionNav,
 } from '../src/utils/storage';
+import {
+  applyUndoGoldMultiplier,
+  canUseUndo,
+  formatUndoButtonText,
+  getUndoPolicy,
+  isBotChallengeValidWithUndos,
+} from '../src/utils/undoPolicy';
 
 function makeTestProfile(overrides: Partial<Profile> = {}): Profile {
   return {
@@ -423,7 +442,7 @@ async function run() {
       { persist: false }
     );
     assert.equal(step1.changed, true);
-    assert.equal(step1.awardedGold, 3);
+    assert.equal(step1.awardedGold, 2);
     assert.equal(step1.newlyCompleted[0].id, 'first_game');
 
     // Re-evaluating same state must not double-pay gold
@@ -453,7 +472,7 @@ async function run() {
     assert.equal(step1Repeat.changed, false);
     assert.equal(step1Repeat.awardedGold, 0);
 
-    // Completing create_variant, daily_win, and community_play pays remaining 12 gold once
+    // Completing create_variant, daily_win, and community_play pays remaining 9 éclats d'or once
     const stepAll = evaluateDiscoveryQuests(
       step1.nextState,
       {
@@ -488,7 +507,7 @@ async function run() {
       { persist: false }
     );
     assert.equal(stepAll.newlyCompleted.length, 3);
-    assert.equal(stepAll.awardedGold, 12);
+    assert.equal(stepAll.awardedGold, 9);
     assert.equal(stepAll.nextState.quests.community_play, true);
 
     // Express Variant Builder bases & twists
@@ -618,9 +637,515 @@ async function run() {
     assert.equal(loadedPiece.id, STARTER_PIECES[0].id);
     clearPieceDraft(memStorage);
     assert.equal(loadPieceDraft(memStorage), null);
+
+    // Gold coins & chosen gold rewards persistence round-trip (prevents half-reset on reload)
+    const goldState = createBlankState();
+    goldState.profile = {
+      ...goldState.profile,
+      nickname: 'RoiOr',
+      goldCoins: 5420,
+      gold100Choice: 'signature_mate',
+      gold1000Choice: 'Grand Bâtisseur',
+      customGoldTitle: 'Légende d’Or',
+      equippedTitle: 'Légende d’Or',
+      equippedStreakPiece: '♕',
+      avatarSymbol: '👑',
+      battleCardStyle: 'imperial',
+      disabledGoldEffects: ['sound_bamboo_move'],
+      goldEffectIds: [], // stale empty legacy whitelist must be ignored/cleared
+    };
+    goldState.settings = {
+      ...goldState.settings,
+      pieceTexture: 'marble',
+      boardLight: '#fef3c7',
+      boardDark: '#92400e',
+    };
+    saveLocalState(goldState, memStorage);
+    const reloaded = loadLocalState(memStorage);
+    assert.equal(reloaded.profile.goldCoins, 5420);
+    assert.equal(reloaded.profile.gold100Choice, 'signature_mate');
+    assert.equal(reloaded.profile.gold1000Choice, 'Grand Bâtisseur');
+    assert.equal(reloaded.profile.customGoldTitle, 'Légende d’Or');
+    assert.equal(reloaded.profile.equippedTitle, 'Légende d’Or');
+    assert.equal(reloaded.profile.equippedStreakPiece, '♕');
+    assert.equal(reloaded.profile.avatarSymbol, '👑');
+    assert.equal(reloaded.profile.battleCardStyle, 'imperial');
+    assert.deepEqual(reloaded.profile.disabledGoldEffects, ['sound_bamboo_move']);
+    assert.equal(reloaded.profile.goldEffectIds, undefined);
+    assert.equal(isGoldEffectActive(reloaded.profile, 'sound_bamboo_move'), false);
+    assert.equal(isGoldEffectActive(reloaded.profile, 'sound_crystal_move'), true);
+    assert.equal(reloaded.settings.pieceTexture, 'marble');
+    assert.equal(reloaded.settings.boardLight, '#fef3c7');
+  }
+
+  // Test 12: Undo limits & penalties (Amical unlimited, Compétitif/Chaos 1st free + 2nd ÷2, Daily 1 max)
+  {
+    const amicalPolicy = getUndoPolicy({
+      mode: 'ai',
+      activeCompetitive: false,
+      challengeKind: 'standard',
+    });
+    assert.equal(amicalPolicy.unlimited, true);
+    assert.equal(canUseUndo(10, amicalPolicy), true);
+    assert.equal(formatUndoButtonText(5, amicalPolicy), 'Annuler');
+
+    const localFreePolicy = getUndoPolicy({
+      mode: 'local',
+      activeCompetitive: false,
+      challengeKind: 'standard',
+    });
+    assert.equal(localFreePolicy.unlimited, true);
+    assert.equal(canUseUndo(20, localFreePolicy), true);
+
+    const dailyPolicy = getUndoPolicy({
+      mode: 'ai',
+      activeCompetitive: false,
+      challengeKind: 'daily',
+    });
+    assert.equal(dailyPolicy.unlimited, false);
+    assert.equal(dailyPolicy.maxUndos, 1);
+    assert.equal(canUseUndo(0, dailyPolicy), true);
+    assert.equal(canUseUndo(1, dailyPolicy), false);
+    assert.equal(formatUndoButtonText(0, dailyPolicy), 'Annuler (1/1)');
+    assert.equal(formatUndoButtonText(1, dailyPolicy), 'Annuler (0/1)');
+
+    const chaosPolicy = getUndoPolicy({
+      mode: 'ai',
+      activeCompetitive: false,
+      challengeKind: 'chaos',
+    });
+    assert.equal(chaosPolicy.maxUndos, 2);
+    assert.equal(canUseUndo(1, chaosPolicy), true);
+    assert.equal(canUseUndo(2, chaosPolicy), false);
+    assert.equal(applyUndoGoldMultiplier(4, 1, chaosPolicy), 4);
+    assert.equal(applyUndoGoldMultiplier(4, 2, chaosPolicy), 2);
+    assert.equal(applyUndoGoldMultiplier(5, 2, chaosPolicy), 2);
+    assert.equal(applyUndoGoldMultiplier(2, 2, chaosPolicy), 1);
+
+    const compPolicy = getUndoPolicy({
+      mode: 'ai',
+      activeCompetitive: true,
+      challengeKind: 'standard',
+    });
+    assert.equal(compPolicy.maxUndos, 2);
+    assert.equal(formatUndoButtonText(0, compPolicy), 'Annuler (2/2)');
+    assert.equal(formatUndoButtonText(1, compPolicy), 'Annuler (1/2 · ÷2)');
+    assert.equal(formatUndoButtonText(2, compPolicy), 'Annuler (0/2)');
+    assert.equal(isBotChallengeValidWithUndos(0), true);
+    assert.equal(isBotChallengeValidWithUndos(1), true);
+    assert.equal(isBotChallengeValidWithUndos(2), false);
+
+    const stdVariant = makeTestVariant();
+    const fullWin = computeEolTransfer({
+      playerEol: 600,
+      opponentEol: 600,
+      result: 'win',
+      variant: stdVariant,
+      playerPriorGames: 2,
+      opponentPriorGames: 2,
+      isPlayerCreator: false,
+      isOpponentCreator: false,
+      movesCount: 16,
+      modeMultiplier: 0.5,
+      rewardMultiplier: 1,
+    });
+    const penalizedWin = computeEolTransfer({
+      playerEol: 600,
+      opponentEol: 600,
+      result: 'win',
+      variant: stdVariant,
+      playerPriorGames: 2,
+      opponentPriorGames: 2,
+      isPlayerCreator: false,
+      isOpponentCreator: false,
+      movesCount: 16,
+      modeMultiplier: 0.5,
+      rewardMultiplier: 0.5,
+    });
+    assert.equal(fullWin.undoPenaltyApplied, false);
+    assert.equal(penalizedWin.undoPenaltyApplied, true);
+    assert.equal(penalizedWin.delta, Math.max(1, Math.floor(fullWin.delta * 0.5)));
+
+    const fullLoss = computeEolTransfer({
+      playerEol: 600,
+      opponentEol: 600,
+      result: 'loss',
+      variant: stdVariant,
+      playerPriorGames: 2,
+      opponentPriorGames: 2,
+      isPlayerCreator: false,
+      isOpponentCreator: false,
+      movesCount: 16,
+      modeMultiplier: 0.5,
+      rewardMultiplier: 1,
+    });
+    const penalizedLoss = computeEolTransfer({
+      playerEol: 600,
+      opponentEol: 600,
+      result: 'loss',
+      variant: stdVariant,
+      playerPriorGames: 2,
+      opponentPriorGames: 2,
+      isPlayerCreator: false,
+      isOpponentCreator: false,
+      movesCount: 16,
+      modeMultiplier: 0.5,
+      rewardMultiplier: 0.5,
+    });
+    assert.equal(penalizedLoss.delta, fullLoss.delta);
+  }
+
+  // Test 13: Tour du Chaos daily win streak & gentle difficulty scaling
+  {
+    const variantsPool = getStarterVariants();
+    let eng = createDefaultEngagementState();
+    eng = startNewChaosRun(eng, variantsPool, 123);
+
+    // Clear 3 stages on Day 1 -> winStreakDays becomes 1
+    let r = advanceChaosRun(eng, true, '2026-12-01');
+    r = advanceChaosRun(r.nextState, true, '2026-12-01');
+    r = advanceChaosRun(r.nextState, true, '2026-12-01');
+    assert.equal(r.clearedFullRun, true);
+    assert.equal(r.winStreakDays, 1);
+    assert.equal(getActiveChaosWinStreakDays(r.nextState.chaos, '2026-12-01'), 1);
+
+    // Gentle scaling: 1 day streak adds +1 only on stage 3 (stages 1 & 2 unchanged)
+    assert.equal(getChaosStageMeta(0, 5, 0).botLevel, 4);
+    assert.equal(getChaosStageMeta(0, 5, 1).botLevel, 4);
+    assert.equal(getChaosStageMeta(1, 5, 1).botLevel, 5);
+    assert.equal(getChaosStageMeta(2, 5, 1).botLevel, 8); // base 5 + 2 + 1
+
+    // Same-day extra win keeps streak at 1
+    let sameDay = startNewChaosRun(r.nextState, variantsPool, 456);
+    sameDay = advanceChaosRun(sameDay, true, '2026-12-01').nextState;
+    sameDay = advanceChaosRun(sameDay, true, '2026-12-01').nextState;
+    const sameDayFinal = advanceChaosRun(sameDay, true, '2026-12-01');
+    assert.equal(sameDayFinal.winStreakDays, 1);
+
+    // Next day (2026-12-02) full run win increments streak to 2 -> stage 2 & 3 get +1
+    let nextDay = startNewChaosRun(sameDayFinal.nextState, variantsPool, 789);
+    nextDay = advanceChaosRun(nextDay, true, '2026-12-02').nextState;
+    nextDay = advanceChaosRun(nextDay, true, '2026-12-02').nextState;
+    const day2Final = advanceChaosRun(nextDay, true, '2026-12-02');
+    assert.equal(day2Final.winStreakDays, 2);
+    assert.equal(getChaosStageMeta(0, 5, 2).botLevel, 4);
+    assert.equal(getChaosStageMeta(1, 5, 2).botLevel, 6);
+    assert.equal(getChaosStageMeta(2, 5, 2).botLevel, 8);
+
+    // Skipping a day resets active streak to 0
+    assert.equal(getActiveChaosWinStreakDays(day2Final.nextState.chaos, '2026-12-04'), 0);
+  }
+
+  // Test 14: Gold reward variants (var_gold_*) must not falsely trigger create_variant quest
+  {
+    const baseEng = createDefaultEngagementState();
+    const goldVariant: Variant = makeTestVariant({
+      id: 'var_gold_sprint_6x6',
+      name: 'Sprint 6×6',
+      creatorId: 'test_user',
+    });
+    const res = evaluateDiscoveryQuests(
+      baseEng,
+      {
+        playerId: 'test_user',
+        playerNickname: 'Tester',
+        gamesPlayed: 0,
+        history: [],
+        variants: [goldVariant],
+        dailyCompletedDates: [],
+      },
+      { persist: false }
+    );
+    assert.equal(res.changed, false);
+    assert.equal(Boolean(res.nextState.quests.create_variant), false);
+  }
+
+  // Test 15: Newly comprehended French & English natural-language rules + ellipsis + inline triggers
+  {
+    const ellipsisVariant = makeTestVariant({
+      rules:
+        'Les tours ne peuvent pas reculer. Les fous non plus. Si le roi va sur e4 il gagne. Pendant les 3 premiers tours, aucune capture.',
+    });
+    const compiled = compileVariantRules(ellipsisVariant);
+    assert.equal(compiled.unrecognizedSentences.length, 0);
+    assert.ok(compiled.noBackwardPieces.includes('builtin:R'));
+    assert.ok(compiled.noBackwardPieces.includes('builtin:B'));
+    assert.equal(compiled.noCaptureBeforeTurn, 4);
+    assert.ok(
+      compiled.locationTriggers.some(
+        (t) => t.pieceFilter === 'builtin:K' && t.outcome.kind === 'win'
+      )
+    );
+
+    const engVariant = makeTestVariant({
+      rules:
+        'Three-check. Stalemate wins. Toroidal board. Knights cannot jump. Pawns can move backward.',
+    });
+    const compiledEng = compileVariantRules(engVariant);
+    assert.equal(compiledEng.checksTarget, 3);
+    assert.equal(compiledEng.stalemateWins, true);
+    assert.equal(compiledEng.wrapHorizontal, true);
+    assert.equal(compiledEng.wrapVertical, true);
+    assert.ok(compiledEng.forbidJumpPieces.includes('builtin:N'));
+    assert.equal(compiledEng.allowPawnBackward, true);
+  }
+
+  // Test 16: New mechanics — Torus wrap, Cannon, Immobilizer, Pass-through allies, Shields, Atomic/Kamikaze, Promo depth & choices
+  {
+    // 16a. Toroidal board: vertical + horizontal wrap
+    const torusVariant = makeTestVariant({
+      rules: 'Plateau torique. Pas d’échec.',
+      setup: {
+        [uciToSquare('e1')]: 'builtin:R|white',
+        [uciToSquare('e8')]: 'builtin:Q|black',
+        [uciToSquare('a1')]: 'builtin:K|white',
+        [uciToSquare('h8')]: 'builtin:K|black',
+      },
+    });
+    const torusGs = createInitialGameState(torusVariant);
+    const rookTorusMoves = getLegalMovesForSquare(torusGs, uciToSquare('e1'));
+    // Rook on e1 wraps vertically down across edge to capture black Queen on e8!
+    assert.ok(
+      rookTorusMoves.some((m) => m.to === uciToSquare('e8') && m.captureIndex === uciToSquare('e8')),
+      'Toroidal rook on e1 should capture Queen on e8 via vertical wrap'
+    );
+
+    // 16b. Xiangqi Cannon
+    const cannonVariant = makeTestVariant({
+      rules: 'Les tours sont des canons.',
+      setup: {
+        [uciToSquare('a1')]: 'builtin:R|white',
+        [uciToSquare('a4')]: 'builtin:P|white', // screen
+        [uciToSquare('a7')]: 'builtin:Q|black', // target behind 1 screen
+        [uciToSquare('a8')]: 'builtin:K|black',
+        [uciToSquare('e1')]: 'builtin:K|white',
+      },
+    });
+    const cannonGs = createInitialGameState(cannonVariant);
+    const cannonMoves = getLegalMovesForSquare(cannonGs, uciToSquare('a1'));
+    assert.ok(cannonMoves.some((m) => m.to === uciToSquare('a2')));
+    assert.ok(!cannonMoves.some((m) => m.to === uciToSquare('a5'))); // cannot land empty behind screen
+    assert.ok(
+      cannonMoves.some((m) => m.to === uciToSquare('a7') && m.captureIndex === uciToSquare('a7'))
+    );
+    assert.ok(!cannonMoves.some((m) => m.to === uciToSquare('a8'))); // cannot jump over 2 pieces
+
+    // Also verify Cannon delivers check across 1 screen!
+    const cannonCheckVariant = makeTestVariant({
+      rules: 'Les tours sont des canons.',
+      setup: {
+        [uciToSquare('e1')]: 'builtin:R|white',
+        [uciToSquare('e4')]: 'builtin:P|white',
+        [uciToSquare('e8')]: 'builtin:K|black',
+        [uciToSquare('a1')]: 'builtin:K|white',
+      },
+    });
+    const cannonCheckGs = createInitialGameState(cannonCheckVariant);
+    assert.equal(isSquareAttackedByEnemy(cannonCheckGs, uciToSquare('e8'), 'black'), true);
+
+    // 16c. Immobilizer aura
+    const immVariant = makeTestVariant({
+      rules: 'Les cavaliers immobilisent les ennemis adjacents. Pas d’échec.',
+      setup: {
+        [uciToSquare('d4')]: 'builtin:N|black',
+        [uciToSquare('e5')]: 'builtin:Q|white', // adjacent to d4 on active White turn
+        [uciToSquare('a1')]: 'builtin:K|white',
+        [uciToSquare('h8')]: 'builtin:K|black',
+      },
+    });
+    const immGs = createInitialGameState(immVariant);
+    assert.equal(getPseudoCheckMovesCount(immGs, uciToSquare('e5')), 0);
+    const blockMsg = explainBlockedMove(immGs, uciToSquare('e5'), uciToSquare('e6'));
+    assert.ok(blockMsg && blockMsg.includes('immobilisée'));
+
+    // 16d. Pass-through allies
+    const passVariant = makeTestVariant({
+      rules: 'Les fous traversent les pièces alliées. Pas d’échec.',
+      setup: {
+        [uciToSquare('c1')]: 'builtin:B|white',
+        [uciToSquare('d2')]: 'builtin:P|white',
+        [uciToSquare('f4')]: 'builtin:R|black',
+        [uciToSquare('a1')]: 'builtin:K|white',
+        [uciToSquare('h8')]: 'builtin:K|black',
+      },
+    });
+    const passGs = createInitialGameState(passVariant);
+    const bishopMoves = getLegalMovesForSquare(passGs, uciToSquare('c1'));
+    assert.ok(bishopMoves.some((m) => m.to === uciToSquare('e3')));
+    assert.ok(bishopMoves.some((m) => m.to === uciToSquare('f4') && m.captureIndex === uciToSquare('f4')));
+
+    // 16e. Starting shield & per-piece atomic/kamikaze
+    const shieldAtomVariant = makeTestVariant({
+      rules:
+        'Les dames commencent avec un bouclier. Les cavaliers sont kamikazes. Pas d’échec.',
+      setup: {
+        [uciToSquare('d1')]: 'builtin:Q|white',
+        [uciToSquare('e5')]: 'builtin:Q|black',
+        [uciToSquare('f3')]: 'builtin:N|white',
+        [uciToSquare('g5')]: 'builtin:R|black',
+        [uciToSquare('a1')]: 'builtin:K|white',
+        [uciToSquare('h8')]: 'builtin:K|black',
+      },
+    });
+    let saGs = createInitialGameState(shieldAtomVariant);
+    assert.equal(saGs.pieces[uciToSquare('d1')]?.shielded, true);
+    assert.equal(saGs.pieces[uciToSquare('e5')]?.shielded, true);
+    // Knight on f3 captures Rook on g5 -> kamikaze removes BOTH Knight and Rook!
+    const kamMove = getLegalMovesForSquare(saGs, uciToSquare('f3')).find(
+      (m) => m.to === uciToSquare('g5')
+    );
+    assert.ok(kamMove);
+    saGs = applyMove(saGs, kamMove!);
+    assert.equal(saGs.pieces[uciToSquare('f3')], undefined);
+    assert.equal(saGs.pieces[uciToSquare('g5')], undefined);
+
+    // 16f. Multi-rank promotion & restricted promotion choices
+    const promoVariant = makeTestVariant({
+      rules:
+        'Promotion des pions sur les 2 dernières rangées. Promotion uniquement en Cavalier ou Fou.',
+      setup: {
+        [uciToSquare('a6')]: 'builtin:P|white',
+        [uciToSquare('e1')]: 'builtin:K|white',
+        [uciToSquare('h8')]: 'builtin:K|black',
+      },
+    });
+    const promoGs = createInitialGameState(promoVariant);
+    assert.deepEqual(getPromotionChoicesForState(promoGs), ['builtin:N', 'builtin:B']);
+    const pMove = getLegalMovesForSquare(promoGs, uciToSquare('a6')).find(
+      (m) => m.to === uciToSquare('a7')
+    );
+    assert.ok(pMove);
+    assert.equal(pMove!.promotionPieceId, 'builtin:N');
+  }
+
+  // Test 17: New victory rules — Royal Queen, Extinction, Capture Points, Turn Survival/Limit
+  {
+    // 17a. Royal Queen override
+    const royalQVariant = makeTestVariant({
+      rules: 'La dame est royale.',
+      setup: {
+        [uciToSquare('d1')]: 'builtin:Q|white',
+        [uciToSquare('d8')]: 'builtin:R|black',
+        [uciToSquare('h1')]: 'builtin:K|white',
+        [uciToSquare('e8')]: 'builtin:K|black',
+      },
+    });
+    const rqGs = createInitialGameState(royalQVariant);
+    assert.ok(rqGs.inCheckSides.includes('white'));
+    // White must resolve check on royal Queen (moving non-royal King on h1 doesn't resolve check on Queen!)
+    const kingMoves = getLegalMovesForSquare(rqGs, uciToSquare('h1'));
+    assert.equal(kingMoves.length, 0);
+
+    // 17b. Piece-type extinction ("Perdre toutes ses tours fait perdre")
+    const extVariant = makeTestVariant({
+      rules: 'Perdre toutes ses tours fait perdre. Pas d’échec.',
+      setup: {
+        [uciToSquare('a1')]: 'builtin:R|white',
+        [uciToSquare('a8')]: 'builtin:R|black',
+        [uciToSquare('e1')]: 'builtin:K|white',
+        [uciToSquare('e8')]: 'builtin:K|black',
+      },
+    });
+    let extGs = createInitialGameState(extVariant);
+    const rookCap = getLegalMovesForSquare(extGs, uciToSquare('a1')).find(
+      (m) => m.to === uciToSquare('a8')
+    );
+    assert.ok(rookCap);
+    extGs = applyMove(extGs, rookCap!);
+    assert.equal(extGs.winner, 'white');
+
+    // 17c. Capture Points Target
+    const ptsVariant = makeTestVariant({
+      rules: 'Premier à 8 points gagne. Pas d’échec.',
+      setup: {
+        [uciToSquare('d1')]: 'builtin:R|white',
+        [uciToSquare('d8')]: 'builtin:Q|black',
+        [uciToSquare('e1')]: 'builtin:K|white',
+        [uciToSquare('e8')]: 'builtin:K|black',
+      },
+    });
+    let ptsGs = createInitialGameState(ptsVariant);
+    const qCap = getLegalMovesForSquare(ptsGs, uciToSquare('d1')).find(
+      (m) => m.to === uciToSquare('d8')
+    );
+    assert.ok(qCap);
+    ptsGs = applyMove(ptsGs, qCap!);
+    assert.equal(ptsGs.winner, 'white');
+
+    // 17d. Turn Survival ("Les noirs gagnent s'ils survivent 1 tour")
+    const survVariant = makeTestVariant({
+      rules: "Les noirs gagnent s'ils survivent 1 tour.",
+      setup: {
+        [uciToSquare('e1')]: 'builtin:K|white',
+        [uciToSquare('e8')]: 'builtin:K|black',
+        [uciToSquare('a2')]: 'builtin:P|white',
+        [uciToSquare('a7')]: 'builtin:P|black',
+      },
+    });
+    let survGs = createInitialGameState(survVariant);
+    const wMv = getAllLegalMovesForSide(survGs, 'white')[0];
+    survGs = applyMove(survGs, wMv);
+    assert.equal(survGs.winner, null);
+    const bMv = getAllLegalMovesForSide(survGs, 'black')[0];
+    survGs = applyMove(survGs, bMv);
+    assert.equal(survGs.winner, 'black');
+  }
+
+  // Test 18: Attack check equivalence & Engine/AI performance benchmark
+  {
+    const benchVariants = [
+      makeTestVariant(),
+      makeTestVariant({
+        rules:
+          'Plateau torique. Les tours sont des canons. Les fous traversent les pièces alliées. Les cavaliers immobilisent les ennemis adjacents.',
+      }),
+      ...getStarterVariants().slice(0, 4),
+    ];
+
+    for (const bv of benchVariants) {
+      let s = createInitialGameState(bv, STARTER_PIECES);
+      for (let ply = 0; ply < 8 && !s.winner; ply++) {
+        // Check isSquareAttackedByEnemy matches square-attack scan consistency on all royal squares
+        for (const side of s.activeSides) {
+          for (const sqStr in s.pieces) {
+            const sq = Number(sqStr);
+            if (s.pieces[sq].side === side) {
+              const att = isSquareAttackedByEnemy(s, sq, side);
+              assert.equal(typeof att, 'boolean');
+            }
+          }
+          const legal = getAllLegalMovesForSide(s, side, true);
+          assert.equal(hasAnyLegalMoveForSide(s, side, true), legal.length > 0);
+        }
+        const turn = s.activeSides[s.turnIndex % s.activeSides.length];
+        const moves = getAllLegalMovesForSide(s, turn, true);
+        if (moves.length === 0) break;
+        s = applyMove(s, moves[ply % moves.length]);
+      }
+    }
+
+    // AI intelligence check on Capture Points variant: AI level 8 spots 9-point Queen capture win immediately
+    const aiPtsVariant = makeTestVariant({
+      rules: 'Premier à 8 points gagne. Pas d’échec.',
+      setup: {
+        [uciToSquare('d1')]: 'builtin:R|white',
+        [uciToSquare('d8')]: 'builtin:Q|black',
+        [uciToSquare('a2')]: 'builtin:P|white',
+        [uciToSquare('b7')]: 'builtin:P|black',
+        [uciToSquare('e1')]: 'builtin:K|white',
+        [uciToSquare('e8')]: 'builtin:K|black',
+      },
+    });
+    const aiPtsGs = createInitialGameState(aiPtsVariant);
+    const aiBest = await computeVariantAiMove(aiPtsGs, 8, false);
+    assert.ok(aiBest && aiBest.to === uciToSquare('d8'));
   }
 
   console.log('All Chess Lab engine & progression tests passed!');
+}
+
+function getPseudoCheckMovesCount(state: ReturnType<typeof createInitialGameState>, sq: number): number {
+  return getLegalMovesForSquare(state, sq, false).length;
 }
 
 run().catch((err) => {

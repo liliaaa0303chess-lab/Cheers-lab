@@ -25,7 +25,6 @@ import {
   inferSideForwardDirections,
   makeDefaultBoard,
   makeStandardSetup,
-  normalizePieceRef,
   PLAYER_SIDES,
   SIDE_LABELS,
   type GameState,

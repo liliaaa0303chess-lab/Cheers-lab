@@ -315,6 +315,7 @@ export interface EolBreakdown {
   creatorMultiplier: number;
   modeMultiplier?: number;
   discoveryLossProtectionApplied: boolean;
+  undoPenaltyApplied?: boolean;
   capped: boolean;
 }
 
@@ -356,6 +357,7 @@ export interface GameRecord {
   result: 'win' | 'loss' | 'draw' | 'saved';
   reason?: string;
   movesCount?: number;
+  undosUsed?: number;
   replayMoves?: ReplayMove[];
   date: string;
   eolBreakdown?: EolBreakdown;

@@ -7,7 +7,6 @@ import {
   ChevronDown,
   Cloud,
   CloudOff,
-  Coins,
   Info,
   Palette,
   RefreshCw,
@@ -32,7 +31,7 @@ import type {
   SavedTheme,
 } from '../types/chess';
 import {
-  fetchLeaderboardFromFirestore,
+  fetchBothLeaderboardsFromFirestore,
   type LeaderboardCard,
 } from '../utils/firestoreSync';
 import {
@@ -63,6 +62,7 @@ import { playChessSound, playGoldRewardPreview } from '../utils/sound';
 import { getUnlockedRankSymbols } from '../utils/streaks';
 import { BattleCard, getBattleCardFromProfile } from './BattleCard';
 import { ChessPieceArtwork } from './ChessPieceArtwork';
+import { GoldShardIcon } from './GoldShardIcon';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsViewProps {
@@ -115,6 +115,7 @@ type SettingsSectionId =
   | 'gold'
   | 'sound'
   | 'leaderboard'
+  | 'goldLeaderboard'
   | 'tutorial'
   | 'safety'
   | 'reset';
@@ -145,6 +146,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [confirmReset, setConfirmReset] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [leaderboard, setLeaderboard] = useState<LeaderboardCard[]>([]);
+  const [goldLeaderboard, setGoldLeaderboard] = useState<LeaderboardCard[]>([]);
   const [infoModal, setInfoModal] = useState<'firebase' | 'install' | null>(null);
   const [openSections, setOpenSections] = useState<Partial<Record<SettingsSectionId, boolean>>>({});
   const [shareUrlInput, setShareUrlInput] = useState<string>(() => getPublicAppUrl());
@@ -167,20 +169,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const canUseGoldNight = goldCoins >= 100 && profile.gold100Choice === 'board_piece';
 
   const loadLeaderboard = useCallback(() => {
-    fetchLeaderboardFromFirestore()
-      .then(setLeaderboard)
+    fetchBothLeaderboardsFromFirestore()
+      .then(({ eol, gold }) => {
+        setLeaderboard(eol);
+        setGoldLeaderboard(gold);
+      })
       .catch(() => {});
   }, []);
 
   const toggleSection = (id: SettingsSectionId) => {
     setOpenSections((prev) => {
       const nextOpen = !prev[id];
-      if (id === 'leaderboard' && nextOpen) {
+      if ((id === 'leaderboard' || id === 'goldLeaderboard') && nextOpen) {
         loadLeaderboard();
       }
       return { ...prev, [id]: nextOpen };
     });
   };
+
+  useEffect(() => {
+    setNickname(profile.nickname);
+  }, [profile.nickname]);
+
+  useEffect(() => {
+    setCustomTitleInput(profile.customGoldTitle || '');
+  }, [profile.customGoldTitle]);
 
   useEffect(() => {
     loadLeaderboard();
@@ -603,7 +616,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <option value="metal">Métal</option>
                       <option value="night">Nuit</option>
                       {(canUseGoldNight || settings.boardTexture === 'gold_night') && (
-                        <option value="gold_night">Nuit d’Or (100 Pièces d’or)</option>
+                        <option value="gold_night">Nuit d’Or (100 Éclats d’or)</option>
                       )}
                     </select>
                   </label>
@@ -1029,7 +1042,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           )}
         </section>
 
-        {/* Dépliant Pièces d’or */}
+        {/* Dépliant Éclats d’or */}
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] overflow-hidden">
           <button
             type="button"
@@ -1038,16 +1051,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
           >
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-center shrink-0">
-                <Coins className="w-4 h-4 text-amber-400" />
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-500/20 to-amber-400/5 border border-amber-400/35 flex items-center justify-center shrink-0">
+                <GoldShardIcon className="w-5 h-5" />
               </div>
               <div className="min-w-0">
                 <div className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                  Pièces d’or
+                  Éclats d’or
                 </div>
                 <div className="text-xs text-slate-500 dark:text-slate-400 truncate font-mono-num">
-                  {goldCoins} 🪙 · {unlockedEffects.length} récompense{unlockedEffects.length > 1 ? 's' : ''}
-                  {nextSmallMilestone ? ` · prochain palier à ${nextSmallMilestone.coinsRequired} 🪙` : ''}
+                  {goldCoins} éclat{goldCoins > 1 ? 's' : ''} · {unlockedEffects.length} récompense{unlockedEffects.length > 1 ? 's' : ''}
+                  {nextSmallMilestone ? ` · prochain palier à ${nextSmallMilestone.coinsRequired} éclats` : ''}
                 </div>
               </div>
             </div>
@@ -1060,17 +1073,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           {openSections.gold && (
             <div className="px-5 pb-5 pt-4 border-t border-slate-200 dark:border-slate-800 space-y-4">
-              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 flex items-center justify-between gap-3">
+              <div className="rounded-xl border border-amber-400/35 bg-gradient-to-br from-amber-500/15 via-amber-400/5 to-yellow-500/10 p-3.5 flex items-center justify-between gap-3">
                 <div>
-                  <div className="text-xs text-amber-200/80">Votre cagnotte</div>
-                  <div className="text-xl font-black font-mono-num text-amber-300">
-                    🪙 {goldCoins} Pièce{goldCoins > 1 ? 's' : ''} d’or
+                  <div className="text-xs text-amber-200/80">Votre réserve d’éclats</div>
+                  <div className="text-xl font-black font-mono-num text-amber-300 flex items-center gap-2 mt-0.5">
+                    <GoldShardIcon className="w-5 h-5 shrink-0" />
+                    <span>
+                      {goldCoins} Éclat{goldCoins > 1 ? 's' : ''} d’or
+                    </span>
                   </div>
                 </div>
                 <span className="text-xs text-slate-300 text-right max-w-[240px]">
                   {nextSmallMilestone
-                    ? `Encore ${nextSmallMilestone.coinsRequired - goldCoins} 🪙 avant « ${nextSmallMilestone.label} ».`
-                    : 'Vos pièces d’or débloquent des effets, pièces et thèmes au fil des parties.'}
+                    ? `Encore ${nextSmallMilestone.coinsRequired - goldCoins} éclat${nextSmallMilestone.coinsRequired - goldCoins > 1 ? 's' : ''} avant « ${nextSmallMilestone.label} ».`
+                    : 'Vos éclats d’or débloquent des effets, pièces et thèmes au fil des parties.'}
                 </span>
               </div>
 
@@ -1081,7 +1097,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     {unlockedEffects.length} débloqué{unlockedEffects.length > 1 ? 's' : ''}
                   </div>
                   <div className="text-[10px] text-slate-500 font-mono-num mt-0.5">
-                    {nextSmallMilestone ? `prochain à ${nextSmallMilestone.coinsRequired} 🪙` : 'palier max atteint'}
+                    {nextSmallMilestone ? `prochain à ${nextSmallMilestone.coinsRequired} éclats` : 'palier max atteint'}
                   </div>
                 </div>
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0f151f] p-2.5">
@@ -1090,7 +1106,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     {unlockedBigRewards.length} débloqué{unlockedBigRewards.length > 1 ? 's' : ''}
                   </div>
                   <div className="text-[10px] text-slate-500 font-mono-num mt-0.5">
-                    {nextBigMilestone ? `prochain à ${nextBigMilestone.coinsRequired} 🪙` : 'palier max atteint'}
+                    {nextBigMilestone ? `prochain à ${nextBigMilestone.coinsRequired} éclats` : 'palier max atteint'}
                   </div>
                 </div>
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0f151f] p-2.5">
@@ -1099,7 +1115,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     {unlockedTitles.length} obtenu{unlockedTitles.length > 1 ? 's' : ''}
                   </div>
                   <div className="text-[10px] text-slate-500 font-mono-num mt-0.5">
-                    prochain à {nextTitleInfo.threshold.toLocaleString('fr-FR')} 🪙
+                    prochain à {nextTitleInfo.threshold.toLocaleString('fr-FR')} éclats
                   </div>
                 </div>
               </div>
@@ -1113,10 +1129,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 >
                   <div>
                     <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                      Petits paliers (tous les 10 🪙)
+                      Petits paliers (tous les 10 éclats d’or)
                     </div>
                     <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                      {unlockedEffects.length} débloquée{unlockedEffects.length > 1 ? 's' : ''} — cartes, pièces, styles et sons
+                      {unlockedEffects.length} débloqué{unlockedEffects.length > 1 ? 's' : ''} — cartes, pièces, styles et sons
                     </div>
                   </div>
                   <ChevronDown
@@ -1179,7 +1195,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
                           {filteredUnlocked.length === 0 ? (
                             <p className="text-xs text-slate-500">
-                              Aucune petite récompense débloquée dans cette catégorie (paliers tous les 10 🪙).
+                              Aucune petite récompense débloquée dans cette catégorie (paliers tous les 10 éclats d’or).
                             </p>
                           ) : (
                             filteredUnlocked.map((eff) => {
@@ -1229,8 +1245,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                         <span className="px-1.5 py-0.5 rounded-md border border-slate-700 text-[10px] text-slate-300">
                                           {catLabels[eff.category]}
                                         </span>
-                                        <span className="font-mono-num text-amber-400">
-                                          ({eff.coinsRequired} 🪙)
+                                        <span className="inline-flex items-center gap-0.5 font-mono-num text-amber-400">
+                                          ({eff.coinsRequired}
+                                          <GoldShardIcon className="w-3 h-3 shrink-0" />)
                                         </span>
                                       </div>
                                       <div className="text-slate-500 dark:text-slate-400 mt-0.5">
@@ -1247,41 +1264,75 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                       Tester
                                     </button>
                                   )}
-                                  {eff.pieceFinish && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        onUpdateSettings({
-                                          ...settings,
-                                          pieceTexture: eff.pieceFinish!.texture,
-                                          pieceLight: eff.pieceFinish!.light,
-                                          pieceDark: eff.pieceFinish!.dark,
-                                        });
-                                        onNotify(`Finition « ${eff.pieceFinish!.label} » appliquée aux pièces !`);
-                                      }}
-                                      className="px-2.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-[11px] shrink-0"
-                                    >
-                                      Appliquer
-                                    </button>
-                                  )}
-                                  {eff.designPreset && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        onUpdateSettings({
-                                          ...settings,
-                                          ...(eff.designPreset!.accent ? { accent: eff.designPreset!.accent } : {}),
-                                          ...(eff.designPreset!.boardTexture ? { boardTexture: eff.designPreset!.boardTexture } : {}),
-                                          ...(eff.designPreset!.boardLight ? { boardLight: eff.designPreset!.boardLight } : {}),
-                                          ...(eff.designPreset!.boardDark ? { boardDark: eff.designPreset!.boardDark } : {}),
-                                        });
-                                        onNotify(`Design « ${eff.designPreset!.label} » appliqué !`);
-                                      }}
-                                      className="px-2.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-[11px] shrink-0"
-                                    >
-                                      Appliquer
-                                    </button>
-                                  )}
+                                  {eff.pieceFinish && (() => {
+                                    const finishApplied =
+                                      settings.pieceTexture === eff.pieceFinish.texture &&
+                                      settings.pieceLight.toLowerCase() ===
+                                        eff.pieceFinish.light.toLowerCase() &&
+                                      settings.pieceDark.toLowerCase() ===
+                                        eff.pieceFinish.dark.toLowerCase();
+                                    return (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          onUpdateSettings({
+                                            ...settings,
+                                            pieceTexture: eff.pieceFinish!.texture,
+                                            pieceLight: eff.pieceFinish!.light,
+                                            pieceDark: eff.pieceFinish!.dark,
+                                          });
+                                          onNotify(
+                                            `Finition « ${eff.pieceFinish!.label} » appliquée aux pièces !`
+                                          );
+                                        }}
+                                        className={`px-2.5 py-1.5 rounded-lg font-bold text-[11px] shrink-0 ${
+                                          finishApplied
+                                            ? 'border border-emerald-400/60 bg-emerald-500/20 text-emerald-300'
+                                            : 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                                        }`}
+                                      >
+                                        {finishApplied ? '✓ Appliqué' : 'Appliquer'}
+                                      </button>
+                                    );
+                                  })()}
+                                  {eff.designPreset && (() => {
+                                    const dp = eff.designPreset;
+                                    const designApplied =
+                                      (!dp.accent ||
+                                        settings.accent.toLowerCase() === dp.accent.toLowerCase()) &&
+                                      (!dp.boardTexture ||
+                                        settings.boardTexture === dp.boardTexture) &&
+                                      (!dp.boardLight ||
+                                        settings.boardLight.toLowerCase() ===
+                                          dp.boardLight.toLowerCase()) &&
+                                      (!dp.boardDark ||
+                                        settings.boardDark.toLowerCase() ===
+                                          dp.boardDark.toLowerCase());
+                                    return (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          onUpdateSettings({
+                                            ...settings,
+                                            ...(dp.accent ? { accent: dp.accent } : {}),
+                                            ...(dp.boardTexture
+                                              ? { boardTexture: dp.boardTexture }
+                                              : {}),
+                                            ...(dp.boardLight ? { boardLight: dp.boardLight } : {}),
+                                            ...(dp.boardDark ? { boardDark: dp.boardDark } : {}),
+                                          });
+                                          onNotify(`Design « ${dp.label} » appliqué !`);
+                                        }}
+                                        className={`px-2.5 py-1.5 rounded-lg font-bold text-[11px] shrink-0 ${
+                                          designApplied
+                                            ? 'border border-emerald-400/60 bg-emerald-500/20 text-emerald-300'
+                                            : 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                                        }`}
+                                      >
+                                        {designApplied ? '✓ Appliqué' : 'Appliquer'}
+                                      </button>
+                                    );
+                                  })()}
                                 </div>
                               );
                             })
@@ -1289,7 +1340,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           {upcoming.length > 0 && (
                             <div className="pt-2 space-y-1.5">
                               <div className="text-[11px] font-semibold text-slate-400">
-                                Prochains paliers (tous les 10 🪙) :
+                                Prochains paliers (tous les 10 éclats d’or) :
                               </div>
                               {upcoming.map((up) => (
                                 <div
@@ -1297,8 +1348,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                   className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-800/80 bg-[#0c111a] text-xs opacity-80"
                                 >
                                   <span className="text-slate-300 truncate">{up.label}</span>
-                                  <span className="font-mono-num text-amber-400 font-semibold shrink-0">
-                                    {up.coinsRequired} 🪙
+                                  <span className="inline-flex items-center gap-1 font-mono-num text-amber-400 font-semibold shrink-0">
+                                    {up.coinsRequired}
+                                    <GoldShardIcon className="w-3 h-3 shrink-0" />
                                   </span>
                                 </div>
                               ))}
@@ -1320,10 +1372,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 >
                   <div>
                     <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                      Grands paliers (tous les 100 🪙)
+                      Grands paliers (tous les 100 éclats d’or)
                     </div>
                     <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                      {unlockedBigRewards.length} débloquée{unlockedBigRewards.length > 1 ? 's' : ''} — pièces mythiques, plateaux et variantes
+                      {unlockedBigRewards.length} débloqué{unlockedBigRewards.length > 1 ? 's' : ''} — pièces mythiques, plateaux et variantes
                     </div>
                   </div>
                   <ChevronDown
@@ -1338,7 +1390,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <div className="space-y-2 pb-2 border-b border-slate-800">
                         <div className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
                           <Shield className="w-3.5 h-3.5" />
-                          <span>Récompense spéciale des 100 Pièces d’or (au choix)</span>
+                          <span>Récompense spéciale des 100 Éclats d’or (au choix)</span>
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                           {GOLD_100_OPTIONS.map((opt) => {
@@ -1361,7 +1413,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                     : 'border-slate-800 bg-[#0c111a] hover:border-amber-400/50'
                                 }`}
                               >
-                                <div className="text-xs font-bold text-slate-100">{opt.title}</div>
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="text-xs font-bold text-slate-100">{opt.title}</div>
+                                  {selected && (
+                                    <span className="text-[10px] font-bold text-amber-300 shrink-0">
+                                      ✓ Choisi
+                                    </span>
+                                  )}
+                                </div>
                                 <p className="text-[11px] text-slate-400 leading-snug">{opt.description}</p>
                               </button>
                             );
@@ -1411,7 +1470,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
                           {filteredBig.length === 0 ? (
                             <p className="text-xs text-slate-500">
-                              Aucune grosse récompense débloquée ici (paliers tous les 100 🪙 jusqu’à 10 000 🪙).
+                              Aucune grosse récompense débloquée ici (paliers tous les 100 éclats jusqu’à 10 000 éclats).
                             </p>
                           ) : (
                             filteredBig.map((big) => {
@@ -1449,68 +1508,123 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                     <div className="min-w-0">
                                       <div className="font-semibold text-slate-100 flex items-center gap-1.5 flex-wrap">
                                         <span>{big.label}</span>
-                                        <span className="font-mono-num text-amber-400">
-                                          ({big.coinsRequired.toLocaleString('fr-FR')} 🪙)
+                                        <span className="inline-flex items-center gap-0.5 font-mono-num text-amber-400">
+                                          ({big.coinsRequired.toLocaleString('fr-FR')}
+                                          <GoldShardIcon className="w-3 h-3 shrink-0" />)
                                         </span>
                                       </div>
                                       <div className="text-slate-400 mt-0.5">{big.description}</div>
                                     </div>
                                   </div>
-                                  {boardTheme && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        onUpdateSettings({
-                                          ...settings,
-                                          boardTexture: 'plain',
-                                          boardLight: boardTheme.light,
-                                          boardDark: boardTheme.dark,
-                                        });
-                                        onNotify(`Plateau « ${boardTheme.name} » appliqué !`);
-                                      }}
-                                      className="px-2.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-[11px] shrink-0"
-                                    >
-                                      Appliquer
-                                    </button>
-                                  )}
-                                  {big.pieceFinish && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        onUpdateSettings({
-                                          ...settings,
-                                          pieceTexture: big.pieceFinish!.texture,
-                                          pieceLight: big.pieceFinish!.light,
-                                          pieceDark: big.pieceFinish!.dark,
-                                        });
-                                        onNotify(`Finition « ${big.pieceFinish!.label} » appliquée !`);
-                                      }}
-                                      className="px-2.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-[11px] shrink-0"
-                                    >
-                                      Appliquer
-                                    </button>
-                                  )}
-                                  {big.designPreset && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        onUpdateSettings({
-                                          ...settings,
-                                          ...(big.designPreset!.accent ? { accent: big.designPreset!.accent } : {}),
-                                          ...(big.designPreset!.boardTexture ? { boardTexture: big.designPreset!.boardTexture } : {}),
-                                          ...(big.designPreset!.boardLight ? { boardLight: big.designPreset!.boardLight } : {}),
-                                          ...(big.designPreset!.boardDark ? { boardDark: big.designPreset!.boardDark } : {}),
-                                          ...(big.designPreset!.pieceTexture ? { pieceTexture: big.designPreset!.pieceTexture } : {}),
-                                          ...(big.designPreset!.pieceLight ? { pieceLight: big.designPreset!.pieceLight } : {}),
-                                          ...(big.designPreset!.pieceDark ? { pieceDark: big.designPreset!.pieceDark } : {}),
-                                        });
-                                        onNotify(`Thème complet « ${big.designPreset!.label} » appliqué !`);
-                                      }}
-                                      className="px-2.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-[11px] shrink-0"
-                                    >
-                                      Appliquer
-                                    </button>
-                                  )}
+                                  {boardTheme && (() => {
+                                    const boardApplied =
+                                      settings.boardTexture === 'plain' &&
+                                      settings.boardLight.toLowerCase() ===
+                                        boardTheme.light.toLowerCase() &&
+                                      settings.boardDark.toLowerCase() ===
+                                        boardTheme.dark.toLowerCase();
+                                    return (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          onUpdateSettings({
+                                            ...settings,
+                                            boardTexture: 'plain',
+                                            boardLight: boardTheme.light,
+                                            boardDark: boardTheme.dark,
+                                          });
+                                          onNotify(`Plateau « ${boardTheme.name} » appliqué !`);
+                                        }}
+                                        className={`px-2.5 py-1.5 rounded-lg font-bold text-[11px] shrink-0 ${
+                                          boardApplied
+                                            ? 'border border-emerald-400/60 bg-emerald-500/20 text-emerald-300'
+                                            : 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                                        }`}
+                                      >
+                                        {boardApplied ? '✓ Appliqué' : 'Appliquer'}
+                                      </button>
+                                    );
+                                  })()}
+                                  {big.pieceFinish && (() => {
+                                    const finishApplied =
+                                      settings.pieceTexture === big.pieceFinish.texture &&
+                                      settings.pieceLight.toLowerCase() ===
+                                        big.pieceFinish.light.toLowerCase() &&
+                                      settings.pieceDark.toLowerCase() ===
+                                        big.pieceFinish.dark.toLowerCase();
+                                    return (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          onUpdateSettings({
+                                            ...settings,
+                                            pieceTexture: big.pieceFinish!.texture,
+                                            pieceLight: big.pieceFinish!.light,
+                                            pieceDark: big.pieceFinish!.dark,
+                                          });
+                                          onNotify(`Finition « ${big.pieceFinish!.label} » appliquée !`);
+                                        }}
+                                        className={`px-2.5 py-1.5 rounded-lg font-bold text-[11px] shrink-0 ${
+                                          finishApplied
+                                            ? 'border border-emerald-400/60 bg-emerald-500/20 text-emerald-300'
+                                            : 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                                        }`}
+                                      >
+                                        {finishApplied ? '✓ Appliqué' : 'Appliquer'}
+                                      </button>
+                                    );
+                                  })()}
+                                  {big.designPreset && (() => {
+                                    const dp = big.designPreset;
+                                    const designApplied =
+                                      (!dp.accent ||
+                                        settings.accent.toLowerCase() === dp.accent.toLowerCase()) &&
+                                      (!dp.boardTexture ||
+                                        settings.boardTexture === dp.boardTexture) &&
+                                      (!dp.boardLight ||
+                                        settings.boardLight.toLowerCase() ===
+                                          dp.boardLight.toLowerCase()) &&
+                                      (!dp.boardDark ||
+                                        settings.boardDark.toLowerCase() ===
+                                          dp.boardDark.toLowerCase()) &&
+                                      (!dp.pieceTexture ||
+                                        settings.pieceTexture === dp.pieceTexture) &&
+                                      (!dp.pieceLight ||
+                                        settings.pieceLight.toLowerCase() ===
+                                          dp.pieceLight.toLowerCase()) &&
+                                      (!dp.pieceDark ||
+                                        settings.pieceDark.toLowerCase() ===
+                                          dp.pieceDark.toLowerCase());
+                                    return (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          onUpdateSettings({
+                                            ...settings,
+                                            ...(dp.accent ? { accent: dp.accent } : {}),
+                                            ...(dp.boardTexture
+                                              ? { boardTexture: dp.boardTexture }
+                                              : {}),
+                                            ...(dp.boardLight ? { boardLight: dp.boardLight } : {}),
+                                            ...(dp.boardDark ? { boardDark: dp.boardDark } : {}),
+                                            ...(dp.pieceTexture
+                                              ? { pieceTexture: dp.pieceTexture }
+                                              : {}),
+                                            ...(dp.pieceLight ? { pieceLight: dp.pieceLight } : {}),
+                                            ...(dp.pieceDark ? { pieceDark: dp.pieceDark } : {}),
+                                          });
+                                          onNotify(`Thème complet « ${dp.label} » appliqué !`);
+                                        }}
+                                        className={`px-2.5 py-1.5 rounded-lg font-bold text-[11px] shrink-0 ${
+                                          designApplied
+                                            ? 'border border-emerald-400/60 bg-emerald-500/20 text-emerald-300'
+                                            : 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                                        }`}
+                                      >
+                                        {designApplied ? '✓ Appliqué' : 'Appliquer'}
+                                      </button>
+                                    );
+                                  })()}
                                   {big.category === 'sound_pack' && (
                                     <button
                                       type="button"
@@ -1527,7 +1641,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           {upcomingBig.length > 0 && (
                             <div className="pt-2 space-y-1.5">
                               <div className="text-[11px] font-semibold text-slate-400">
-                                Prochaines grosses récompenses (tous les 100 🪙) :
+                                Prochaines grosses récompenses (tous les 100 éclats d’or) :
                               </div>
                               {upcomingBig.map((up) => (
                                 <div
@@ -1535,8 +1649,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                   className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-800/80 bg-[#0c111a] text-xs opacity-80"
                                 >
                                   <span className="text-slate-300 truncate">{up.label}</span>
-                                  <span className="font-mono-num text-amber-400 font-semibold shrink-0">
-                                    {up.coinsRequired.toLocaleString('fr-FR')} 🪙
+                                  <span className="inline-flex items-center gap-1 font-mono-num text-amber-400 font-semibold shrink-0">
+                                    {up.coinsRequired.toLocaleString('fr-FR')}
+                                    <GoldShardIcon className="w-3 h-3 shrink-0" />
                                   </span>
                                 </div>
                               ))}
@@ -1561,7 +1676,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       Titres honorifiques — Tous les 1 000 (1 000 → ∞)
                     </div>
                     <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Prochain titre à {nextTitleInfo.threshold.toLocaleString('fr-FR')} 🪙 : « {nextTitleInfo.title} »
+                      Prochain titre à {nextTitleInfo.threshold.toLocaleString('fr-FR')} éclats d’or : « {nextTitleInfo.title} »
                     </div>
                   </div>
                   <ChevronDown
@@ -1575,7 +1690,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     {goldCoins >= 1000 && (
                       <div className="space-y-2">
                         <div className="text-xs font-semibold text-amber-300">
-                          Choix du premier titre (1 000 🪙) :
+                          Choix du premier titre (1 000 éclats d’or) :
                         </div>
                         <div className="flex flex-wrap gap-2">
                           {GOLD_1000_TITLES.map((t) => {
@@ -1584,13 +1699,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                               <button
                                 key={t}
                                 type="button"
-                                onClick={() =>
+                                onClick={() => {
                                   onUpdateProfile({
                                     ...profile,
                                     gold1000Choice: t,
                                     equippedTitle: t,
-                                  })
-                                }
+                                  });
+                                  onNotify(`Premier titre choisi et équipé : ${t}`);
+                                }}
                                 className={`px-3 py-1.5 rounded-xl border text-xs font-semibold ${
                                   selected
                                     ? 'border-amber-400 bg-amber-500/15 text-amber-300'
@@ -1598,6 +1714,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                 }`}
                               >
                                 ✦ {t}
+                                {selected ? ' ✓' : ''}
                               </button>
                             );
                           })}
@@ -1607,7 +1724,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
                     {unlockedTitles.length === 0 ? (
                       <p className="text-xs text-slate-500">
-                        Atteignez 1 000 Pièces d’or (ou battez les 8 premiers bots) pour débloquer votre premier titre. Un nouveau titre est débloqué tous les 1 000 🪙 à l’infini !
+                        Atteignez 1 000 Éclats d’or (ou battez les 8 premiers bots) pour débloquer votre premier titre. Un nouveau titre est débloqué tous les 1 000 éclats à l’infini !
                       </p>
                     ) : (
                       <div className="space-y-1.5">
@@ -1632,6 +1749,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                 }`}
                               >
                                 ✦ {t}
+                                {eq ? ' ✓' : ''}
                               </button>
                             );
                           })}
@@ -1642,7 +1760,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     {goldCoins >= 5000 && (
                       <div className="pt-2 border-t border-slate-800 space-y-2">
                         <div className="text-xs font-semibold text-amber-300">
-                          Titre sur mesure (5 000 Pièces d’or)
+                          Titre sur mesure (5 000 Éclats d’or)
                         </div>
                         <div className="flex gap-2">
                           <input
@@ -1847,6 +1965,105 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         </div>
                         <span className="font-mono-num font-bold text-sky-400 shrink-0 pl-2">
                           {entry.eol} ÉOL
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* Dépliant Classement Éclats d'or Cloud */}
+        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] overflow-hidden">
+          <button
+            type="button"
+            onClick={() => toggleSection('goldLeaderboard')}
+            aria-expanded={Boolean(openSections.goldLeaderboard)}
+            className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center shrink-0">
+                <GoldShardIcon className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Classement Éclats d’or Cloud
+                </div>
+                <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                  {goldLeaderboard.length > 0
+                    ? `Top complet · ${goldLeaderboard.length} joueur${goldLeaderboard.length > 1 ? 's' : ''} Firebase`
+                    : 'Voir tous les collectionneurs d’éclats d’or Firebase'}
+                </div>
+              </div>
+            </div>
+            <ChevronDown
+              className={`w-5 h-5 text-slate-400 shrink-0 transition-transform duration-200 ${
+                openSections.goldLeaderboard ? 'rotate-180 text-amber-400' : ''
+              }`}
+            />
+          </button>
+
+          {openSections.goldLeaderboard && (
+            <div className="px-5 pb-5 pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+              <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                <span>Tous les joueurs synchronisés avec Firebase ({goldLeaderboard.length})</span>
+                <button
+                  type="button"
+                  onClick={loadLeaderboard}
+                  className="inline-flex items-center gap-1 text-amber-400 hover:underline"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Actualiser</span>
+                </button>
+              </div>
+              {goldLeaderboard.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400 py-2">
+                  Aucun joueur synchronisé pour le moment. Connecte Firebase pour apparaître dans le classement des éclats d’or !
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-96 overflow-y-auto pr-1">
+                  {goldLeaderboard.map((entry, idx) => {
+                    const isSelf = Boolean(firebaseUser && firebaseUser.uid === entry.uid);
+                    const rankClass =
+                      idx === 0
+                        ? 'text-amber-400 font-bold'
+                        : idx === 1
+                          ? 'text-slate-300 font-bold'
+                          : idx === 2
+                            ? 'text-orange-400 font-bold'
+                            : 'text-slate-400';
+                    return (
+                      <div
+                        key={entry.uid}
+                        className={`flex items-center justify-between px-3 py-2 rounded-xl text-xs border ${
+                          isSelf
+                            ? 'border-amber-400/50 bg-amber-500/10'
+                            : 'border-transparent bg-slate-50 dark:bg-[#0f151f]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className={`font-mono-num w-7 shrink-0 ${rankClass}`}>#{idx + 1}</span>
+                          <span
+                            className="w-7 h-7 rounded-md p-1 flex items-center justify-center shrink-0"
+                            style={{ backgroundColor: entry.avatarColor || '#7ebcff' }}
+                          >
+                            <ChessPieceArtwork
+                              symbol={entry.avatarSymbol || '♔'}
+                              mode="emblem"
+                              bgColor={entry.avatarColor || '#7ebcff'}
+                              className="w-5 h-5"
+                            />
+                          </span>
+                          <span className="font-semibold truncate">
+                            {entry.nickname}
+                            {isSelf ? ' (Vous)' : ''}
+                          </span>
+                        </div>
+                        <span className="inline-flex items-center gap-1 font-mono-num font-bold text-amber-400 shrink-0 pl-2">
+                          <span>{(entry.goldCoins || 0).toLocaleString('fr-FR')}</span>
+                          <GoldShardIcon className="w-3.5 h-3.5 shrink-0" />
                         </span>
                       </div>
                     );
@@ -2066,7 +2283,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <li className="flex gap-2">
                     <span className="font-bold text-sky-400 shrink-0">3.</span>
                     <span>
-                      <strong>Apparaître dans le classement ÉOL Cloud :</strong> affiche ton classement parmi les joueurs synchronisés.
+                      <strong>Apparaître dans les classements ÉOL et Éclats d’or Cloud :</strong> affiche ton rang parmi les joueurs synchronisés.
                     </span>
                   </li>
                   <li className="flex gap-2">

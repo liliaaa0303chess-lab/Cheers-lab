@@ -17,6 +17,27 @@ import { safeUuid } from './safeId';
 
 const STORAGE_KEY = 'chesslab_app_v2';
 
+type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+
+function getSafeLocalStorage(override?: StorageLike): StorageLike | null {
+  if (override) return override;
+  try {
+    if (typeof localStorage !== 'undefined') return localStorage;
+  } catch {
+    // ignore restricted environment
+  }
+  return null;
+}
+
+function getSafeSessionStorage(): StorageLike | null {
+  try {
+    if (typeof sessionStorage !== 'undefined') return sessionStorage;
+  } catch {
+    // ignore restricted environment
+  }
+  return null;
+}
+
 export function createDefaultProfile(): Profile {
   return {
     id: `usr_${safeUuid().slice(0, 12)}`,
@@ -83,15 +104,17 @@ export function createBlankState(): AppState {
   };
 }
 
-export function loadLocalState(): AppState {
+export function loadLocalState(storageOverride?: StorageLike): AppState {
+  const store = getSafeLocalStorage(storageOverride);
+  if (!store) return createBlankState();
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = store.getItem(STORAGE_KEY);
     if (!raw) return createBlankState();
     const parsed = JSON.parse(raw) as Partial<AppState>;
     const blank = createBlankState();
 
     try {
-      localStorage.removeItem('chesslab_demo_friend_v1');
+      store.removeItem('chesslab_demo_friend_v1');
     } catch {
       // ignore
     }
@@ -111,7 +134,10 @@ export function loadLocalState(): AppState {
                 typeof v.board.cols === 'number' &&
                 v.board.cols >= 2 &&
                 Array.isArray(v.board.cells) &&
-                v.board.cells.length > 0
+                v.board.cells.length > 0 &&
+                v.setup &&
+                typeof v.setup === 'object' &&
+                Array.isArray(v.pieces)
             )
         )
       : [];
@@ -150,15 +176,64 @@ export function loadLocalState(): AppState {
     const mergedVariants = validVariants.length > 0 ? validVariants : blank.variants;
     const mergedPieces = validPieces.length > 0 ? validPieces : blank.pieces;
 
+    const rawProfile = parsed.profile;
+    const validCardStyles = ['classic', 'emerald', 'crimson', 'imperial', 'cosmic'] as const;
+    const normalizedDisabledGoldEffects = Array.isArray(rawProfile?.disabledGoldEffects)
+      ? Array.from(
+          new Set(
+            rawProfile.disabledGoldEffects.filter((id): id is string => typeof id === 'string')
+          )
+        )
+      : undefined;
+    const normalizedGoldEffectIds =
+      normalizedDisabledGoldEffects !== undefined
+        ? undefined
+        : Array.isArray(rawProfile?.goldEffectIds) && rawProfile.goldEffectIds.length > 0
+          ? Array.from(
+              new Set(
+                rawProfile.goldEffectIds.filter((id): id is string => typeof id === 'string')
+              )
+            )
+          : undefined;
+
     const mergedProfile: Profile = {
       ...blank.profile,
-      ...(parsed.profile || {}),
-      friends: Array.isArray(parsed.profile?.friends)
-        ? parsed.profile.friends.filter((f) => f && f.uid !== 'demo_friend_lucas')
+      ...(rawProfile || {}),
+      goldCoins: Math.max(0, Math.trunc(Number(rawProfile?.goldCoins) || 0)),
+      disabledGoldEffects: normalizedDisabledGoldEffects,
+      goldEffectIds: normalizedGoldEffectIds,
+      gold100Choice:
+        rawProfile?.gold100Choice === 'board_piece' ||
+        rawProfile?.gold100Choice === 'signature_mate'
+          ? rawProfile.gold100Choice
+          : null,
+      gold1000Choice:
+        typeof rawProfile?.gold1000Choice === 'string' && rawProfile.gold1000Choice.length > 0
+          ? rawProfile.gold1000Choice
+          : undefined,
+      customGoldTitle:
+        typeof rawProfile?.customGoldTitle === 'string' ? rawProfile.customGoldTitle : '',
+      equippedTitle:
+        typeof rawProfile?.equippedTitle === 'string' && rawProfile.equippedTitle.length > 0
+          ? rawProfile.equippedTitle
+          : undefined,
+      equippedStreakPiece:
+        typeof rawProfile?.equippedStreakPiece === 'string' &&
+        rawProfile.equippedStreakPiece.length > 0
+          ? rawProfile.equippedStreakPiece
+          : blank.profile.equippedStreakPiece,
+      battleCardStyle: validCardStyles.includes(
+        rawProfile?.battleCardStyle as (typeof validCardStyles)[number]
+      )
+        ? rawProfile?.battleCardStyle
+        : 'classic',
+      showBattleIntro: rawProfile?.showBattleIntro !== false,
+      friends: Array.isArray(rawProfile?.friends)
+        ? rawProfile.friends.filter((f) => f && f.uid !== 'demo_friend_lucas')
         : [],
       botChallenges:
-        parsed.profile?.botChallenges && typeof parsed.profile.botChallenges === 'object'
-          ? parsed.profile.botChallenges
+        rawProfile?.botChallenges && typeof rawProfile.botChallenges === 'object'
+          ? rawProfile.botChallenges
           : {},
     };
 
@@ -182,9 +257,11 @@ export function loadLocalState(): AppState {
   }
 }
 
-export function saveLocalState(state: AppState): void {
+export function saveLocalState(state: AppState, storageOverride?: StorageLike): void {
+  const store = getSafeLocalStorage(storageOverride);
+  if (!store) return;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    store.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch {
     try {
       // Fallback: preserve all records while stripping bulky replay payloads on older games
@@ -194,7 +271,7 @@ export function saveLocalState(state: AppState): void {
           idx < 25 ? rec : { ...rec, replayMoves: undefined, variantSnapshot: undefined }
         ),
       };
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
+      store.setItem(STORAGE_KEY, JSON.stringify(trimmed));
     } catch {
       // Ignore quota errors
     }
@@ -242,27 +319,6 @@ export function clearActiveOnlineSession(): void {
   } catch {
     // ignore
   }
-}
-
-type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
-
-function getSafeLocalStorage(override?: StorageLike): StorageLike | null {
-  if (override) return override;
-  try {
-    if (typeof localStorage !== 'undefined') return localStorage;
-  } catch {
-    // ignore restricted environment
-  }
-  return null;
-}
-
-function getSafeSessionStorage(): StorageLike | null {
-  try {
-    if (typeof sessionStorage !== 'undefined') return sessionStorage;
-  } catch {
-    // ignore restricted environment
-  }
-  return null;
 }
 
 export interface StoredNavSession {
@@ -347,6 +403,7 @@ export interface StoredActiveGameSession {
   recordedMoves: ReplayMove[];
   undoStack: GameState[];
   undoMovesLenStack: number[];
+  undosUsed?: number;
   clocks: Record<PlayerSide, number>;
   isFullscreen?: boolean;
   savedAt: number;

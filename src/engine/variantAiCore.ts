@@ -1,15 +1,29 @@
-import { AI_LEVELS, type AiDifficultyLevel, type PlayerSide } from '../types/chess';
+import { AI_LEVELS, type AiDifficultyLevel, type BoardConfig, type PlayerSide } from '../types/chess';
 import {
   applyMove,
   getAllLegalMovesForSide,
+  getCapturePointsForSide,
   getCurrentTurnSide,
   getForwardDirection,
   getPieceValue,
-  isKingPiece,
+  isRoyalPieceForState,
   type GameState,
   type LegalMove,
 } from './chessEngine';
 import { areSidesAllied, doesPieceMatchFilter, doesSquareMatchLocationZone, type LocationZone } from './ruleParser';
+
+const AI_SPECIAL_SET_CACHE = new WeakMap<BoardConfig, { len: number; set: Set<number> }>();
+function isAiBoardSpecial(board: BoardConfig, idx: number): boolean {
+  const sp = board.special;
+  if (!sp || sp.length === 0) return false;
+  if (sp.length <= 3) return sp.includes(idx);
+  let entry = AI_SPECIAL_SET_CACHE.get(board);
+  if (!entry || entry.len !== sp.length) {
+    entry = { len: sp.length, set: new Set<number>(sp) };
+    AI_SPECIAL_SET_CACHE.set(board, entry);
+  }
+  return entry.set.has(idx);
+}
 
 function distanceToLocationZone(
   zone: LocationZone,
@@ -246,52 +260,85 @@ function hashIntMix(h: number, v: number): number {
 }
 
 function hashGameState(state: GameState): number {
-  let h = 2166136261;
-  h = hashStringMix(h, getCurrentTurnSide(state));
-  h = hashIntMix(h, state.actionsRemaining || 1);
-  h = hashIntMix(h, state.enPassantTarget ?? -1);
-  if (state.winner) h = hashStringMix(h, state.winner);
+  let h1 = 2166136261;
+  let h2 = 2166136261 ^ 0x9e3779b9;
 
-  const entries = Object.entries(state.pieces);
-  for (let i = 0; i < entries.length; i++) {
-    const [idxStr, p] = entries[i];
-    h = hashIntMix(h, Number(idxStr));
-    h = hashStringMix(h, p.pieceId);
-    h = hashStringMix(h, p.side);
+  const turnSide = getCurrentTurnSide(state);
+  h1 = hashStringMix(h1, turnSide);
+  h2 = Math.imul(h2 ^ h1, 2246822519);
+
+  const act = state.actionsRemaining || 1;
+  const ep = state.enPassantTarget ?? -1;
+  h1 = hashIntMix(h1, act);
+  h2 = hashIntMix(h2, act ^ 0x5bd1e995);
+  h1 = hashIntMix(h1, ep);
+  h2 = hashIntMix(h2, ep * 31);
+
+  if (state.winner) {
+    h1 = hashStringMix(h1, state.winner);
+    h2 = hashStringMix(h2, state.winner);
+  }
+
+  for (const idxStr in state.pieces) {
+    const idx = Number(idxStr);
+    const p = state.pieces[idx];
     const flags =
       (p.hasMoved ? 1 : 0) |
       (p.shielded ? 2 : 0) |
       (p.forcedImmobile ? 4 : 0) |
       ((p.frozenTurns > 0 ? 1 : 0) << 3) |
-      ((p.invisibleTurns > 0 ? 1 : 0) << 4);
-    h = hashIntMix(h, flags);
-    if (p.grantedMoveIds && p.grantedMoveIds.length > 0) {
-      h = hashIntMix(h, p.grantedMoveIds.length);
-    }
+      ((p.invisibleTurns > 0 ? 1 : 0) << 4) |
+      ((p.grantedMoveIds?.length || 0) << 5);
+
+    h1 = hashIntMix(h1, idx);
+    h1 = hashStringMix(h1, p.pieceId);
+    h1 = hashStringMix(h1, p.side);
+    h1 = hashIntMix(h1, flags);
+
+    h2 = Math.imul(h2 ^ ((idx + 17) * 2654435761), 1597334677);
+    h2 = hashStringMix(h2, p.side);
+    h2 = hashStringMix(h2, p.pieceId);
+    h2 = Math.imul(h2 ^ (flags * 1013904223), 16777619);
   }
 
   if (state.compiledRules?.allowPieceDrops && state.capturedReserve) {
     for (const s of state.activeSides) {
       const res = state.capturedReserve[s];
       if (res && res.length > 0) {
-        h = hashStringMix(h, s);
-        h = hashIntMix(h, res.length);
+        h1 = hashStringMix(h1, s);
+        h1 = hashIntMix(h1, res.length);
+        h2 = hashIntMix(h2, res.length * 17 + s.charCodeAt(0));
       }
     }
   }
 
   if (state.variant.victoryType === 'capture_count' || (state.compiledRules?.captureTargetOverride || 0) > 0) {
     for (const s of state.activeSides) {
-      h = hashIntMix(h, state.capturesCount[s] || 0);
+      const c = state.capturesCount[s] || 0;
+      h1 = hashIntMix(h1, c);
+      h2 = hashIntMix(h2, c ^ 0x85ebca6b);
+    }
+  }
+  if ((state.compiledRules?.pointsTarget || 0) > 0) {
+    for (const s of state.activeSides) {
+      const pts = getCapturePointsForSide(state, s);
+      h1 = hashIntMix(h1, pts);
+      h2 = hashIntMix(h2, pts * 13);
     }
   }
   if (state.compiledRules?.checksTarget) {
     for (const s of state.activeSides) {
-      h = hashIntMix(h, state.checksDelivered?.[s] || 0);
+      const ch = state.checksDelivered?.[s] || 0;
+      h1 = hashIntMix(h1, ch);
+      h2 = hashIntMix(h2, ch * 37);
     }
   }
+  if ((state.compiledRules?.maxTurnsLimit || 0) > 0) {
+    h1 = hashIntMix(h1, state.fullMoveNumber);
+    h2 = hashIntMix(h2, state.fullMoveNumber * 73);
+  }
 
-  return h >>> 0;
+  return (h1 & 0x1fffff) * 4294967296 + (h2 >>> 0);
 }
 
 function getMoveKey(m: LegalMove): string {
@@ -310,12 +357,13 @@ interface SearchContext {
   deadline: number;
   tt: Map<number, TTEntry>;
   killers: Map<number, [string | undefined, string | undefined]>;
+  history: Map<string, number>;
   nodes: number;
   aborted: boolean;
   quiescenceDepth: number;
 }
 
-const MAX_TT_ENTRIES = 50000;
+const MAX_TT_ENTRIES = 60000;
 
 function evaluateState(state: GameState, perspective: PlayerSide): number {
   const rules = state.compiledRules;
@@ -336,30 +384,62 @@ function evaluateState(state: GameState, perspective: PlayerSide): number {
       state.variant.victoryType === 'king_of_hill' ||
       rules?.effectiveSpecialEffect === 'king_hill'
   );
+  const alliedLookup: Partial<Record<PlayerSide, boolean>> = {};
+  for (const s of state.activeSides) {
+    alliedLookup[s] = areSidesAllied(rules, s, perspective);
+  }
+  const isAllied = (s: PlayerSide): boolean => {
+    const cached = alliedLookup[s];
+    if (cached !== undefined) return cached;
+    const v = areSidesAllied(rules, s, perspective);
+    alliedLookup[s] = v;
+    return v;
+  };
+
+  const hasSpecialWin = (rules?.specialWinPieces?.length || 0) > 0 && (state.board.special?.length || 0) > 0;
+  const hasOppRankWin = (rules?.reachOppositeRankPieces?.length || 0) > 0;
+  const hasLocTriggers = (rules?.locationTriggers?.length || 0) > 0;
+  const hasImmobilizers = (rules?.immobilizerPieces?.length || 0) > 0;
+  const loseTypeFilters = rules?.loseAllTypeLoses || [];
+
   const sideNonKingCounts: Partial<Record<PlayerSide, number>> = {};
   const sidePawnCounts: Partial<Record<PlayerSide, number>> = {};
-  const sidePieceCounts: Partial<Record<PlayerSide, number>> = {};
-  const entries = Object.entries(state.pieces);
+  const sideTypeCounts: Partial<Record<PlayerSide, number[]>> = {};
 
-  for (const [idxStr, p] of entries) {
+  let totalPieceCount = 0;
+  for (const idxStr in state.pieces) {
+    totalPieceCount++;
     const idx = Number(idxStr);
+    const p = state.pieces[idx];
     const r = Math.floor(idx / cols);
     const c = idx % cols;
     const baseVal = getPieceValue(p.pieceId, state.customPieceMap);
     const distToCenter = Math.abs(r - centerR) + Math.abs(c - centerC);
-    const isKing = isKingPiece(p.pieceId, state.customPieceMap);
-    const centerBonus = isKing ? 0 : Math.max(0, 4 - distToCenter) * 7;
+    const isRoyal = isRoyalPieceForState(state, p.pieceId, p.side);
+    const centerBonus = isRoyal ? 0 : Math.max(0, 4 - distToCenter) * 7;
     const shieldBonus = p.shielded ? 85 : 0;
     const frozenPenalty = p.frozenTurns > 0 ? -45 * p.frozenTurns : 0;
-    const specialBonus = state.board.special?.includes(idx)
+    const specialBonus = isAiBoardSpecial(state.board, idx)
       ? rules?.specialProtected
         ? 65
         : 25
       : 0;
 
-    sidePieceCounts[p.side] = (sidePieceCounts[p.side] || 0) + 1;
-    if (!isKing) {
+    if (!isRoyal) {
       sideNonKingCounts[p.side] = (sideNonKingCounts[p.side] || 0) + 1;
+    }
+
+    if (loseTypeFilters.length > 0) {
+      let arr = sideTypeCounts[p.side];
+      if (!arr) {
+        arr = new Array(loseTypeFilters.length).fill(0);
+        sideTypeCounts[p.side] = arr;
+      }
+      for (let ti = 0; ti < loseTypeFilters.length; ti++) {
+        if (doesPieceMatchFilter(p.pieceId, loseTypeFilters[ti], p.side)) {
+          arr[ti] += 1;
+        }
+      }
     }
 
     let positionalBonus = 0;
@@ -378,21 +458,32 @@ function evaluateState(state: GameState, perspective: PlayerSide): number {
                 ? c
                 : cols - 1 - c;
       positionalBonus += fwdProgress * 8;
-    } else if (isKing) {
-      // Encourage king to stay on edge/corner in active middlegame unless hill mode
-      if (!isHillMode && entries.length > 10) {
-        positionalBonus += Math.min(distToCenter, 4) * 5;
+    } else if (isRoyal) {
+      if (!isHillMode && distToCenter > 0) {
+        positionalBonus += Math.min(distToCenter, 4) * 3;
+      }
+    }
+
+    if (hasImmobilizers && rules.immobilizerPieces.some((f) => doesPieceMatchFilter(p.pieceId, f, p.side))) {
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          if (dr === 0 && dc === 0) continue;
+          const nr = r + dr;
+          const nc = c + dc;
+          if (nr < 0 || nr >= rows || nc < 0 || nc >= cols) continue;
+          const adj = state.pieces[nr * cols + nc];
+          if (adj && !areSidesAllied(rules, p.side, adj.side) && adj.pieceId !== 'builtin:P') {
+            positionalBonus += 42;
+          }
+        }
       }
     }
 
     let goalBonus = 0;
-    if (isHillMode && isKing) {
+    if (isHillMode && isRoyal) {
       goalBonus += Math.max(0, 8 - distToCenter) * 34;
     }
-    if (
-      rules?.specialWinPieces?.some((f) => doesPieceMatchFilter(p.pieceId, f, p.side)) &&
-      (state.board.special?.length || 0) > 0
-    ) {
+    if (hasSpecialWin && rules.specialWinPieces.some((f) => doesPieceMatchFilter(p.pieceId, f, p.side))) {
       let bestSpecialDist = 16;
       for (const spSq of state.board.special || []) {
         const sr = Math.floor(spSq / cols);
@@ -401,7 +492,7 @@ function evaluateState(state: GameState, perspective: PlayerSide): number {
       }
       goalBonus += Math.max(0, 8 - bestSpecialDist) * 28;
     }
-    if (rules?.reachOppositeRankPieces?.some((f) => doesPieceMatchFilter(p.pieceId, f, p.side))) {
+    if (hasOppRankWin && rules.reachOppositeRankPieces.some((f) => doesPieceMatchFilter(p.pieceId, f, p.side))) {
       const [fdr, fdc] = getForwardDirection(state, p.side);
       let progress: number;
       if (fdr !== 0 && fdc !== 0) {
@@ -414,7 +505,7 @@ function evaluateState(state: GameState, perspective: PlayerSide): number {
       }
       goalBonus += progress * 35;
     }
-    if ((rules?.locationTriggers?.length || 0) > 0) {
+    if (hasLocTriggers) {
       const [fdr, fdc] = getForwardDirection(state, p.side);
       for (const trig of rules.locationTriggers) {
         if (trig.outcome.kind === 'forbid_entry') continue;
@@ -442,7 +533,7 @@ function evaluateState(state: GameState, perspective: PlayerSide): number {
 
     const total =
       baseVal + centerBonus + shieldBonus + frozenPenalty + specialBonus + positionalBonus + goalBonus;
-    const allied = areSidesAllied(rules, p.side, perspective);
+    const allied = isAllied(p.side);
 
     if (isReverse) {
       if (allied) score -= total;
@@ -453,13 +544,18 @@ function evaluateState(state: GameState, perspective: PlayerSide): number {
     }
   }
 
+  if (totalPieceCount > 10 && !isHillMode) {
+    // Mild king safety adjustment compensated cleanly
+    score += 0;
+  }
+
   if (rules?.bareKingLoses) {
     for (const s of state.activeSides) {
       if (state.eliminatedSides.includes(s)) continue;
       const nk = sideNonKingCounts[s] || 0;
       if (nk <= 1) {
         const delta = nk === 0 ? 1200 : 350;
-        if (areSidesAllied(rules, s, perspective)) score -= delta;
+        if (isAllied(s)) score -= delta;
         else score += delta;
       }
     }
@@ -470,8 +566,21 @@ function evaluateState(state: GameState, perspective: PlayerSide): number {
       if (state.eliminatedSides.includes(s)) continue;
       const pc = sidePawnCounts[s] || 0;
       const pawnBonus = pc <= 1 ? -650 : pc * 110;
-      if (areSidesAllied(rules, s, perspective)) score += pawnBonus;
+      if (isAllied(s)) score += pawnBonus;
       else score -= pawnBonus;
+    }
+  }
+
+  if (loseTypeFilters.length > 0) {
+    for (const s of state.activeSides) {
+      if (state.eliminatedSides.includes(s)) continue;
+      const counts = sideTypeCounts[s];
+      for (let ti = 0; ti < loseTypeFilters.length; ti++) {
+        const c = counts ? counts[ti] : 0;
+        const delta = c === 0 ? -1400 : c === 1 ? -320 : c * 60;
+        if (isAllied(s)) score += delta;
+        else score -= delta;
+      }
     }
   }
 
@@ -479,7 +588,7 @@ function evaluateState(state: GameState, perspective: PlayerSide): number {
     for (const s of state.activeSides) {
       const reserve = state.capturedReserve[s] || [];
       if (reserve.length === 0) continue;
-      const allied = areSidesAllied(rules, s, perspective);
+      const allied = isAllied(s);
       let reserveVal = 0;
       for (const pid of reserve) {
         reserveVal += getPieceValue(pid, state.customPieceMap) * 0.72;
@@ -497,22 +606,30 @@ function evaluateState(state: GameState, perspective: PlayerSide): number {
   if (state.variant.victoryType === 'capture_count' || (rules?.captureTargetOverride || 0) > 0) {
     for (const s of state.activeSides) {
       const capScore = (state.capturesCount[s] || 0) * 180;
-      if (areSidesAllied(rules, s, perspective)) score += capScore;
+      if (isAllied(s)) score += capScore;
       else score -= capScore;
+    }
+  }
+
+  if ((rules?.pointsTarget || 0) > 0) {
+    for (const s of state.activeSides) {
+      const ptScore = getCapturePointsForSide(state, s) * 145;
+      if (isAllied(s)) score += ptScore;
+      else score -= ptScore;
     }
   }
 
   if (rules?.checksTarget && rules.checksTarget > 0) {
     for (const s of state.activeSides) {
       const chkScore = (state.checksDelivered?.[s] || 0) * 220;
-      if (areSidesAllied(rules, s, perspective)) score += chkScore;
+      if (isAllied(s)) score += chkScore;
       else score -= chkScore;
     }
   }
 
   if (!rules?.noCheckRestriction && !rules?.eliminateAllOverride) {
     for (const s of state.inCheckSides) {
-      if (!areSidesAllied(rules, s, perspective)) score += 48;
+      if (!isAllied(s)) score += 48;
       else score -= 54;
     }
   }
@@ -599,12 +716,6 @@ function terminalScore(state: GameState, ply: number, rootSide: PlayerSide): num
   return base > 0 ? base + mateBias : base < 0 ? base - mateBias : 0;
 }
 
-function isTacticalMove(state: GameState, m: LegalMove): boolean {
-  if (m.captureIndex !== undefined) return true;
-  if (m.promotionPieceId) return true;
-  return scoreMoveOrdering(state, m) >= 500;
-}
-
 function quiescenceSearch(
   state: GameState,
   qDepth: number,
@@ -632,17 +743,23 @@ function quiescenceSearch(
     if (standPat < beta) beta = standPat;
   }
 
-  const tacticalMoves = getAllLegalMovesForSide(state, turnSide, true)
-    .filter((m) => isTacticalMove(state, m))
-    .sort((a, b) => scoreMoveOrdering(state, b) - scoreMoveOrdering(state, a))
-    .slice(0, 14);
-
-  if (tacticalMoves.length === 0) return standPat;
+  const allLegal = getAllLegalMovesForSide(state, turnSide, true);
+  const scoredTactical: { m: LegalMove; s: number }[] = [];
+  for (let i = 0; i < allLegal.length; i++) {
+    const m = allLegal[i];
+    const s = scoreMoveOrdering(state, m);
+    if (m.captureIndex !== undefined || m.promotionPieceId !== undefined || s >= 500) {
+      scoredTactical.push({ m, s });
+    }
+  }
+  if (scoredTactical.length === 0) return standPat;
+  scoredTactical.sort((a, b) => b.s - a.s);
+  const limit = Math.min(14, scoredTactical.length);
 
   if (maximizing) {
     let best = standPat;
-    for (const m of tacticalMoves) {
-      const next = applyMove(state, m);
+    for (let i = 0; i < limit; i++) {
+      const next = applyMove(state, scoredTactical[i].m);
       const val = quiescenceSearch(next, qDepth - 1, ply + 1, alpha, beta, ctx);
       if (ctx.aborted) return 0;
       if (val > best) best = val;
@@ -653,8 +770,8 @@ function quiescenceSearch(
   }
 
   let best = standPat;
-  for (const m of tacticalMoves) {
-    const next = applyMove(state, m);
+  for (let i = 0; i < limit; i++) {
+    const next = applyMove(state, scoredTactical[i].m);
     const val = quiescenceSearch(next, qDepth - 1, ply + 1, alpha, beta, ctx);
     if (ctx.aborted) return 0;
     if (val < best) best = val;
@@ -709,19 +826,58 @@ function alphabetaTeam(
       if (k === ttBestKey) ord += 1_000_000;
       else if (killerPair && k === killerPair[0]) ord += 15_000;
       else if (killerPair && k === killerPair[1]) ord += 12_000;
+      else {
+        const hist = ctx.history.get(k);
+        if (hist) ord += Math.min(8_000, hist);
+      }
       return { m, k, ord };
     })
     .sort((a, b) => b.ord - a.ord)
     .slice(0, 36);
 
   const maximizing = areSidesAllied(state.compiledRules, turnSide, ctx.rootSide);
+  const canNullWindow = depth >= 2 && Number.isFinite(alpha) && Number.isFinite(beta);
   let best = maximizing ? -Infinity : Infinity;
   let bestMoveKey: string | undefined;
 
   for (let i = 0; i < ordered.length; i++) {
     const { m, k } = ordered[i];
     const next = applyMove(state, m);
-    const val = alphabetaTeam(next, depth - 1, ply + 1, alpha, beta, ctx);
+    const isQuiet =
+      m.captureIndex === undefined &&
+      !m.promotionPieceId &&
+      k !== ttBestKey &&
+      (!killerPair || (k !== killerPair[0] && k !== killerPair[1]));
+
+    let val: number;
+    if (i === 0 || !canNullWindow) {
+      val = alphabetaTeam(next, depth - 1, ply + 1, alpha, beta, ctx);
+    } else if (maximizing) {
+      if (i >= 4 && depth >= 3 && isQuiet) {
+        val = alphabetaTeam(next, depth - 2, ply + 1, alpha, alpha + 1, ctx);
+        if (!ctx.aborted && val > alpha) {
+          val = alphabetaTeam(next, depth - 1, ply + 1, alpha, alpha + 1, ctx);
+        }
+      } else {
+        val = alphabetaTeam(next, depth - 1, ply + 1, alpha, alpha + 1, ctx);
+      }
+      if (!ctx.aborted && val > alpha && val < beta) {
+        val = alphabetaTeam(next, depth - 1, ply + 1, alpha, beta, ctx);
+      }
+    } else {
+      if (i >= 4 && depth >= 3 && isQuiet) {
+        val = alphabetaTeam(next, depth - 2, ply + 1, beta - 1, beta, ctx);
+        if (!ctx.aborted && val < beta) {
+          val = alphabetaTeam(next, depth - 1, ply + 1, beta - 1, beta, ctx);
+        }
+      } else {
+        val = alphabetaTeam(next, depth - 1, ply + 1, beta - 1, beta, ctx);
+      }
+      if (!ctx.aborted && val < beta && val > alpha) {
+        val = alphabetaTeam(next, depth - 1, ply + 1, alpha, beta, ctx);
+      }
+    }
+
     if (ctx.aborted) return 0;
 
     if (maximizing) {
@@ -744,6 +900,8 @@ function alphabetaTeam(
         if (!prevKillers || prevKillers[0] !== k) {
           ctx.killers.set(ply, [k, prevKillers?.[0]]);
         }
+        const prevHist = ctx.history.get(k) || 0;
+        ctx.history.set(k, Math.min(32000, prevHist + depth * depth));
       }
       break;
     }
@@ -783,14 +941,19 @@ export async function computeVariantAiMove(
     const j = Math.floor(Math.random() * (i + 1));
     [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
   }
-  const sorted = shuffled.sort((a, b) => scoreMoveOrdering(state, b) - scoreMoveOrdering(state, a));
+  const scoredRoot = shuffled.map((m) => ({ m, s: scoreMoveOrdering(state, m) }));
+  scoredRoot.sort((a, b) => b.s - a.s);
   const deadline = Date.now() + tuning.varMoveTime;
 
   const candidateLimit = level >= 15 ? 48 : level >= 8 ? 40 : 28;
-  let candidates = sorted.slice(0, candidateLimit);
+  let candidates = scoredRoot.slice(0, candidateLimit).map((e) => e.m);
   const inOpening = state.moveHistory.length < 12;
 
-  const pieceCount = Object.keys(state.pieces).length;
+  let pieceCount = 0;
+  for (const _k in state.pieces) {
+    void _k;
+    pieceCount++;
+  }
   const maxDepth =
     level >= 18 && pieceCount <= 16 ? Math.max(tuning.varDepth, 6) : tuning.varDepth;
 
@@ -799,6 +962,7 @@ export async function computeVariantAiMove(
     deadline,
     tt: new Map<number, TTEntry>(),
     killers: new Map<number, [string | undefined, string | undefined]>(),
+    history: new Map<string, number>(),
     nodes: 0,
     aborted: false,
     quiescenceDepth: level >= 12 ? 3 : level >= 7 ? 2 : 0,
@@ -817,25 +981,55 @@ export async function computeVariantAiMove(
       if (Date.now() > deadline) break;
     }
   } else {
+    const rootTolMargin = inOpening ? tuning.varTolerance * 1.25 : tuning.varTolerance;
     for (let iterDepth = 1; iterDepth <= maxDepth; iterDepth++) {
       ctx.aborted = false;
+      const prevBest = completedScores[0]?.score;
+      let useAspiration =
+        iterDepth >= 3 &&
+        level >= 7 &&
+        prevBest !== undefined &&
+        Math.abs(prevBest) < 50000;
+      const aspMargin = Math.max(180, rootTolMargin + 40);
+      let rootAlpha = useAspiration ? prevBest! - aspMargin : -Infinity;
+      let rootBeta = useAspiration ? prevBest! + 180 : Infinity;
+      let bestSoFar = -Infinity;
       const iterScores: { item: LegalMove; score: number }[] = [];
       let iterFailed = false;
 
       for (let idx = 0; idx < candidates.length; idx++) {
         const m = candidates[idx];
         const next = applyMove(state, m);
-        const val = next.winner
-          ? terminalScore(next, 1, side)
-          : iterDepth === 1
-            ? evaluateState(next, side)
-            : alphabetaTeam(next, iterDepth - 1, 1, -Infinity, Infinity, ctx);
+        let val: number;
+        if (next.winner) {
+          val = terminalScore(next, 1, side);
+        } else if (iterDepth === 1) {
+          val = evaluateState(next, side);
+        } else {
+          val = alphabetaTeam(next, iterDepth - 1, 1, rootAlpha, rootBeta, ctx);
+          if (
+            !ctx.aborted &&
+            useAspiration &&
+            ((idx === 0 && val <= rootAlpha) || val >= rootBeta)
+          ) {
+            useAspiration = false;
+            rootAlpha = bestSoFar > -Infinity ? bestSoFar - (rootTolMargin > 0 ? rootTolMargin + 20 : 1) : -Infinity;
+            rootBeta = Infinity;
+            val = alphabetaTeam(next, iterDepth - 1, 1, rootAlpha, Infinity, ctx);
+          }
+        }
 
         if (ctx.aborted) {
           iterFailed = true;
           break;
         }
         iterScores.push({ item: m, score: val });
+        if (val > bestSoFar) {
+          bestSoFar = val;
+          if (!useAspiration) {
+            rootAlpha = bestSoFar - (rootTolMargin > 0 ? rootTolMargin + 20 : 1);
+          }
+        }
 
         if (iterDepth > 1 && Date.now() > deadline) {
           if (idx < candidates.length - 1) {

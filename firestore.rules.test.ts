@@ -39,4 +39,12 @@ for (const key of [
   );
 }
 
+// 4. LeaderboardEntry goldCoins parity across blueprint and rules
+const lbProps = blueprint.entities.LeaderboardEntry.properties;
+assert.equal(lbProps.goldCoins.type, 'integer');
+assert.match(
+  rulesText,
+  /function isValidLeaderboardEntry[\s\S]*?'goldCoins'[\s\S]*?data\.goldCoins is int && data\.goldCoins >= 0 && data\.goldCoins <= 1000000/
+);
+
 console.log('firestore.rules.test.ts: all security invariants verified.');

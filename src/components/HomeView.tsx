@@ -6,6 +6,7 @@ import { getStreakRank } from '../utils/streaks';
 import { ChessPieceArtwork } from './ChessPieceArtwork';
 import { CollapsibleSection } from './CollapsibleSection';
 import { DiscoveryQuestsCard } from './DiscoveryQuestsCard';
+import { GoldShardIcon } from './GoldShardIcon';
 import { QuickPlayWidget } from './QuickPlayWidget';
 import {
   buildDailyChallenge,
@@ -196,8 +197,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </span>
             <span className="text-sky-400 font-sans text-xs font-medium">Historique →</span>
           </button>
-          <span className="font-mono-num text-amber-500 dark:text-amber-300 font-medium">
-            🪙 {goldCoins} or
+          <span className="inline-flex items-center gap-1.5 font-mono-num text-amber-500 dark:text-amber-300 font-medium">
+            <GoldShardIcon className="w-4 h-4 shrink-0" />
+            <span>
+              {goldCoins} éclat{goldCoins > 1 ? 's' : ''} d’or
+            </span>
           </span>
           <span className="text-slate-500 dark:text-slate-400 font-mono-num">
             {variantsCount} variante{variantsCount > 1 ? 's' : ''} prête{variantsCount > 1 ? 's' : ''}

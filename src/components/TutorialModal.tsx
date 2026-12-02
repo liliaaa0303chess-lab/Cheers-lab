@@ -1,5 +1,13 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Sparkles, X } from 'lucide-react';
+import {
+  CHAOS_FINAL_REWARD_GOLD,
+  CHAOS_STAGE2_REWARD_GOLD,
+  DAILY_REWARD_GOLD,
+} from '../utils/dailyAndChaos';
+import { GoldShardIcon } from './GoldShardIcon';
+
+const CHAOS_TOTAL_REWARD_GOLD = CHAOS_STAGE2_REWARD_GOLD + CHAOS_FINAL_REWARD_GOLD;
 
 interface TutorialModalProps {
   open: boolean;
@@ -41,11 +49,21 @@ const TUTORIAL_STEPS: TutorialStep[] = [
         <p>
           Les <strong className="text-sky-300">Raccourcis du jour</strong> lancent en un geste une{' '}
           <strong className="text-white">Partie éclair</strong>, le{' '}
-          <strong className="text-amber-300">Défi du jour</strong> (une variante inédite chaque matin, +5 🪙) ou le{' '}
-          <strong className="text-emerald-300">Tour du Chaos</strong> (3 manches à la suite, +10 🪙).
+          <strong className="text-amber-300">Défi du jour</strong> (une variante inédite chaque matin,{' '}
+          <span className="inline-flex items-center gap-0.5 text-amber-300 font-semibold">
+            +{DAILY_REWARD_GOLD}
+            <GoldShardIcon className="w-3 h-3 shrink-0" />
+          </span>
+          ) ou le{' '}
+          <strong className="text-emerald-300">Tour du Chaos</strong> (3 manches à la suite,{' '}
+          <span className="inline-flex items-center gap-0.5 text-amber-300 font-semibold">
+            +{CHAOS_TOTAL_REWARD_GOLD}
+            <GoldShardIcon className="w-3 h-3 shrink-0" />
+          </span>
+          ).
         </p>
         <p className="text-[11px] text-slate-300">
-          Juste en dessous, <strong className="text-white">Premiers objectifs</strong> vous donne 4 étapes courtes pour prendre vos repères et gagner vos premières pièces d’or.
+          Juste en dessous, <strong className="text-white">Premiers objectifs</strong> vous donne 4 étapes courtes pour prendre vos repères et gagner vos premiers éclats d’or.
         </p>
       </div>
     ),
@@ -85,7 +103,8 @@ const TUTORIAL_STEPS: TutorialStep[] = [
         <div className="rounded-lg bg-sky-500/10 border border-sky-400/25 px-2.5 py-1.5 text-[11px] text-slate-200">
           Avant chaque partie libre, choisissez entre{' '}
           <strong className="text-amber-300">Compétitif (avec ÉOL)</strong> et{' '}
-          <strong className="text-emerald-300">Amical (sans ÉOL)</strong>.
+          <strong className="text-emerald-300">Amical (sans ÉOL)</strong>. En Amical,{' '}
+          <strong className="text-white">Annuler</strong> est illimité ; en Compétitif ou en Défi, la 1re annulation est gratuite (une 2e divise les gains par 2).
         </div>
       </div>
     ),
@@ -130,7 +149,7 @@ const TUTORIAL_STEPS: TutorialStep[] = [
     targets: ['home-eol-profile', 'nav-settings'],
     scrollMode: 'top',
     dock: 'bottom',
-    title: 'Carte de combat, ÉOL, Séries & Pièces d’or',
+    title: 'Carte de combat, ÉOL, Séries & Éclats d’or',
     body: (
       <div className="space-y-1.5 text-xs text-slate-200 leading-relaxed">
         <p>
@@ -138,7 +157,7 @@ const TUTORIAL_STEPS: TutorialStep[] = [
         </p>
         <p className="text-[11px] text-slate-300">
           L’<strong className="text-sky-300">ÉOL</strong> mesure votre adaptation aux variantes (départ à 400), et vos{' '}
-          <strong className="text-amber-300">pièces d’or</strong> + <strong className="text-white">séries quotidiennes</strong> débloquent au fil des parties de nouvelles pièces, plateaux et effets.
+          <strong className="text-amber-300">éclats d’or</strong> + <strong className="text-white">séries quotidiennes</strong> débloquent au fil des parties de nouvelles pièces, plateaux et effets.
         </p>
       </div>
     ),

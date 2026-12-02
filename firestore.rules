@@ -103,7 +103,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'uid', 'nickname', 'avatarColor', 'avatarSymbol',
-          'eol', 'gamesPlayed', 'wins', 'isPublic', 'updatedAt'
+          'eol', 'gamesPlayed', 'wins', 'goldCoins', 'isPublic', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.uid == request.auth.uid
@@ -113,6 +113,7 @@ service cloud.firestore {
         && data.eol is number && data.eol >= 100 && data.eol <= 5000
         && data.gamesPlayed is int && data.gamesPlayed >= 0 && data.gamesPlayed <= 1000000
         && data.wins is int && data.wins >= 0 && data.wins <= 1000000
+        && (!('goldCoins' in data) || (data.goldCoins is int && data.goldCoins >= 0 && data.goldCoins <= 1000000))
         && data.isPublic is bool
         && data.updatedAt is timestamp;
     }
@@ -455,7 +456,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'nickname', 'avatarColor', 'avatarSymbol',
-          'eol', 'gamesPlayed', 'wins', 'isPublic', 'updatedAt'
+          'eol', 'gamesPlayed', 'wins', 'goldCoins', 'isPublic', 'updatedAt'
         ]);
       allow delete: if isOwner(userId) && isValidId(userId);
     }

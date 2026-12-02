@@ -30,7 +30,7 @@ export const DISCOVERY_QUESTS: DiscoveryQuestMeta[] = [
     id: 'first_game',
     title: 'Jouer votre première partie',
     hint: 'Contre l’ordi, un ami ou en face à face.',
-    rewardGold: 3,
+    rewardGold: 2,
     actionLabel: 'Jouer',
     targetAction: 'play',
   },
@@ -38,7 +38,7 @@ export const DISCOVERY_QUESTS: DiscoveryQuestMeta[] = [
     id: 'create_variant',
     title: 'Créer une variante perso',
     hint: 'Essayez le mode Express en 3 étapes puis enregistrez.',
-    rewardGold: 4,
+    rewardGold: 3,
     actionLabel: 'Créer',
     targetAction: 'create',
   },
@@ -46,7 +46,7 @@ export const DISCOVERY_QUESTS: DiscoveryQuestMeta[] = [
     id: 'daily_win',
     title: 'Réussir un Défi du jour',
     hint: 'Un petit défi différent chaque matin.',
-    rewardGold: 4,
+    rewardGold: 3,
     actionLabel: 'Défi du jour',
     targetAction: 'daily',
   },
@@ -54,7 +54,7 @@ export const DISCOVERY_QUESTS: DiscoveryQuestMeta[] = [
     id: 'community_play',
     title: 'Tester la variante d’un autre joueur',
     hint: 'Piochez une création dans Découvrir et lancez une partie.',
-    rewardGold: 4,
+    rewardGold: 3,
     actionLabel: 'Découvrir',
     targetAction: 'discover',
   },
@@ -75,6 +75,9 @@ export interface ChaosRunState {
   fullRunsCleared: number;
   bestStageReached: number; // 0..3
   startedAt: string;
+  winStreakDays?: number;
+  bestWinStreakDays?: number;
+  lastWinDate?: string;
 }
 
 export interface VariantRecordEntry {
@@ -112,11 +115,12 @@ export interface ChaosStageMeta {
   title: string;
   botLevel: AiDifficultyLevel;
   rewardGold: number;
+  streakBonus?: number;
 }
 
-export const DAILY_REWARD_GOLD = 5;
-export const CHAOS_STAGE2_REWARD_GOLD = 3;
-export const CHAOS_FINAL_REWARD_GOLD = 7;
+export const DAILY_REWARD_GOLD = 4;
+export const CHAOS_STAGE2_REWARD_GOLD = 2;
+export const CHAOS_FINAL_REWARD_GOLD = 5;
 
 export function getLocalDateKey(date: Date = new Date()): string {
   const year = date.getFullYear();
@@ -158,6 +162,9 @@ export function createDefaultEngagementState(): EngagementState {
       fullRunsCleared: 0,
       bestStageReached: 0,
       startedAt: '',
+      winStreakDays: 0,
+      bestWinStreakDays: 0,
+      lastWinDate: '',
     },
     variantRecords: {},
     showHomeWidget: true,
@@ -192,6 +199,9 @@ export function loadEngagementState(): EngagementState {
         fullRunsCleared: Math.max(0, Number(parsed.chaos?.fullRunsCleared || 0)),
         bestStageReached: Math.max(0, Math.min(3, Number(parsed.chaos?.bestStageReached || 0))),
         startedAt: String(parsed.chaos?.startedAt || ''),
+        winStreakDays: Math.max(0, Number(parsed.chaos?.winStreakDays || 0)),
+        bestWinStreakDays: Math.max(0, Number(parsed.chaos?.bestWinStreakDays || 0)),
+        lastWinDate: String(parsed.chaos?.lastWinDate || ''),
       },
       variantRecords:
         parsed.variantRecords && typeof parsed.variantRecords === 'object'
@@ -584,32 +594,66 @@ export function createChaosRunVariants(
   return picked;
 }
 
+export function getActiveChaosWinStreakDays(
+  chaos: ChaosRunState,
+  dateKey: string = getLocalDateKey()
+): number {
+  const rawStreak = Math.max(0, Math.trunc(chaos.winStreakDays || 0));
+  const lastWin = (chaos.lastWinDate || '').trim();
+  if (rawStreak <= 0 || !lastWin) return 0;
+  if (lastWin === dateKey || lastWin === getYesterdayDateKey(dateKey)) {
+    return rawStreak;
+  }
+  // Si la date système a reculé légèrement, conserver la série existante
+  if (lastWin > dateKey) {
+    return rawStreak;
+  }
+  return 0;
+}
+
+export function getChaosStageDifficultyBonus(
+  stageIndex: number,
+  streakDays: number
+): number {
+  const safeStreak = Math.max(0, Math.trunc(streakDays || 0));
+  if (safeStreak <= 0) return 0;
+  const clampedStage = Math.max(0, Math.min(2, stageIndex));
+  // Progression très douce : chaque jour de série ajoute +1 niveau sur une manche de plus,
+  // soit +1/3 de niveau en moyenne par jour, plafonné à +4.
+  return Math.min(4, Math.floor((safeStreak + clampedStage) / 3));
+}
+
 export function getChaosStageMeta(
   stageIndex: number,
-  recommendedBotLevel: AiDifficultyLevel
+  recommendedBotLevel: AiDifficultyLevel,
+  streakDays: number = 0
 ): ChaosStageMeta {
   const clamped = Math.max(0, Math.min(2, stageIndex));
+  const streakBonus = getChaosStageDifficultyBonus(clamped, streakDays);
   if (clamped === 0) {
     return {
       stageIndex: 0,
       title: 'Manche 1 · Échauffement',
-      botLevel: Math.max(1, recommendedBotLevel - 1) as AiDifficultyLevel,
+      botLevel: Math.min(20, Math.max(1, recommendedBotLevel - 1 + streakBonus)) as AiDifficultyLevel,
       rewardGold: 0,
+      streakBonus,
     };
   }
   if (clamped === 1) {
     return {
       stageIndex: 1,
       title: 'Manche 2 · Montée en tension',
-      botLevel: recommendedBotLevel,
+      botLevel: Math.min(20, recommendedBotLevel + streakBonus) as AiDifficultyLevel,
       rewardGold: CHAOS_STAGE2_REWARD_GOLD,
+      streakBonus,
     };
   }
   return {
     stageIndex: 2,
     title: 'Manche 3 · Boss du Chaos',
-    botLevel: Math.min(20, recommendedBotLevel + 2) as AiDifficultyLevel,
+    botLevel: Math.min(20, recommendedBotLevel + 2 + streakBonus) as AiDifficultyLevel,
     rewardGold: CHAOS_FINAL_REWARD_GOLD,
+    streakBonus,
   };
 }
 
@@ -635,14 +679,17 @@ export function startNewChaosRun(
 
 export function advanceChaosRun(
   current: EngagementState,
-  won: boolean
+  won: boolean,
+  dateKey: string = getLocalDateKey()
 ): {
   nextState: EngagementState;
   awardedGold: number;
   clearedFullRun: boolean;
   endedByLoss: boolean;
   clearedStageNumber: number;
+  winStreakDays: number;
 } {
+  const activeStreak = getActiveChaosWinStreakDays(current.chaos, dateKey);
   if (!current.chaos.active) {
     return {
       nextState: current,
@@ -650,6 +697,7 @@ export function advanceChaosRun(
       clearedFullRun: false,
       endedByLoss: false,
       clearedStageNumber: 0,
+      winStreakDays: activeStreak,
     };
   }
 
@@ -670,6 +718,7 @@ export function advanceChaosRun(
       clearedFullRun: false,
       endedByLoss: true,
       clearedStageNumber: 0,
+      winStreakDays: activeStreak,
     };
   }
 
@@ -682,6 +731,22 @@ export function advanceChaosRun(
         ? CHAOS_FINAL_REWARD_GOLD
         : 0;
 
+  let nextWinStreak = activeStreak;
+  let nextLastWinDate = current.chaos.lastWinDate || '';
+  let nextBestWinStreak = current.chaos.bestWinStreakDays || 0;
+  if (isFinal) {
+    const yesterday = getYesterdayDateKey(dateKey);
+    if (nextLastWinDate === dateKey) {
+      nextWinStreak = Math.max(1, activeStreak);
+    } else if (nextLastWinDate === yesterday) {
+      nextWinStreak = activeStreak + 1;
+    } else {
+      nextWinStreak = 1;
+    }
+    nextLastWinDate = dateKey;
+    nextBestWinStreak = Math.max(nextBestWinStreak, nextWinStreak);
+  }
+
   const nextState: EngagementState = {
     ...current,
     chaos: {
@@ -692,6 +757,9 @@ export function advanceChaosRun(
       stagesClearedTotal: current.chaos.stagesClearedTotal + 1,
       fullRunsCleared: current.chaos.fullRunsCleared + (isFinal ? 1 : 0),
       bestStageReached: Math.max(current.chaos.bestStageReached, clearedStageNumber),
+      winStreakDays: nextWinStreak,
+      bestWinStreakDays: nextBestWinStreak,
+      lastWinDate: nextLastWinDate,
     },
   };
   saveEngagementState(nextState);
@@ -701,6 +769,7 @@ export function advanceChaosRun(
     clearedFullRun: isFinal,
     endedByLoss: false,
     clearedStageNumber,
+    winStreakDays: nextWinStreak,
   };
 }
 
@@ -811,10 +880,13 @@ export function evaluateDiscoveryQuests(
           Boolean(ctx.playerId) &&
           v.creatorId === ctx.playerId &&
           !v.id.startsWith('daily_') &&
+          !v.id.startsWith('var_gold_') &&
           !v.id.startsWith('gold_var_') &&
           !v.id.startsWith('secret_') &&
           !v.id.startsWith('var_classic') &&
-          !v.id.startsWith('var_mini')
+          !v.id.startsWith('var_chaos') &&
+          !v.id.startsWith('var_mini') &&
+          !v.id.startsWith('var_forteresse')
       ),
     daily_win:
       Boolean(current.quests?.daily_win) ||

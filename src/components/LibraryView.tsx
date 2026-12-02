@@ -5,7 +5,6 @@ import {
   Copy,
   Crown,
   Edit3,
-  FlaskConical,
   GitBranch,
   GitFork,
   Grid3x3,

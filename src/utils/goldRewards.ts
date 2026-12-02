@@ -106,13 +106,13 @@ export const SMALL_GOLD_PIECES: { coinsRequired: number; piece: PieceDef }[] = [
       customMoves: 'Diagonales portée 2 + saut de Cavalier',
       powerType: 'shield',
       powers: 'Bouclier agile (1 utilisation par partie).',
-      conditions: 'Petite récompense · 280 Pièces d’or',
+      conditions: 'Petite récompense · 280 Éclats d’or',
       limits: 1,
       limitsText: '1 bouclier',
       texture: 'marble',
       light: '#e0f2fe',
       dark: '#0369a1',
-      description: 'Pièce vive débloquée à 280 🪙 : diagonales courtes et saut de Cavalier.',
+      description: 'Pièce vive débloquée à 280 éclats d’or : diagonales courtes et saut de Cavalier.',
     },
   },
   {
@@ -134,13 +134,13 @@ export const SMALL_GOLD_PIECES: { coinsRequired: number; piece: PieceDef }[] = [
       customMoves: 'Tour portée 3 + pas du Roi',
       powerType: 'shield',
       powers: 'Garde renforcée (1 bouclier par partie).',
-      conditions: 'Petite récompense · 560 Pièces d’or',
+      conditions: 'Petite récompense · 560 Éclats d’or',
       limits: 1,
       limitsText: '1 bouclier',
       texture: 'stone',
       light: '#f1f5f9',
       dark: '#334155',
-      description: 'Tour tactique compacte débloquée à 560 🪙.',
+      description: 'Tour tactique compacte débloquée à 560 éclats d’or.',
     },
   },
   {
@@ -162,13 +162,13 @@ export const SMALL_GOLD_PIECES: { coinsRequired: number; piece: PieceDef }[] = [
       customMoves: 'Fou portée 3 + saut de Cavalier',
       powerType: 'teleport',
       powers: 'Bond rapide vers une case libre (1 fois par partie).',
-      conditions: 'Petite récompense · 780 Pièces d’or',
+      conditions: 'Petite récompense · 780 Éclats d’or',
       limits: 1,
       limitsText: '1 téléportation',
       texture: 'metal',
       light: '#fef3c7',
       dark: '#92400e',
-      description: 'Tireur d’élite diagonal débloqué à 780 🪙.',
+      description: 'Tireur d’élite diagonal débloqué à 780 éclats d’or.',
     },
   },
 ];
@@ -186,13 +186,13 @@ export const BIG_GOLD_MYTHIC_PIECES: { coinsRequired: number; piece: PieceDef }[
       customMoves: 'Glissade portée 2 + saut de Cavalier',
       powerType: 'shield',
       powers: 'Bouclier de flammes (2 fois par partie).',
-      conditions: 'Palier 500 Pièces d’or',
+      conditions: 'Palier 500 Éclats d’or',
       limits: 2,
       limitsText: '2 boucliers',
       texture: 'metal',
       light: '#fed7aa',
       dark: '#7c2d12',
-      description: 'Grosse récompense des 500 Pièces d’or : pièce agile protégée par un bouclier.',
+      description: 'Grosse récompense des 500 Éclats d’or : pièce agile protégée par un bouclier.',
     },
   },
   {
@@ -206,13 +206,13 @@ export const BIG_GOLD_MYTHIC_PIECES: { coinsRequired: number; piece: PieceDef }[
       customMoves: 'Fou portée 4 + Cavalier + Roi',
       powerType: 'teleport',
       powers: 'Piqué aérien sur case libre (1 fois par partie).',
-      conditions: 'Palier 700 Pièces d’or',
+      conditions: 'Palier 700 Éclats d’or',
       limits: 1,
       limitsText: '1 piqué',
       texture: 'marble',
       light: '#cffafe',
       dark: '#155e75',
-      description: 'Grosse récompense des 700 Pièces d’or : chasseur rapide des airs.',
+      description: 'Grosse récompense des 700 Éclats d’or : chasseur rapide des airs.',
     },
   },
   {
@@ -226,13 +226,13 @@ export const BIG_GOLD_MYTHIC_PIECES: { coinsRequired: number; piece: PieceDef }[
       customMoves: 'Fou + saut de Cavalier',
       powerType: 'teleport',
       powers: 'Téléportation arcanique sur toute case libre (2 fois).',
-      conditions: 'Palier 1 000 Pièces d’or',
+      conditions: 'Palier 1 000 Éclats d’or',
       limits: 2,
       limitsText: '2 téléportations',
       texture: 'marble',
       light: '#e9d5ff',
       dark: '#3b0764',
-      description: 'Grosse récompense des 1 000 Pièces d’or : maître des diagonales et des portails.',
+      description: 'Grosse récompense des 1 000 Éclats d’or : maître des diagonales et des portails.',
     },
   },
   {
@@ -246,13 +246,13 @@ export const BIG_GOLD_MYTHIC_PIECES: { coinsRequired: number; piece: PieceDef }[
       customMoves: 'Tour portée 4 + pas du Roi',
       powerType: 'shield',
       powers: 'Blindage d’or (3 boucliers par partie).',
-      conditions: 'Palier 1 500 Pièces d’or',
+      conditions: 'Palier 1 500 Éclats d’or',
       limits: 3,
       limitsText: '3 boucliers',
       texture: 'metal',
       light: '#fef08a',
       dark: '#713f12',
-      description: 'Grosse récompense des 1 500 Pièces d’or : bastion royal ultra-résistant.',
+      description: 'Grosse récompense des 1 500 Éclats d’or : bastion royal ultra-résistant.',
     },
   },
   {
@@ -266,13 +266,13 @@ export const BIG_GOLD_MYTHIC_PIECES: { coinsRequired: number; piece: PieceDef }[
       customMoves: 'Dame portée 3 + saut de Cavalier',
       powerType: 'shield',
       powers: 'Égide de combat (2 boucliers par partie).',
-      conditions: 'Palier 1 800 Pièces d’or',
+      conditions: 'Palier 1 800 Éclats d’or',
       limits: 2,
       limitsText: '2 boucliers',
       texture: 'metal',
       light: '#fecdd3',
       dark: '#881337',
-      description: 'Grosse récompense des 1 800 Pièces d’or : guerrière polyvalente.',
+      description: 'Grosse récompense des 1 800 Éclats d’or : guerrière polyvalente.',
     },
   },
   {
@@ -286,13 +286,13 @@ export const BIG_GOLD_MYTHIC_PIECES: { coinsRequired: number; piece: PieceDef }[
       customMoves: 'Dame portée 4 + saut de Cavalier',
       powerType: 'teleport',
       powers: 'Vol céleste : téléportation sur toute case libre (2 utilisations).',
-      conditions: 'Palier 2 500 Pièces d’or',
+      conditions: 'Palier 2 500 Éclats d’or',
       limits: 2,
       limitsText: '2 vols',
       texture: 'stone',
       light: '#bbf7d0',
       dark: '#14532d',
-      description: 'Grosse récompense des 2 500 Pièces d’or : terreur des cieux.',
+      description: 'Grosse récompense des 2 500 Éclats d’or : terreur des cieux.',
     },
   },
   {
@@ -306,13 +306,13 @@ export const BIG_GOLD_MYTHIC_PIECES: { coinsRequired: number; piece: PieceDef }[
       customMoves: 'Tour + Cavalier + pas du Roi',
       powerType: 'shield',
       powers: 'Bouclier solaire (3 fois par partie).',
-      conditions: 'Palier 3 600 Pièces d’or',
+      conditions: 'Palier 3 600 Éclats d’or',
       limits: 3,
       limitsText: '3 boucliers',
       texture: 'metal',
       light: '#fef08a',
       dark: '#92400e',
-      description: 'Grosse récompense des 3 600 Pièces d’or : chancelier lumineux indomptable.',
+      description: 'Grosse récompense des 3 600 Éclats d’or : chancelier lumineux indomptable.',
     },
   },
   {
@@ -326,13 +326,13 @@ export const BIG_GOLD_MYTHIC_PIECES: { coinsRequired: number; piece: PieceDef }[
       customMoves: 'Dame complète + saut de Cavalier',
       powerType: 'teleport',
       powers: 'Téléportation impériale (3 fois par partie).',
-      conditions: 'Palier 5 000 Pièces d’or',
+      conditions: 'Palier 5 000 Éclats d’or',
       limits: 3,
       limitsText: '3 téléportations',
       texture: 'metal',
       light: '#fde68a',
       dark: '#451a03',
-      description: 'Grosse récompense des 5 000 Pièces d’or : souverain absolu de l’échiquier.',
+      description: 'Grosse récompense des 5 000 Éclats d’or : souverain absolu de l’échiquier.',
     },
   },
   {
@@ -346,13 +346,13 @@ export const BIG_GOLD_MYTHIC_PIECES: { coinsRequired: number; piece: PieceDef }[
       customMoves: 'Fou complet + saut de Cavalier',
       powerType: 'invisibility',
       powers: 'Furtivité astrale (2 utilisations par partie).',
-      conditions: 'Palier 6 200 Pièces d’or',
+      conditions: 'Palier 6 200 Éclats d’or',
       limits: 2,
       limitsText: '2 furtivités',
       texture: 'stone',
       light: '#cbd5e1',
       dark: '#0f172a',
-      description: 'Grosse récompense des 6 200 Pièces d’or : frappe depuis l’ombre.',
+      description: 'Grosse récompense des 6 200 Éclats d’or : frappe depuis l’ombre.',
     },
   },
   {
@@ -366,13 +366,13 @@ export const BIG_GOLD_MYTHIC_PIECES: { coinsRequired: number; piece: PieceDef }[
       customMoves: 'Dame portée 3',
       powerType: 'invisibility',
       powers: 'Voile temporel invisible pendant 2 tours (2 utilisations).',
-      conditions: 'Palier 7 500 Pièces d’or',
+      conditions: 'Palier 7 500 Éclats d’or',
       limits: 2,
       limitsText: '2 voiles',
       texture: 'marble',
       light: '#cffafe',
       dark: '#164e63',
-      description: 'Grosse récompense des 7 500 Pièces d’or : maîtrise le temps et l’ombre.',
+      description: 'Grosse récompense des 7 500 Éclats d’or : maîtrise le temps et l’ombre.',
     },
   },
   {
@@ -386,13 +386,13 @@ export const BIG_GOLD_MYTHIC_PIECES: { coinsRequired: number; piece: PieceDef }[
       customMoves: 'Dame portée 5 + saut de Cavalier',
       powerType: 'teleport',
       powers: 'Téléportation radieuse (3 utilisations par partie).',
-      conditions: 'Palier 8 800 Pièces d’or',
+      conditions: 'Palier 8 800 Éclats d’or',
       limits: 3,
       limitsText: '3 téléportations',
       texture: 'marble',
       light: '#f0fdf4',
       dark: '#065f46',
-      description: 'Grosse récompense des 8 800 Pièces d’or : gardien ailé suprême.',
+      description: 'Grosse récompense des 8 800 Éclats d’or : gardien ailé suprême.',
     },
   },
   {
@@ -405,14 +405,14 @@ export const BIG_GOLD_MYTHIC_PIECES: { coinsRequired: number; piece: PieceDef }[
       moves: { rook: true, bishop: true, knight: true, king: true, pawn: false, maxRange: 0, canJump: true },
       customMoves: 'Tous mouvements + saut de Cavalier',
       powerType: 'shield',
-      powers: 'Bouclier éternel (3 fois par partie) — Trophée des 10 000 Pièces d’or.',
-      conditions: 'Palier final 10 000 Pièces d’or',
+      powers: 'Bouclier éternel (3 fois par partie) — Trophée des 10 000 Éclats d’or.',
+      conditions: 'Palier final 10 000 Éclats d’or',
       limits: 3,
       limitsText: '3 boucliers',
       texture: 'metal',
       light: '#f5d0fe',
       dark: '#4a044e',
-      description: 'Grosse récompense ultime des 10 000 Pièces d’or.',
+      description: 'Grosse récompense ultime des 10 000 Éclats d’or.',
     },
   },
 ];
@@ -424,7 +424,7 @@ function buildPieceMapById(): Map<string, PieceDef> {
   return m;
 }
 
-// ---------- Petites récompenses (10 → 1 000 🪙, exactement 100 récompenses) ----------
+// ---------- Petites récompenses (10 → 1 000 éclats, exactement 100 récompenses) ----------
 const CORE_SMALL_REWARDS: GoldEffectMilestone[] = [
   {
     id: 'confetti_win',
@@ -855,7 +855,7 @@ const CORE_SMALL_REWARDS: GoldEffectMilestone[] = [
     id: 'imperial_victory_aura',
     coinsRequired: 1000,
     category: 'victory',
-    label: 'Aura Impériale (1 000 🪙)',
+    label: 'Aura Impériale (1 000 éclats)',
     description: 'Célébration maximale : double pluie dorée et halo royal en normal comme en grand écran.',
   },
 ];
@@ -943,7 +943,7 @@ function buildAllSmallGoldRewards(): GoldEffectMilestone[] {
         id: `design_accent_${coins}`,
         coinsRequired: coins,
         category: 'design',
-        label: `Design « ${d.label} » (${coins} 🪙)`,
+        label: `Design « ${d.label} » (${coins} éclats)`,
         description: `Couleur d’interface ${d.label.toLowerCase()} applicable en un clic.`,
         designPreset: d,
       });
@@ -954,7 +954,7 @@ function buildAllSmallGoldRewards(): GoldEffectMilestone[] {
         id: `victory_palette_${coins}`,
         coinsRequired: coins,
         category: 'victory',
-        label: `${pal.label} (${coins} 🪙)`,
+        label: `${pal.label} (${coins} éclats)`,
         description: `Ajoute la teinte festive ${pal.label.toLowerCase()} aux célébrations de victoire.`,
         confettiColor: pal.color,
       });
@@ -965,7 +965,7 @@ function buildAllSmallGoldRewards(): GoldEffectMilestone[] {
         id: `sound_nuance_${coins}`,
         coinsRequired: coins,
         category: 'sound',
-        label: `Audio « ${snd.label} » (${coins} 🪙)`,
+        label: `Audio « ${snd.label} » (${coins} éclats)`,
         description: snd.desc,
       });
     } else {
@@ -975,7 +975,7 @@ function buildAllSmallGoldRewards(): GoldEffectMilestone[] {
         id: `visual_accent_${coins}`,
         coinsRequired: coins,
         category: 'visual',
-        label: `${vis.label} (${coins} 🪙)`,
+        label: `${vis.label} (${coins} éclats)`,
         description: vis.desc,
       });
     }
@@ -1018,7 +1018,7 @@ export const PRESTIGE_BOARD_THEMES: PrestigeBoardTheme[] = [
   { id: 'prestige_throne', name: 'Trône d’Or', light: '#fef08a', dark: '#451a03', coinsRequired: 9600 },
 ];
 
-// ---------- Variantes exclusives débloquables par Pièces d'or ----------
+// ---------- Variantes exclusives débloquables par Éclats d'or ----------
 export const GOLD_VARIANT_MILESTONES: {
   coinsRequired: number;
   id: string;
@@ -1380,7 +1380,7 @@ function buildAllBigGoldRewards(): BigGoldReward[] {
         id: 'big_100',
         coinsRequired: 100,
         category: 'prestige',
-        label: 'Choix Spécial des 100 🪙',
+        label: 'Choix Spécial des 100 éclats',
         description:
           'Débloque le Plateau « Nuit d’Or » + Pièce « L’Étincelle » OU l’Animation Échec & Mat Signature.',
       });
@@ -1456,7 +1456,7 @@ function buildAllBigGoldRewards(): BigGoldReward[] {
         id: `big_piece_style_${coins}`,
         coinsRequired: coins,
         category: 'piece',
-        label: `Finition Pièces Prestige « ${pf.label} » (${coins.toLocaleString('fr-FR')} 🪙)`,
+        label: `Finition Pièces Prestige « ${pf.label} » (${coins.toLocaleString('fr-FR')} éclats)`,
         description: `Texture ${pf.label.toLowerCase()} appliquable sur toutes vos pièces.`,
         pieceFinish: pf,
       });
@@ -1466,8 +1466,8 @@ function buildAllBigGoldRewards(): BigGoldReward[] {
         id: `big_sound_${coins}`,
         coinsRequired: coins,
         category: 'sound_pack',
-        label: `Pack Audio Majeur « ${sName} » (${coins.toLocaleString('fr-FR')} 🪙)`,
-        description: `Enrichit la profondeur acoustique des victoires et captures (${coins.toLocaleString('fr-FR')} 🪙).`,
+        label: `Pack Audio Majeur « ${sName} » (${coins.toLocaleString('fr-FR')} éclats)`,
+        description: `Enrichit la profondeur acoustique des victoires et captures (${coins.toLocaleString('fr-FR')} éclats d’or).`,
       });
     } else {
       const pName = prestigeNames[idx % prestigeNames.length];
@@ -1475,8 +1475,8 @@ function buildAllBigGoldRewards(): BigGoldReward[] {
         id: `big_prestige_${coins}`,
         coinsRequired: coins,
         category: 'prestige',
-        label: `Distinction Prestige « ${pName} » (${coins.toLocaleString('fr-FR')} 🪙)`,
-        description: `Éclat de prestige débloqué à ${coins.toLocaleString('fr-FR')} Pièces d’or.`,
+        label: `Distinction Prestige « ${pName} » (${coins.toLocaleString('fr-FR')} éclats)`,
+        description: `Distinction de prestige débloquée à ${coins.toLocaleString('fr-FR')} éclats d’or.`,
       });
     }
   }
@@ -1485,7 +1485,7 @@ function buildAllBigGoldRewards(): BigGoldReward[] {
 
 export const BIG_GOLD_REWARDS: BigGoldReward[] = buildAllBigGoldRewards();
 
-// ---------- Génération des variantes jouables débloquées par Pièces d'or ----------
+// ---------- Génération des variantes jouables débloquées par Éclats d'or ----------
 function make8x8BackRank(
   whiteLeft: string,
   whiteRight: string,
@@ -1618,16 +1618,16 @@ export function createGoldRewardVariants(profile: Profile): Variant[] {
       ratingCount: 0,
       commentsEnabled: false,
       comments: [],
-      versions: [{ version: 1, date: now, summary: `Récompense ${opts.coinsRequired} 🪙`, author: 'Chess Lab' }],
+      versions: [{ version: 1, date: now, summary: `Récompense ${opts.coinsRequired} éclats d’or`, author: 'Chess Lab' }],
     });
   };
 
-  // 1. 300 🪙 — Sprint 6x6 Éclair
+  // 1. 300 éclats — Sprint 6x6 Éclair
   pushVariant({
     coinsRequired: 300,
     id: 'var_gold_sprint_6x6',
     name: 'Sprint 6×6 Éclair',
-    description: 'Variante 6×6 nerveuse débloquée à 300 🪙 avec L’Éclaireur Agile (🦋) et portails centraux.',
+    description: 'Variante 6×6 nerveuse débloquée à 300 éclats d’or avec L’Éclaireur Agile (🦋) et portails centraux.',
     difficulty: 'Simple',
     victoryType: 'checkmate_or_king',
     goal: 'Matez rapidement sur un petit échiquier 6×6 grâce à L’Éclaireur Agile.',
@@ -1669,12 +1669,12 @@ export function createGoldRewardVariants(profile: Profile): Variant[] {
     },
   });
 
-  // 2. 400 🪙 — L'Arène du Phénix
+  // 2. 400 éclats — L'Arène du Phénix
   pushVariant({
     coinsRequired: 400,
     id: 'var_gold_arene_phoenix',
     name: 'L’Arène du Phénix',
-    description: 'Variante 8×8 débloquée à 400 🪙 avec boucliers sacrés et L’Éclaireur Agile (🦋).',
+    description: 'Variante 8×8 débloquée à 400 éclats d’or avec boucliers sacrés et L’Éclaireur Agile (🦋).',
     difficulty: 'Moyenne',
     victoryType: 'checkmate_or_king',
     goal: 'Utilisez les cases bouclier centrales pour protéger votre percée vers le Roi adverse.',
@@ -1691,12 +1691,12 @@ export function createGoldRewardVariants(profile: Profile): Variant[] {
     setup: make8x8BackRank('gold:eclaireur_agile', 'builtin:N', 'gold:eclaireur_agile', 'builtin:N'),
   });
 
-  // 3. 620 🪙 — Duel des Sentinelles
+  // 3. 620 éclats — Duel des Sentinelles
   pushVariant({
     coinsRequired: 620,
     id: 'var_gold_sentinelles',
     name: 'Duel des Sentinelles',
-    description: 'Variante 8×8 débloquée à 620 🪙 avec Le Sentinel (🗼) en garde rapprochée.',
+    description: 'Variante 8×8 débloquée à 620 éclats d’or avec Le Sentinel (🗼) en garde rapprochée.',
     difficulty: 'Moyenne',
     victoryType: 'checkmate_or_king',
     goal: 'Brisez les lignes fortifiées par Le Sentinel (🗼) et matez le Roi adverse.',
@@ -1713,12 +1713,12 @@ export function createGoldRewardVariants(profile: Profile): Variant[] {
     setup: make8x8BackRank('gold:sentinel', 'builtin:N', 'gold:sentinel', 'builtin:N'),
   });
 
-  // 4. 960 🪙 — Couronne Rapide
+  // 4. 960 éclats — Couronne Rapide
   pushVariant({
     coinsRequired: 960,
     id: 'var_gold_couronne_rapide',
     name: 'Couronne Rapide',
-    description: 'Mode Roi de la Colline 8×8 débloqué à 960 🪙 avec La Flèche d’Or (🏹).',
+    description: 'Mode Roi de la Colline 8×8 débloqué à 960 éclats d’or avec La Flèche d’Or (🏹).',
     difficulty: 'Moyenne',
     victoryType: 'king_of_hill',
     goal: 'Amenez votre Roi sur l’une des 4 cases centrales (d4, e4, d5, e5) ou matez l’adversaire.',
@@ -1735,12 +1735,12 @@ export function createGoldRewardVariants(profile: Profile): Variant[] {
     setup: make8x8BackRank('gold:fleche_dor', 'builtin:N', 'gold:fleche_dor', 'builtin:N'),
   });
 
-  // 5. 1200 🪙 — Citadelle des Archimages
+  // 5. 1200 éclats — Citadelle des Archimages
   pushVariant({
     coinsRequired: 1200,
     id: 'var_gold_citadelle_archimages',
     name: 'Citadelle des Archimages',
-    description: 'Duel arcanique 8×8 débloqué à 1 200 🪙 avec L’Archimage (🔮) et Le Phénix (🔥).',
+    description: 'Duel arcanique 8×8 débloqué à 1 200 éclats d’or avec L’Archimage (🔮) et Le Phénix (🔥).',
     difficulty: 'Complexe',
     victoryType: 'checkmate_or_king',
     goal: 'Maîtrisez les 4 portails arcaniques grâce à L’Archimage et au Phénix.',
@@ -1757,12 +1757,12 @@ export function createGoldRewardVariants(profile: Profile): Variant[] {
     setup: make8x8BackRank('gold:archimage', 'gold:phoenix', 'gold:archimage', 'gold:phoenix'),
   });
 
-  // 6. 2000 🪙 — Échiquier des Titans 10x10
+  // 6. 2000 éclats — Échiquier des Titans 10x10
   pushVariant({
     coinsRequired: 2000,
     id: 'var_gold_titans_10x10',
     name: 'Échiquier des Titans',
-    description: 'Grande bataille 10×10 débloquée à 2 000 🪙 avec Le Titan d’Or (🛡️) et La Valkyrie d’Or (⚔️).',
+    description: 'Grande bataille 10×10 débloquée à 2 000 éclats d’or avec Le Titan d’Or (🛡️) et La Valkyrie d’Or (⚔️).',
     difficulty: 'Complexe',
     victoryType: 'checkmate_or_king',
     goal: 'Déployez votre armée sur 100 cases et terrassez le Roi ennemi.',
@@ -1779,12 +1779,12 @@ export function createGoldRewardVariants(profile: Profile): Variant[] {
     setup: make10x10Setup(['gold:titan', 'gold:valkyrie_dor'], ['gold:titan', 'gold:valkyrie_dor']),
   });
 
-  // 7. 3500 🪙 — Vol des Dragons Célestes
+  // 7. 3500 éclats — Vol des Dragons Célestes
   pushVariant({
     coinsRequired: 3500,
     id: 'var_gold_vol_dragons',
     name: 'Vol des Dragons Célestes',
-    description: 'Roi de la Colline 8×8 débloqué à 3 500 🪙 avec Le Dragon Céleste (🐉) et Le Griffon Boréal (🦅).',
+    description: 'Roi de la Colline 8×8 débloqué à 3 500 éclats d’or avec Le Dragon Céleste (🐉) et Le Griffon Boréal (🦅).',
     difficulty: 'Complexe',
     victoryType: 'king_of_hill',
     goal: 'Conquérez les cieux centraux avec votre Roi ou matez sous l’assaut des Dragons.',
@@ -1801,12 +1801,12 @@ export function createGoldRewardVariants(profile: Profile): Variant[] {
     setup: make8x8BackRank('gold:griffon_boreal', 'gold:dragon_celeste', 'gold:griffon_boreal', 'gold:dragon_celeste'),
   });
 
-  // 8. 5200 🪙 — Bastion de l'Empereur Astral
+  // 8. 5200 éclats — Bastion de l'Empereur Astral
   pushVariant({
     coinsRequired: 5200,
     id: 'var_gold_bastion_empereur',
     name: 'Bastion de l’Empereur Astral',
-    description: 'Duel impérial 8×8 débloqué à 5 200 🪙 avec L’Empereur Astral (👑) et Le Paladin Solaire (☀️).',
+    description: 'Duel impérial 8×8 débloqué à 5 200 éclats d’or avec L’Empereur Astral (👑) et Le Paladin Solaire (☀️).',
     difficulty: 'Extrême',
     victoryType: 'checkmate_or_king',
     goal: 'Commandez L’Empereur Astral et Le Paladin Solaire pour briser la garde adverse.',
@@ -1823,12 +1823,12 @@ export function createGoldRewardVariants(profile: Profile): Variant[] {
     setup: make8x8BackRank('gold:paladin_solaire', 'gold:empereur_astral', 'gold:paladin_solaire', 'gold:empereur_astral'),
   });
 
-  // 9. 7800 🪙 — Faille du Chronomancien
+  // 9. 7800 éclats — Faille du Chronomancien
   pushVariant({
     coinsRequired: 7800,
     id: 'var_gold_faille_chrono',
     name: 'Faille du Chronomancien',
-    description: 'Duel furtif 8×8 débloqué à 7 800 🪙 avec Le Chronomancien (⏳) et L’Ombre Stellaire (🌑).',
+    description: 'Duel furtif 8×8 débloqué à 7 800 éclats d’or avec Le Chronomancien (⏳) et L’Ombre Stellaire (🌑).',
     difficulty: 'Extrême',
     victoryType: 'checkmate_or_king',
     goal: 'Anticipez les coups invisibles et utilisez la faille centrale pour mater le Roi.',
@@ -1845,12 +1845,12 @@ export function createGoldRewardVariants(profile: Profile): Variant[] {
     setup: make8x8BackRank('gold:chronomancien', 'gold:ombre_stellaire', 'gold:chronomancien', 'gold:ombre_stellaire'),
   });
 
-  // 10. 9800 🪙 — Sanctuaire Oméga 10x10
+  // 10. 9800 éclats — Sanctuaire Oméga 10x10
   pushVariant({
     coinsRequired: 9800,
     id: 'var_gold_sanctuaire_omega',
     name: 'Sanctuaire Oméga 10×10',
-    description: 'Variante suprême 10×10 débloquée à 9 800 🪙 avec L’Oméga Suprême (♾️) et Le Séraphin (🪽).',
+    description: 'Variante suprême 10×10 débloquée à 9 800 éclats d’or avec L’Oméga Suprême (♾️) et Le Séraphin (🪽).',
     difficulty: 'Extrême',
     victoryType: 'checkmate_or_king',
     goal: 'Remportez le choc des légendes sur 100 cases.',
@@ -2145,7 +2145,7 @@ export const GOLD_100_MYTHIC_PIECE: PieceDef = {
   texture: 'metal',
   light: '#fef3c7',
   dark: '#78350f',
-  description: 'Pièce mythique choisie au palier des 100 Pièces d’or.',
+  description: 'Pièce mythique choisie au palier des 100 Éclats d’or.',
 };
 
 export function getUnlockedGoldEffects(goldCoins: number): GoldEffectMilestone[] {

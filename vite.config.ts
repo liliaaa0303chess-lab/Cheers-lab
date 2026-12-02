@@ -65,7 +65,7 @@ export default defineConfig(() => {
             {
               name: 'Défi du jour',
               short_name: 'Défi',
-              description: 'Jouer la variante du jour et gagner des pièces d’or',
+              description: 'Jouer la variante du jour et gagner des éclats d’or',
               url: '/?go=daily',
               icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
             },
@@ -89,7 +89,8 @@ export default defineConfig(() => {
           cleanupOutdatedCaches: true,
           skipWaiting: true,
           clientsClaim: true,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,ico,png,svg,woff,woff2}'],
+          navigateFallback: null,
           maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
           navigateFallbackDenylist: [
             /^\/api\//,
@@ -100,6 +101,21 @@ export default defineConfig(() => {
             /\.(?:js|mjs|css|wasm|png|svg|ico|json|map|webmanifest|woff2?)$/i,
           ],
           runtimeCaching: [
+            {
+              urlPattern: ({ request }) => request.mode === 'navigate',
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'html-navigation-cache',
+                networkTimeoutSeconds: 3,
+                expiration: {
+                  maxEntries: 5,
+                  maxAgeSeconds: 60 * 60 * 24 * 7,
+                },
+                cacheableResponse: {
+                  statuses: [200],
+                },
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',

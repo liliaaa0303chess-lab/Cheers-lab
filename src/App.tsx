@@ -1,8 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Compass,
   Hammer,
-  History,
   Home,
   Library,
   Play,
@@ -147,6 +146,7 @@ import {
   type EngagementState,
 } from './utils/dailyAndChaos';
 import { safeUuid } from './utils/safeId';
+import { isBotChallengeValidWithUndos } from './utils/undoPolicy';
 
 const AVATAR_SYMBOLS = ['♔', '♕', '♖', '♗', '♘', '★', '⚡', '✦'];
 const TUTORIAL_SEEN_KEY = 'chesslab_tutorial_v2_seen';
@@ -183,6 +183,16 @@ export default function App() {
     Math.max(0, Math.trunc(state.profile.goldCoins || 0))
   );
   const suppressNextGoldCelebrationRef = useRef<boolean>(false);
+  const cloudMergedUidRef = useRef<string | null>(null);
+  const lastSyncedProfileSigRef = useRef<string>('');
+  const pendingStreakToastRef = useRef<{ key: string; message: string } | null>(null);
+  const lastConsumedStreakToastKeyRef = useRef<string>('');
+  const prevBotTierFlagsRef = useRef<{ r8: boolean; r16: boolean; r20: boolean }>({
+    r8: Boolean(state.profile.botRebellionUnlocked),
+    r16: Boolean(state.profile.botRebellion16Unlocked),
+    r20: Boolean(state.profile.botRespectUnlocked),
+  });
+  const skipNextBotModalRef = useRef<boolean>(false);
   const [dismissedInstallBanner, setDismissedInstallBanner] = useState(false);
   const [incomingFriendRequests, setIncomingFriendRequests] = useState<FriendRequestEntry[]>([]);
   const [sentFriendRequestUids, setSentFriendRequestUids] = useState<string[]>([]);
@@ -241,7 +251,10 @@ export default function App() {
       typeof saved.variantDraft.board?.cols === 'number' &&
       saved.variantDraft.board.cols >= 2 &&
       Array.isArray(saved.variantDraft.board?.cells) &&
-      saved.variantDraft.board.cells.length > 0
+      saved.variantDraft.board.cells.length > 0 &&
+      saved.variantDraft.setup &&
+      typeof saved.variantDraft.setup === 'object' &&
+      Array.isArray(saved.variantDraft.pieces)
     ) {
       return saved.variantDraft;
     }
@@ -374,29 +387,21 @@ export default function App() {
     if (res.changed) {
       setEngagementState(res.nextState);
       if (res.awardedGold > 0) {
-        let updatedForSync: Profile | null = null;
-        setState((prev) => {
-          const nextProfile: Profile = {
+        setState((prev) => ({
+          ...prev,
+          profile: {
             ...prev.profile,
             goldCoins: Math.max(0, Math.trunc(prev.profile.goldCoins || 0)) + res.awardedGold,
-          };
-          updatedForSync = nextProfile;
-          return {
-            ...prev,
-            profile: nextProfile,
-          };
-        });
-        if (firebaseUser && updatedForSync) {
-          void syncUserProfileToFirestore(firebaseUser, updatedForSync).catch(() => {});
-        }
+          },
+        }));
         if (questsInitializedRef.current) {
           if (res.newlyCompleted.length === 1) {
             notify(
-              `Objectif validé : « ${res.newlyCompleted[0].title} » (+${res.awardedGold} 🪙) !`
+              `Objectif validé : « ${res.newlyCompleted[0].title} » (+${res.awardedGold} éclat${res.awardedGold > 1 ? 's' : ''} d’or) !`
             );
           } else {
             notify(
-              `${res.newlyCompleted.length} objectifs validés (+${res.awardedGold} 🪙) !`
+              `${res.newlyCompleted.length} objectifs validés (+${res.awardedGold} éclats d’or) !`
             );
           }
         }
@@ -470,18 +475,12 @@ export default function App() {
   };
   const lastPublicFetchRef = useRef<number>(0);
 
-  useEffect(() => {
-    const t = setTimeout(() => {
-      saveLocalState(stateRef.current);
-    }, 400);
-    return () => clearTimeout(t);
+  useLayoutEffect(() => {
+    saveLocalState(state);
   }, [state]);
 
-  useEffect(() => {
-    const t = setTimeout(() => {
-      saveSessionNav(sessionNavRef.current);
-    }, 250);
-    return () => clearTimeout(t);
+  useLayoutEffect(() => {
+    saveSessionNav(sessionNavRef.current);
   }, [
     screen,
     selectedPlayVariantId,
@@ -608,80 +607,81 @@ export default function App() {
   // Daily chess streak evaluation + backfill of past bot victories + bonus piece grants
   useEffect(() => {
     const syncDailyProgress = () => {
-      const current = stateRef.current;
-      if (!current.profile.nickname) return;
+      if (!stateRef.current.profile.nickname) return;
 
-      const streakRes = evaluateDailyStreak(current.profile);
-      const backfilledProfile = backfillBotChallengesFromHistory(
-        streakRes.nextProfile,
-        current.history
-      );
-      const prog = getBotChallengeProgress(backfilledProfile);
-      const unlock8 = prog.is8Complete && !current.profile.botRebellionUnlocked;
-      const unlock16 = prog.is16Complete && !current.profile.botRebellion16Unlocked;
-      const unlock20 = prog.is20Complete && !current.profile.botRespectUnlocked;
-      const unlockedProfile: Profile = {
-        ...backfilledProfile,
-        botRebellionUnlocked: Boolean(backfilledProfile.botRebellionUnlocked || prog.is8Complete),
-        botRebellion16Unlocked: Boolean(backfilledProfile.botRebellion16Unlocked || prog.is16Complete),
-        botRespectUnlocked: Boolean(backfilledProfile.botRespectUnlocked || prog.is20Complete),
-      };
-      const bonusRes = applyAllBotChallengeBonuses(unlockedProfile);
-      const finalProfile = bonusRes.profile;
+      setState((prev) => {
+        if (!prev.profile.nickname) return prev;
 
-      const withStreakBonusPieces = appendUnlockedBonusPieces(current.pieces, finalProfile);
-      const piecesMissingBonus = withStreakBonusPieces.length !== current.pieces.length;
-      const existingRebellionVar = current.variants.find(
-        (v) => v.id === SECRET_REBELLION_VARIANT_ID
-      );
-      const variantNeedsUpgradeOrInsert = Boolean(
-        (finalProfile.botRebellionUnlocked &&
-          (!existingRebellionVar || (existingRebellionVar.versions?.[0]?.version ?? 1) < 3)) ||
-          (finalProfile.botRebellion16Unlocked &&
-            !current.variants.some((v) => v.id === SECRET_REBELLION_16_VARIANT_ID)) ||
-          (finalProfile.botRespectUnlocked &&
-            !current.variants.some((v) => v.id === BOT_RESPECT_VARIANT_ID))
-      );
+        const streakRes = evaluateDailyStreak(prev.profile);
+        const backfilledProfile = backfillBotChallengesFromHistory(
+          streakRes.nextProfile,
+          prev.history
+        );
+        const prog = getBotChallengeProgress(backfilledProfile);
+        const unlock8 = prog.is8Complete && !prev.profile.botRebellionUnlocked;
+        const unlock16 = prog.is16Complete && !prev.profile.botRebellion16Unlocked;
+        const unlock20 = prog.is20Complete && !prev.profile.botRespectUnlocked;
+        const unlockedProfile: Profile = {
+          ...backfilledProfile,
+          botRebellionUnlocked: Boolean(backfilledProfile.botRebellionUnlocked || prog.is8Complete),
+          botRebellion16Unlocked: Boolean(backfilledProfile.botRebellion16Unlocked || prog.is16Complete),
+          botRespectUnlocked: Boolean(backfilledProfile.botRespectUnlocked || prog.is20Complete),
+        };
+        const bonusRes = applyAllBotChallengeBonuses(unlockedProfile);
+        const finalProfile = bonusRes.profile;
 
-      const withUnlockedVariants = ensureSecretRebellionVariant(current.variants, finalProfile);
-      const variantsMissingGold = withUnlockedVariants.length !== current.variants.length;
+        const withStreakBonusPieces = appendUnlockedBonusPieces(prev.pieces, finalProfile);
+        const piecesMissingBonus = withStreakBonusPieces.length !== prev.pieces.length;
+        const existingRebellionVar = prev.variants.find(
+          (v) => v.id === SECRET_REBELLION_VARIANT_ID
+        );
+        const variantNeedsUpgradeOrInsert = Boolean(
+          (finalProfile.botRebellionUnlocked &&
+            (!existingRebellionVar || (existingRebellionVar.versions?.[0]?.version ?? 1) < 3)) ||
+            (finalProfile.botRebellion16Unlocked &&
+              !prev.variants.some((v) => v.id === SECRET_REBELLION_16_VARIANT_ID)) ||
+            (finalProfile.botRespectUnlocked &&
+              !prev.variants.some((v) => v.id === BOT_RESPECT_VARIANT_ID))
+        );
 
-      const profileChanged =
-        streakRes.changed ||
-        unlock8 ||
-        unlock16 ||
-        unlock20 ||
-        bonusRes.granted ||
-        piecesMissingBonus ||
-        variantNeedsUpgradeOrInsert ||
-        variantsMissingGold ||
-        JSON.stringify(finalProfile.botChallenges || {}) !==
-          JSON.stringify(current.profile.botChallenges || {});
+        const withUnlockedVariants = ensureSecretRebellionVariant(prev.variants, finalProfile);
+        const variantsMissingGold = withUnlockedVariants.length !== prev.variants.length;
 
-      if (profileChanged) {
-        setState((prev) => ({
-          ...prev,
-          profile: finalProfile,
-          pieces: appendUnlockedBonusPieces(prev.pieces, finalProfile),
-          variants: ensureSecretRebellionVariant(prev.variants, finalProfile),
-        }));
+        const profileChanged =
+          streakRes.changed ||
+          unlock8 ||
+          unlock16 ||
+          unlock20 ||
+          bonusRes.granted ||
+          piecesMissingBonus ||
+          variantNeedsUpgradeOrInsert ||
+          variantsMissingGold ||
+          JSON.stringify(finalProfile.botChallenges || {}) !==
+            JSON.stringify(prev.profile.botChallenges || {});
+
+        if (!profileChanged) return prev;
+
         if (streakRes.promoted) {
           const rank = getStreakRank(finalProfile.loginStreak || 1).current;
-          notify(`Promotion quotidienne ! ${rank.symbol} ${rank.title} (${finalProfile.loginStreak} j)`);
+          pendingStreakToastRef.current = {
+            key: `${finalProfile.lastStreakDate}:${finalProfile.loginStreak}:promoted`,
+            message: `Promotion quotidienne ! ${rank.symbol} ${rank.title} (${finalProfile.loginStreak} j)`,
+          };
         } else if (streakRes.incremented) {
           const rank = getStreakRank(finalProfile.loginStreak || 1).current;
-          notify(
-            `Série d’échiquier : ${finalProfile.loginStreak} jours (${rank.symbol}) · +${streakRes.coinsEarned} Pièces d’or`
-          );
+          pendingStreakToastRef.current = {
+            key: `${finalProfile.lastStreakDate}:${finalProfile.loginStreak}:inc`,
+            message: `Série d’échiquier : ${finalProfile.loginStreak} jours (${rank.symbol}) · +${streakRes.coinsEarned} éclat${streakRes.coinsEarned > 1 ? 's' : ''} d’or`,
+          };
         }
-        if (unlock20) {
-          setBotRebellionModalTier('20respect');
-        } else if (unlock16) {
-          setBotRebellionModalTier('16bots');
-        } else if (unlock8) {
-          setBotRebellionModalTier('8bots');
-        }
-      }
+
+        return {
+          ...prev,
+          profile: finalProfile,
+          pieces: withStreakBonusPieces,
+          variants: withUnlockedVariants,
+        };
+      });
     };
 
     syncDailyProgress();
@@ -691,6 +691,40 @@ export default function App() {
     document.addEventListener('visibilitychange', onVis);
     return () => document.removeEventListener('visibilitychange', onVis);
   }, [Boolean(state.profile.nickname)]);
+
+  useEffect(() => {
+    const pending = pendingStreakToastRef.current;
+    if (pending && lastConsumedStreakToastKeyRef.current !== pending.key) {
+      lastConsumedStreakToastKeyRef.current = pending.key;
+      pendingStreakToastRef.current = null;
+      notify(pending.message);
+    }
+  }, [state.profile.lastStreakDate, state.profile.loginStreak]);
+
+  useEffect(() => {
+    const r8 = Boolean(state.profile.botRebellionUnlocked);
+    const r16 = Boolean(state.profile.botRebellion16Unlocked);
+    const r20 = Boolean(state.profile.botRespectUnlocked);
+    const prev = prevBotTierFlagsRef.current;
+    prevBotTierFlagsRef.current = { r8, r16, r20 };
+
+    if (skipNextBotModalRef.current) {
+      skipNextBotModalRef.current = false;
+      return;
+    }
+
+    if (r20 && !prev.r20) {
+      setBotRebellionModalTier('20respect');
+    } else if (r16 && !prev.r16) {
+      setBotRebellionModalTier('16bots');
+    } else if (r8 && !prev.r8) {
+      setBotRebellionModalTier('8bots');
+    }
+  }, [
+    state.profile.botRebellionUnlocked,
+    state.profile.botRebellion16Unlocked,
+    state.profile.botRespectUnlocked,
+  ]);
 
   // Ensure mythic 100-gold piece is automatically granted when player selects board_piece choice
   useEffect(() => {
@@ -704,17 +738,42 @@ export default function App() {
     }
   }, [state.profile.goldCoins, state.profile.gold100Choice, state.pieces.length]);
 
+  const getSyncedProfileSignature = (p: Profile): string =>
+    JSON.stringify({
+      nickname: p.nickname,
+      avatarColor: p.avatarColor,
+      avatarSymbol: p.avatarSymbol,
+      eol: p.eol,
+      gamesPlayed: p.gamesPlayed,
+      wins: p.wins,
+      draws: p.draws,
+      losses: p.losses,
+      discoveredVariants: p.discoveredVariants,
+      loginStreak: p.loginStreak || 0,
+      bestLoginStreak: p.bestLoginStreak || 0,
+      lastStreakDate: p.lastStreakDate || '',
+      botChallenges: p.botChallenges || {},
+      botRebellionUnlocked: Boolean(p.botRebellionUnlocked),
+      botRebellion16Unlocked: Boolean(p.botRebellion16Unlocked),
+      botRespectUnlocked: Boolean(p.botRespectUnlocked),
+      goldCoins: Math.max(0, Math.trunc(p.goldCoins || 0)),
+      goldEffectIds: p.goldEffectIds ?? null,
+      disabledGoldEffects: p.disabledGoldEffects ?? [],
+      gold100Choice: p.gold100Choice ?? null,
+      gold1000Choice: p.gold1000Choice ?? null,
+      customGoldTitle: p.customGoldTitle ?? '',
+      equippedTitle: p.equippedTitle ?? null,
+      equippedStreakPiece: p.equippedStreakPiece ?? '♙',
+      battleCardStyle: p.battleCardStyle ?? 'classic',
+      showBattleIntro: p.showBattleIntro !== false,
+    });
+
   // Firebase Auth listener + redirect completion + cloud profile merge
   useEffect(() => {
     void getRedirectResult(auth)
-      .then(async (cred) => {
+      .then((cred) => {
         if (cred?.user) {
           setCloudAuthError(null);
-          try {
-            await syncUserProfileToFirestore(cred.user, stateRef.current.profile);
-          } catch {
-            // Best effort sync after redirect
-          }
           notify(`Cloud Firebase connecté (${cred.user.displayName || 'Google'}).`);
         }
       })
@@ -729,12 +788,18 @@ export default function App() {
       setFirebaseUser(user);
       if (user) {
         setCloudAuthError(null);
+      } else {
+        cloudMergedUidRef.current = null;
+        lastSyncedProfileSigRef.current = '';
       }
       if (user && user.emailVerified) {
         try {
           const remote = await loadUserProfileFromFirestore(user);
           if (remote) {
+            skipNextBotModalRef.current = true;
             setState((prev) => {
+              const hasLocalAccount = Boolean(prev.profile.nickname);
+              const isSameCloudUser = prev.profile.id === user.uid;
               const mergedChallenges = mergeBotChallenges(
                 prev.profile.botChallenges,
                 remote.botChallenges
@@ -758,12 +823,23 @@ export default function App() {
                   remote.botRespectUnlocked ||
                   mergedProg.is20Complete
               );
+              const resolvedDisabledEffects =
+                isSameCloudUser && hasLocalAccount && Array.isArray(prev.profile.disabledGoldEffects)
+                  ? prev.profile.disabledGoldEffects
+                  : (remote.disabledGoldEffects ?? prev.profile.disabledGoldEffects);
+
               const mergedProfile: Profile = {
                 ...prev.profile,
                 id: user.uid,
                 nickname: prev.profile.nickname || remote.nickname || user.displayName || 'Joueur',
-                avatarColor: remote.avatarColor || prev.profile.avatarColor,
-                avatarSymbol: remote.avatarSymbol || prev.profile.avatarSymbol,
+                avatarColor:
+                  isSameCloudUser && hasLocalAccount
+                    ? prev.profile.avatarColor || remote.avatarColor || '#7ebcff'
+                    : remote.avatarColor || prev.profile.avatarColor,
+                avatarSymbol:
+                  isSameCloudUser && hasLocalAccount
+                    ? prev.profile.avatarSymbol || remote.avatarSymbol || '♔'
+                    : remote.avatarSymbol || prev.profile.avatarSymbol,
                 eol: Math.max(prev.profile.eol, remote.eol ?? prev.profile.eol),
                 gamesPlayed: Math.max(prev.profile.gamesPlayed, remote.gamesPlayed ?? 0),
                 wins: Math.max(prev.profile.wins, remote.wins ?? 0),
@@ -787,23 +863,40 @@ export default function App() {
                   return Math.max(localCoins, remoteCoins);
                 })(),
                 goldEffectIds:
-                  prev.profile.goldEffectIds || remote.goldEffectIds
-                    ? Array.from(
-                        new Set([
-                          ...(remote.goldEffectIds || []),
-                          ...(prev.profile.goldEffectIds || []),
-                        ])
-                      )
-                    : undefined,
-                disabledGoldEffects:
-                  prev.profile.disabledGoldEffects ?? remote.disabledGoldEffects,
-                gold100Choice: prev.profile.gold100Choice ?? remote.gold100Choice,
-                gold1000Choice: prev.profile.gold1000Choice ?? remote.gold1000Choice,
-                customGoldTitle: prev.profile.customGoldTitle ?? remote.customGoldTitle,
-                equippedTitle: prev.profile.equippedTitle ?? remote.equippedTitle,
-                equippedStreakPiece: prev.profile.equippedStreakPiece ?? remote.equippedStreakPiece,
-                battleCardStyle: prev.profile.battleCardStyle ?? remote.battleCardStyle ?? 'classic',
-                showBattleIntro: prev.profile.showBattleIntro ?? remote.showBattleIntro ?? true,
+                  resolvedDisabledEffects !== undefined
+                    ? undefined
+                    : (prev.profile.goldEffectIds ?? remote.goldEffectIds),
+                disabledGoldEffects: resolvedDisabledEffects,
+                gold100Choice:
+                  prev.profile.gold100Choice || remote.gold100Choice || null,
+                gold1000Choice:
+                  prev.profile.gold1000Choice || remote.gold1000Choice,
+                customGoldTitle:
+                  prev.profile.customGoldTitle?.trim()
+                    ? prev.profile.customGoldTitle
+                    : (remote.customGoldTitle || ''),
+                equippedTitle:
+                  prev.profile.equippedTitle?.trim()
+                    ? prev.profile.equippedTitle
+                    : remote.equippedTitle,
+                equippedStreakPiece:
+                  !hasLocalAccount ||
+                  ((!prev.profile.equippedStreakPiece || prev.profile.equippedStreakPiece === '♙') &&
+                    remote.equippedStreakPiece &&
+                    remote.equippedStreakPiece !== '♙')
+                    ? (remote.equippedStreakPiece || '♙')
+                    : (prev.profile.equippedStreakPiece || remote.equippedStreakPiece || '♙'),
+                battleCardStyle:
+                  !hasLocalAccount ||
+                  ((!prev.profile.battleCardStyle || prev.profile.battleCardStyle === 'classic') &&
+                    remote.battleCardStyle &&
+                    remote.battleCardStyle !== 'classic')
+                    ? (remote.battleCardStyle || 'classic')
+                    : (prev.profile.battleCardStyle || remote.battleCardStyle || 'classic'),
+                showBattleIntro:
+                  isSameCloudUser && hasLocalAccount
+                    ? (prev.profile.showBattleIntro ?? remote.showBattleIntro ?? true)
+                    : (remote.showBattleIntro ?? prev.profile.showBattleIntro ?? true),
                 botChallenges: mergedChallenges,
                 botRebellionUnlocked: mergedUnlocked,
                 botRebellion16Unlocked: merged16Unlocked,
@@ -817,9 +910,15 @@ export default function App() {
               };
               const finalMergedProfile = applyAllBotChallengeBonuses({
                 ...mergedProfile,
-                botRebellionGoldAwarded: prev.profile.botRebellionGoldAwarded,
-                botRebellion16GoldAwarded: prev.profile.botRebellion16GoldAwarded,
-                botRespectGoldAwarded: prev.profile.botRespectGoldAwarded,
+                botRebellionGoldAwarded: Boolean(
+                  prev.profile.botRebellionGoldAwarded || remote.botRebellionUnlocked
+                ),
+                botRebellion16GoldAwarded: Boolean(
+                  prev.profile.botRebellion16GoldAwarded || remote.botRebellion16Unlocked
+                ),
+                botRespectGoldAwarded: Boolean(
+                  prev.profile.botRespectGoldAwarded || remote.botRespectUnlocked
+                ),
               }).profile;
               const nextPieces = appendUnlockedBonusPieces(prev.pieces, finalMergedProfile);
               const nextVariants = ensureSecretRebellionVariant(prev.variants, finalMergedProfile);
@@ -830,25 +929,38 @@ export default function App() {
                 variants: nextVariants,
               };
             });
+            lastSyncedProfileSigRef.current = '';
+            cloudMergedUidRef.current = user.uid;
           } else {
             setState((prev) => ({
               ...prev,
               profile: { ...prev.profile, id: user.uid },
             }));
-            if (stateRef.current.profile.nickname) {
-              await syncUserProfileToFirestore(user, {
-                ...stateRef.current.profile,
-                id: user.uid,
-              });
-            }
+            lastSyncedProfileSigRef.current = '';
+            cloudMergedUidRef.current = user.uid;
           }
         } catch (err) {
           console.warn('Firestore profile sync skipped:', err);
         }
+      } else {
+        cloudMergedUidRef.current = null;
       }
     });
     return () => unsub();
   }, []);
+
+  // Automatic Firestore profile sync whenever goldCoins or reward choices change
+  useEffect(() => {
+    if (!firebaseUser || !firebaseUser.emailVerified) return;
+    if (!state.profile.nickname) return;
+    if (cloudMergedUidRef.current !== firebaseUser.uid) return;
+    const sig = getSyncedProfileSignature(state.profile);
+    if (sig === lastSyncedProfileSigRef.current) return;
+    lastSyncedProfileSigRef.current = sig;
+    void syncUserProfileToFirestore(firebaseUser, state.profile).catch((err) => {
+      console.warn('Firestore profile auto-sync warning:', err);
+    });
+  }, [firebaseUser?.uid, firebaseUser?.emailVerified, state.profile]);
 
   // Firestore real-time subscriptions for incoming friend requests, friends list, and game invites + presence heartbeat
   useEffect(() => {
@@ -1045,15 +1157,21 @@ export default function App() {
       syncProfileToServer(state.profile);
     }
 
-    // Re-publish locally authored public/link variants to the server on boot so Render restarts stay populated
+    const isBuiltInOrSecret = (id: string) =>
+      id.startsWith('var_classic') ||
+      id.startsWith('var_chaos') ||
+      id.startsWith('var_mini') ||
+      id.startsWith('var_fortress') ||
+      id.startsWith('var_forteresse') ||
+      id.startsWith('var_gold_') ||
+      id.startsWith('gold_var_') ||
+      id === SECRET_REBELLION_VARIANT_ID ||
+      id === SECRET_REBELLION_16_VARIANT_ID ||
+      id === BOT_RESPECT_VARIANT_ID;
+
+    // Re-publish locally authored public/link variants to the server on boot so restarts stay populated
     for (const v of state.variants) {
-      if (
-        v.visibility !== 'private' &&
-        !v.id.startsWith('var_classic') &&
-        !v.id.startsWith('var_chaos') &&
-        !v.id.startsWith('var_mini6') &&
-        !v.id.startsWith('var_fortress')
-      ) {
+      if (v.visibility !== 'private' && !isBuiltInOrSecret(v.id)) {
         void publishVariantToServer(v).catch(() => {});
       }
     }
@@ -1915,9 +2033,6 @@ export default function App() {
     const bonusGold =
       typeof extraGoldBonus === 'number' && extraGoldBonus > 0 ? Math.trunc(extraGoldBonus) : 0;
 
-    let unlockedTier: BotChallengeTier | null = null;
-    let syncedNextProfile: Profile | null = null;
-
     setState((prev) => {
       let nextProfile: Profile = evaluateDailyStreak({ ...prev.profile }).nextProfile;
       if (bonusGold > 0) {
@@ -1949,23 +2064,20 @@ export default function App() {
         }
       }
 
-      if (record.mode === 'ai' && record.result === 'win' && record.variantId) {
+      if (
+        record.mode === 'ai' &&
+        record.result === 'win' &&
+        record.variantId &&
+        isBotChallengeValidWithUndos(record.undosUsed || 0)
+      ) {
         const lvl = inferAiLevelFromRecord(record);
         if (lvl && lvl >= 1 && lvl <= 20) {
           const challengeRes = recordBotChallengeWin(nextProfile, record.variantId, lvl);
           nextProfile = challengeRes.nextProfile;
-          if (challengeRes.justCompleted20) {
-            unlockedTier = '20respect';
-          } else if (challengeRes.justCompleted16) {
-            unlockedTier = '16bots';
-          } else if (challengeRes.justCompleted8) {
-            unlockedTier = '8bots';
-          }
         }
       }
 
       nextProfile = applyAllBotChallengeBonuses(nextProfile).profile;
-      syncedNextProfile = nextProfile;
 
       let nextPieces = prev.pieces;
       let nextVariants = prev.variants.map((v) =>
@@ -1975,7 +2087,6 @@ export default function App() {
       );
 
       if (
-        unlockedTier !== null ||
         nextProfile.botRebellionUnlocked ||
         nextProfile.botRebellion16Unlocked ||
         nextProfile.botRespectUnlocked ||
@@ -1994,11 +2105,6 @@ export default function App() {
       };
     });
 
-    if (unlockedTier) {
-      const tierToShow = unlockedTier;
-      setTimeout(() => setBotRebellionModalTier(tierToShow), 450);
-    }
-
     if (record.mode !== 'analysis') {
       recordGameOnServer({
         userId: state.profile.id,
@@ -2010,29 +2116,6 @@ export default function App() {
         void recordGameInFirestore(firebaseUser, record).catch(() => {});
         if (record.variantId) {
           void incrementVariantGamesInFirestore(firebaseUser, record.variantId).catch(() => {});
-        }
-        if (isCountedRanked || unlockedTier !== null || bonusGold > 0) {
-          const nextProfileForSync: Profile = syncedNextProfile || {
-            ...state.profile,
-            gamesPlayed: isCountedRanked ? state.profile.gamesPlayed + 1 : state.profile.gamesPlayed,
-            wins:
-              isCountedRanked && record.result === 'win'
-                ? state.profile.wins + 1
-                : state.profile.wins,
-            draws:
-              isCountedRanked && record.result === 'draw'
-                ? state.profile.draws + 1
-                : state.profile.draws,
-            losses:
-              isCountedRanked && record.result === 'loss'
-                ? state.profile.losses + 1
-                : state.profile.losses,
-            eol:
-              isCountedRanked && typeof updatedEol === 'number'
-                ? updatedEol
-                : state.profile.eol,
-          };
-          void syncUserProfileToFirestore(firebaseUser, nextProfileForSync).catch(() => {});
         }
       }
     }
@@ -2120,9 +2203,11 @@ export default function App() {
           (x) =>
             !x.id.startsWith('var_classic') &&
             !x.id.startsWith('var_chaos') &&
-            !x.id.startsWith('var_mini6') &&
+            !x.id.startsWith('var_mini') &&
             !x.id.startsWith('var_fortress') &&
+            !x.id.startsWith('var_forteresse') &&
             !x.id.startsWith('var_gold_') &&
+            !x.id.startsWith('gold_var_') &&
             x.id !== SECRET_REBELLION_VARIANT_ID &&
             x.id !== SECRET_REBELLION_16_VARIANT_ID &&
             x.id !== BOT_RESPECT_VARIANT_ID
@@ -2748,9 +2833,11 @@ export default function App() {
                 (x) =>
                   !x.id.startsWith('var_classic') &&
                   !x.id.startsWith('var_chaos') &&
-                  !x.id.startsWith('var_mini6') &&
+                  !x.id.startsWith('var_mini') &&
                   !x.id.startsWith('var_fortress') &&
+                  !x.id.startsWith('var_forteresse') &&
                   !x.id.startsWith('var_gold_') &&
+                  !x.id.startsWith('gold_var_') &&
                   x.id !== SECRET_REBELLION_VARIANT_ID &&
                   x.id !== SECRET_REBELLION_16_VARIANT_ID &&
                   x.id !== BOT_RESPECT_VARIANT_ID
@@ -2760,16 +2847,23 @@ export default function App() {
               notify('Profil et variantes synchronisés avec Firebase.');
             }}
             onUpdateProfile={(nextProfile) => {
-              setState((prev) => ({
-                ...prev,
-                profile: nextProfile,
-                pieces: appendUnlockedBonusPieces(prev.pieces, nextProfile),
-                variants: ensureSecretRebellionVariant(prev.variants, nextProfile),
-              }));
+              setState((prev) => {
+                const safeProfile: Profile = {
+                  ...prev.profile,
+                  ...nextProfile,
+                  goldCoins: Math.max(
+                    Math.max(0, Math.trunc(prev.profile.goldCoins || 0)),
+                    Math.max(0, Math.trunc(nextProfile.goldCoins || 0))
+                  ),
+                };
+                return {
+                  ...prev,
+                  profile: safeProfile,
+                  pieces: appendUnlockedBonusPieces(prev.pieces, safeProfile),
+                  variants: ensureSecretRebellionVariant(prev.variants, safeProfile),
+                };
+              });
               syncProfileToServer(nextProfile);
-              if (firebaseUser) {
-                void syncUserProfileToFirestore(firebaseUser, nextProfile).catch(() => {});
-              }
             }}
             onUpdateSettings={(nextSettings: AppSettings) =>
               setState((prev) => ({ ...prev, settings: nextSettings }))
@@ -2798,6 +2892,10 @@ export default function App() {
               clearActiveOnlineSession();
               clearPieceDraft();
               suppressNextGoldCelebrationRef.current = true;
+              lastKnownGoldCoinsRef.current = 0;
+              lastSyncedProfileSigRef.current = '';
+              prevBotTierFlagsRef.current = { r8: false, r16: false, r20: false };
+              saveLocalState(fresh);
               setPendingGoldRewards([]);
               setState(fresh);
               setVariantDraft(createEmptyDraftVariant(fresh.profile));

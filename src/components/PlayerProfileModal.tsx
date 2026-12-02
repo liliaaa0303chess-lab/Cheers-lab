@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import {
   Award,
   Check,
-  Coins,
   Crown,
   Flame,
   Gamepad2,
@@ -17,6 +16,7 @@ import {
 import type { PublicPlayerProfile, Variant } from '../types/chess';
 import { BattleCard } from './BattleCard';
 import { ChessPieceArtwork } from './ChessPieceArtwork';
+import { GoldShardIcon } from './GoldShardIcon';
 
 interface PlayerProfileModalProps {
   open: boolean;
@@ -175,8 +175,8 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
               </div>
               <div className="rounded-xl border border-slate-800 bg-[#0d131c] p-3">
                 <div className="text-[11px] text-slate-400 flex items-center gap-1">
-                  <Coins className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Pièces d’or</span>
+                  <GoldShardIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span>Éclats d’or</span>
                 </div>
                 <div className="text-sm font-bold text-amber-300 font-mono-num mt-0.5">
                   {player.goldCoins}

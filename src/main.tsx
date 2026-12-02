@@ -4,6 +4,13 @@ import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import App from './App.tsx';
 import './index.css';
 
+declare global {
+  interface Window {
+    __CHESSLAB_MOUNTED__?: boolean;
+    __chessLabHardReload?: () => void;
+  }
+}
+
 // Prevent unhandled async rejections, stale chunk preload errors, or SW errors from causing a blank screen
 if (typeof window !== 'undefined') {
   window.addEventListener('unhandledrejection', (ev) => {
@@ -16,13 +23,10 @@ if (typeof window !== 'undefined') {
     try {
       const key = 'chesslab_chunk_reload_ts';
       const last = Number(sessionStorage.getItem(key) || '0');
-      if (!last || Date.now() - last > 30_000) {
+      if (!last || Date.now() - last > 20_000) {
         sessionStorage.setItem(key, String(Date.now()));
-        if (typeof caches !== 'undefined') {
-          void caches
-            .keys()
-            .then((names) => Promise.all(names.map((n) => caches.delete(n))))
-            .finally(() => window.location.reload());
+        if (window.__chessLabHardReload) {
+          window.__chessLabHardReload();
           return;
         }
         window.location.reload();
@@ -34,18 +38,26 @@ if (typeof window !== 'undefined') {
 }
 
 try {
-  registerSW({
-    immediate: true,
-    onRegisterError(err) {
-      console.warn('PWA registration skipped:', err);
-    },
-  });
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    registerSW({
+      immediate: true,
+      onRegisterError(err) {
+        console.warn('PWA registration skipped:', err);
+      },
+    });
+  }
 } catch (err) {
   console.warn('PWA registration unavailable:', err);
 }
 
-createRoot(document.getElementById('root')!).render(
-  <ErrorBoundary>
-    <App />
-  </ErrorBoundary>
-);
+const rootEl = document.getElementById('root');
+if (rootEl) {
+  createRoot(rootEl).render(
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
+  );
+  if (typeof window !== 'undefined') {
+    window.__CHESSLAB_MOUNTED__ = true;
+  }
+}

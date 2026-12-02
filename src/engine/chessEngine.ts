@@ -15,7 +15,6 @@ import {
   formatTeamLabel,
   getRemainingTeamGroups,
   getTeamSides,
-  isPieceBackwardCaptureForbidden,
   isPieceBackwardForbidden,
   isPieceSidewaysForbidden,
   isSpecialEntryAllowed,
@@ -159,6 +158,36 @@ export function isKingPiece(pieceId: string, customPieceMap: Record<string, Piec
   return Boolean(def?.moves?.king && !def.moves.rook && !def.moves.bishop && !def.moves.knight);
 }
 
+export function isRoyalPiece(
+  pieceId: string,
+  customPieceMap: Record<string, PieceDef>,
+  rules?: CompiledVariantRules,
+  side?: PlayerSide
+): boolean {
+  if (rules?.royalPiecesOverride && rules.royalPiecesOverride.length > 0) {
+    return rules.royalPiecesOverride.some((f) => doesPieceMatchFilter(pieceId, f, side));
+  }
+  return isKingPiece(pieceId, customPieceMap);
+}
+
+export function isRoyalPieceForState(
+  state: GameState,
+  pieceId: string,
+  side?: PlayerSide
+): boolean {
+  return isRoyalPiece(pieceId, state.customPieceMap, getStateRules(state), side);
+}
+
+export function getCapturePointsForSide(state: GameState, side: PlayerSide): number {
+  const captured = state.capturedPieces?.[side] || [];
+  let pts = 0;
+  for (let i = 0; i < captured.length; i++) {
+    const val = getPieceValue(captured[i].pieceId, state.customPieceMap);
+    pts += Math.max(1, Math.round(val / 100));
+  }
+  return pts;
+}
+
 export function getPieceValue(pieceId: string, customPieceMap: Record<string, PieceDef>): number {
   if (BUILTIN_MAP[pieceId]) return BUILTIN_MAP[pieceId].value;
   const def = customPieceMap[pieceId];
@@ -244,6 +273,18 @@ export function createInitialGameState(
   }
 
   const compiledRules = compileVariantRules(variant, allCustomPieces);
+  if (compiledRules.startingShieldPieces?.length || Object.keys(customPieceMap).length > 0) {
+    for (const p of Object.values(pieces)) {
+      const def = customPieceMap[p.pieceId];
+      const defParsed = def ? parsePieceTextConfig(def) : null;
+      if (
+        defParsed?.startShielded ||
+        compiledRules.startingShieldPieces?.some((f) => doesPieceMatchFilter(p.pieceId, f, p.side))
+      ) {
+        p.shielded = true;
+      }
+    }
+  }
   const requestedCount = Math.max(2, Math.min(6, variant.players || 2));
   const activeSides =
     presentSides.size >= 2
@@ -367,9 +408,75 @@ export function cloneGameState(state: GameState): GameState {
   };
 }
 
+const BOARD_LOOKUP_CACHE = new WeakMap<
+  BoardConfig,
+  { blockedLen: number; specialLen: number; blockedSet: Set<number>; specialSet: Set<number> }
+>();
+const CUSTOM_PIECES_ARR_CACHE = new WeakMap<Record<string, PieceDef>, PieceDef[]>();
+const EMPTY_PIECE_DEFS: PieceDef[] = [];
+const ALL_8_DIRS: readonly [number, number][] = [
+  [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1],
+];
+const ORTHO_4_DIRS: readonly [number, number][] = [
+  [1, 0], [-1, 0], [0, 1], [0, -1],
+];
+const DIAG_4_DIRS: readonly [number, number][] = [
+  [1, 1], [1, -1], [-1, 1], [-1, -1],
+];
+const KNIGHT_8_JUMPS: readonly [number, number][] = [
+  [2, 1], [2, -1], [-2, 1], [-2, -1], [1, 2], [1, -2], [-1, 2], [-1, -2],
+];
+
+function getBoardLookups(board: BoardConfig): { blockedSet: Set<number>; specialSet: Set<number> } {
+  const bLen = board.blocked?.length || 0;
+  const sLen = board.special?.length || 0;
+  const cached = BOARD_LOOKUP_CACHE.get(board);
+  if (cached && cached.blockedLen === bLen && cached.specialLen === sLen) {
+    return cached;
+  }
+  const entry = {
+    blockedLen: bLen,
+    specialLen: sLen,
+    blockedSet: new Set<number>(board.blocked || []),
+    specialSet: new Set<number>(board.special || []),
+  };
+  BOARD_LOOKUP_CACHE.set(board, entry);
+  return entry;
+}
+
+function isBoardSpecial(board: BoardConfig, index: number): boolean {
+  const sp = board.special;
+  if (!sp || sp.length === 0) return false;
+  if (sp.length <= 3) return sp.includes(index);
+  return getBoardLookups(board).specialSet.has(index);
+}
+
+function getAllCustomPiecesCached(map: Record<string, PieceDef> | undefined): PieceDef[] {
+  if (!map) return EMPTY_PIECE_DEFS;
+  const cached = CUSTOM_PIECES_ARR_CACHE.get(map);
+  if (cached) return cached;
+  const arr = Object.values(map);
+  CUSTOM_PIECES_ARR_CACHE.set(map, arr);
+  return arr;
+}
+
+function clonePieceInstance(p: BoardPieceInstance): BoardPieceInstance {
+  return {
+    ...p,
+    grantedMoveIds: p.grantedMoveIds ? [...p.grantedMoveIds] : undefined,
+  };
+}
+
+function cloneLightForCheck(state: GameState): GameState {
+  return {
+    ...state,
+    pieces: { ...state.pieces },
+  };
+}
+
 function getStateRules(state: GameState): CompiledVariantRules {
   if (state.compiledRules) return state.compiledRules;
-  return compileVariantRules(state.variant, Object.values(state.customPieceMap || {}));
+  return compileVariantRules(state.variant, getAllCustomPiecesCached(state.customPieceMap));
 }
 
 export function getCurrentTurnSide(state: GameState): PlayerSide {
@@ -379,8 +486,10 @@ export function getCurrentTurnSide(state: GameState): PlayerSide {
 export function isCellPlayable(board: BoardConfig, index: number): boolean {
   if (index < 0 || index >= board.rows * board.cols) return false;
   if (board.cells[index] === 0) return false;
-  if (board.blocked?.includes(index)) return false;
-  return true;
+  const bLen = board.blocked?.length || 0;
+  if (bLen === 0) return true;
+  if (bLen <= 3) return !board.blocked!.includes(index);
+  return !getBoardLookups(board).blockedSet.has(index);
 }
 
 export function isStandardChessCompatible(
@@ -838,6 +947,9 @@ export function getPromotionChoicesForState(state: GameState): string[] {
   const rules = getStateRules(state);
   if (rules.disablePromotion) return [];
   if (rules.promoteToPieceId) return [rules.promoteToPieceId];
+  if (rules.promotionChoicesOverride && rules.promotionChoicesOverride.length > 0) {
+    return Array.from(new Set(rules.promotionChoicesOverride));
+  }
 
   const choices = ['builtin:Q', 'builtin:R', 'builtin:B', 'builtin:N'];
   const variantCustomIds = new Set<string>();
@@ -854,7 +966,7 @@ export function getPromotionChoicesForState(state: GameState): string[] {
     if (choices.includes(pid)) continue;
     const def = state.customPieceMap[pid];
     if (!def) continue;
-    if (isKingPiece(pid, state.customPieceMap)) continue;
+    if (isRoyalPiece(pid, state.customPieceMap, rules)) continue;
     const isPurePawn =
       Boolean(def.moves?.pawn) &&
       !def.moves?.rook &&
@@ -883,6 +995,77 @@ function isFurthestForwardSquare(
     nc += fdc;
   }
   return true;
+}
+
+function isPawnPromotionSquare(
+  board: BoardConfig,
+  r: number,
+  c: number,
+  fdr: number,
+  fdc: number,
+  rules: CompiledVariantRules,
+  side: PlayerSide,
+  ignoreVariantRules: boolean
+): boolean {
+  if (ignoreVariantRules || !rules.promotionDepth || rules.promotionDepth === 1) {
+    return isFurthestForwardSquare(board, r, c, fdr, fdc);
+  }
+  if (rules.promotionDepth < 0) {
+    const sq = r * board.cols + c;
+    return doesSquareMatchLocationZone({ kind: 'enemy_half' }, sq, board, side, [fdr, fdc]);
+  }
+  const { rows, cols, cells } = board;
+  let aheadPlayable = 0;
+  let nr = r + fdr;
+  let nc = c + fdc;
+  while (nr >= 0 && nr < rows && nc >= 0 && nc < cols) {
+    if (cells[nr * cols + nc] !== 0) {
+      aheadPlayable++;
+      if (aheadPlayable >= rules.promotionDepth) return false;
+    }
+    nr += fdr;
+    nc += fdc;
+  }
+  return true;
+}
+
+function isFrozenByImmobilizer(
+  state: GameState,
+  sq: number,
+  piece: BoardPieceInstance,
+  rules: CompiledVariantRules
+): boolean {
+  const immList = rules.immobilizerPieces;
+  if (!immList || immList.length === 0) return false;
+  const { rows, cols } = state.board;
+  const r0 = Math.floor(sq / cols);
+  const c0 = sq % cols;
+  for (let i = 0; i < ALL_8_DIRS.length; i++) {
+    const [dr, dc] = ALL_8_DIRS[i];
+    let nr = r0 + dr;
+    let nc = c0 + dc;
+    if (nr < 0 || nr >= rows) {
+      if (rules.wrapVertical) nr = ((nr % rows) + rows) % rows;
+      else continue;
+    }
+    if (nc < 0 || nc >= cols) {
+      if (rules.wrapHorizontal) nc = ((nc % cols) + cols) % cols;
+      else continue;
+    }
+    const nSq = nr * cols + nc;
+    if (nSq === sq) continue;
+    const neighbor = state.pieces[nSq];
+    if (
+      neighbor &&
+      !areSidesAllied(rules, piece.side, neighbor.side) &&
+      !state.eliminatedSides.includes(neighbor.side) &&
+      neighbor.frozenTurns === 0 &&
+      immList.some((f) => doesPieceMatchFilter(neighbor.pieceId, f, neighbor.side))
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function getPseudoMovesForPiece(
@@ -921,7 +1104,8 @@ function getPseudoMovesForPiece(
     (!ignoreVariantRules && !forDefenseCheck && piece.forcedImmobile) ||
     (!ignoreVariantRules &&
       !forDefenseCheck &&
-      rules.immobilePieces.some((f) => doesPieceMatchFilter(piece.pieceId, f, piece.side)))
+      rules.immobilePieces.some((f) => doesPieceMatchFilter(piece.pieceId, f, piece.side))) ||
+    (!ignoreVariantRules && !forDefenseCheck && isFrozenByImmobilizer(state, from, piece, rules))
   ) {
     return [];
   }
@@ -944,7 +1128,12 @@ function getPseudoMovesForPiece(
     );
 
   const customDef = state.customPieceMap[piece.pieceId];
-  const allCustomPieces = Object.values(state.customPieceMap || {});
+  const parsedCustom = customDef ? parsePieceTextConfig(customDef) : null;
+  let cachedCustomArr: PieceDef[] | null = null;
+  const getCustomArr = (): PieceDef[] => {
+    if (!cachedCustomArr) cachedCustomArr = getAllCustomPiecesCached(state.customPieceMap);
+    return cachedCustomArr;
+  };
   const { rows, cols } = state.board;
   const r0 = Math.floor(from / cols);
   const c0 = from % cols;
@@ -962,6 +1151,16 @@ function getPseudoMovesForPiece(
     (enabledJumpByTurn ||
       rules.allCanJump ||
       rules.canJumpPieces.some((f) => doesPieceMatchFilter(piece.pieceId, f, piece.side)));
+
+  const canPassAllies =
+    !ignoreVariantRules &&
+    (Boolean(parsedCustom?.passThroughAllies) ||
+      Boolean(rules.passThroughAlliesPieces?.some((f) => doesPieceMatchFilter(piece.pieceId, f, piece.side))));
+
+  const isCannonPiece =
+    !ignoreVariantRules &&
+    (Boolean(parsedCustom?.cannon) ||
+      Boolean(rules.cannonPieces?.some((f) => doesPieceMatchFilter(piece.pieceId, f, piece.side))));
 
   const pieceStepCap = !ignoreVariantRules
     ? Object.entries(rules.pieceMaxSteps).reduce((acc, [filter, cap]) => {
@@ -1060,30 +1259,31 @@ function getPseudoMovesForPiece(
     if (
       victimPiece &&
       areSidesAllied(rules, piece.side, victimPiece.side) &&
-      isKingPiece(victimPieceId, state.customPieceMap)
+      isRoyalPiece(victimPieceId, state.customPieceMap, rules, victimPiece.side)
     ) {
       return false;
     }
     const dot = drFromStart * fdr + dcFromStart * fdc;
+    const isVictimRoyal = victimPiece ? isRoyalPiece(victimPieceId, state.customPieceMap, rules, victimPiece.side) : false;
     const isVictimDefended =
       !forAttackCheck &&
       rules.protectedByAllyUncapturable &&
       victimPiece &&
-      !isKingPiece(victimPieceId, state.customPieceMap)
+      !isVictimRoyal
         ? isSquareDefendedByAlly(state, victimSq, victimPiece.side)
         : false;
     const isVictimAdjacentToKing =
       !forAttackCheck &&
       rules.adjacentKingProtected &&
       victimPiece &&
-      !isKingPiece(victimPieceId, state.customPieceMap)
+      !isVictimRoyal
         ? isAdjacentToAlliedKing(state, victimSq, victimPiece.side)
         : false;
     const isVictimUnmoved =
       !forAttackCheck &&
       rules.unmovedProtected &&
       victimPiece &&
-      !isKingPiece(victimPieceId, state.customPieceMap)
+      !isVictimRoyal
         ? !victimPiece.hasMoved
         : false;
 
@@ -1094,7 +1294,7 @@ function getPseudoMovesForPiece(
       from,
       victimPieceId,
       victimSq,
-      allCustomPieces,
+      getCustomArr(),
       state.fullMoveNumber,
       {
         attackerValue: getPieceValue(piece.pieceId, state.customPieceMap),
@@ -1110,6 +1310,14 @@ function getPseudoMovesForPiece(
     ).allowed;
   };
 
+  const wrapRow = (rawRow: number): number | null => {
+    if (rawRow >= 0 && rawRow < rows) return rawRow;
+    if (!ignoreVariantRules && rules.wrapVertical) {
+      return ((rawRow % rows) + rows) % rows;
+    }
+    return null;
+  };
+
   const wrapCol = (rawCol: number): number | null => {
     if (rawCol >= 0 && rawCol < cols) return rawCol;
     if (!ignoreVariantRules && rules.wrapHorizontal) {
@@ -1118,31 +1326,38 @@ function getPseudoMovesForPiece(
     return null;
   };
 
+  const capWrappedSteps = (dr: number, dc: number, baseSteps: number): number => {
+    if (ignoreVariantRules) return baseSteps;
+    if (rules.wrapHorizontal && dc !== 0 && dr === 0) return Math.min(baseSteps, Math.max(1, cols - 1));
+    if (rules.wrapVertical && dr !== 0 && dc === 0) return Math.min(baseSteps, Math.max(1, rows - 1));
+    if ((rules.wrapHorizontal || rules.wrapVertical) && dr !== 0 && dc !== 0) {
+      return Math.min(baseSteps, Math.max(rows, cols));
+    }
+    return baseSteps;
+  };
+
   const addSlide = (dr: number, dc: number, maxSteps: number, canJump = false) => {
     const effectiveCanJump = !jumpForbidden && (canJump || globalCanJump);
     let cappedSteps =
       !ignoreVariantRules && pieceStepCap > 0
         ? Math.min(maxSteps, pieceStepCap)
         : maxSteps;
-    if (!ignoreVariantRules && rules.wrapHorizontal && dc !== 0) {
-      cappedSteps = Math.min(cappedSteps, Math.max(1, cols - 1));
-    }
+    cappedSteps = capWrappedSteps(dr, dc, cappedSteps);
 
     for (let step = 1; step <= cappedSteps; step++) {
-      const nr = r0 + dr * step;
-      if (nr < 0 || nr >= rows) break;
+      const nr = wrapRow(r0 + dr * step);
+      if (nr === null) break;
       const nc = wrapCol(c0 + dc * step);
       if (nc === null) break;
       const to = nr * cols + nc;
       if (to === from) break;
-      if (state.board.cells[to] === 0 || state.board.blocked?.includes(to)) {
+      if (!isCellPlayable(state.board, to)) {
         if (!effectiveCanJump) break;
         continue;
       }
       const dirOk = isDirectionPermitted(dr * step, dc * step, to);
+      const entryOk = isEntryPermitted(to);
       const specialOk = ignoreVariantRules || isSpecialEntryAllowed(rules, state.board, piece.pieceId, to, piece.side);
-      const colorOk = ignoreVariantRules || isSquareColorAllowed(rules, piece.pieceId, to, cols, piece.side);
-      const entryOk = specialOk && colorOk;
 
       const target = state.pieces[to];
       if (!target) {
@@ -1152,6 +1367,8 @@ function getPseudoMovesForPiece(
           break;
         }
       } else {
+        const alliedNonCapturable =
+          areSidesAllied(rules, piece.side, target.side) && !isTargetSideCapturable(target.side);
         if (
           dirOk &&
           entryOk &&
@@ -1166,7 +1383,67 @@ function getPseudoMovesForPiece(
             isRifleCapture: isRifleCap ? true : undefined,
           });
         }
-        if (!effectiveCanJump) break;
+        if (!effectiveCanJump) {
+          if (canPassAllies && alliedNonCapturable) continue;
+          break;
+        }
+      }
+    }
+  };
+
+  const emitCannonMoves = (maxSteps: number) => {
+    for (let d = 0; d < ORTHO_4_DIRS.length; d++) {
+      const [dr, dc] = ORTHO_4_DIRS[d];
+      let cappedSteps =
+        !ignoreVariantRules && pieceStepCap > 0
+          ? Math.min(maxSteps, pieceStepCap)
+          : maxSteps;
+      cappedSteps = capWrappedSteps(dr, dc, cappedSteps);
+      let screens = 0;
+      for (let step = 1; step <= cappedSteps; step++) {
+        const nr = wrapRow(r0 + dr * step);
+        if (nr === null) break;
+        const nc = wrapCol(c0 + dc * step);
+        if (nc === null) break;
+        const to = nr * cols + nc;
+        if (to === from) break;
+        if (!isCellPlayable(state.board, to)) break;
+
+        const target = state.pieces[to];
+        const dirOk = isDirectionPermitted(dr * step, dc * step, to);
+        const entryOk = isEntryPermitted(to);
+
+        if (screens === 0) {
+          if (!target) {
+            if (!forAttackCheck && !forDefenseCheck && dirOk && entryOk) {
+              moves.push({ from, to });
+            }
+          } else {
+            screens = 1;
+          }
+        } else {
+          if (!target) {
+            if ((forAttackCheck || forDefenseCheck) && dirOk && entryOk) {
+              moves.push({ from, to });
+            }
+          } else {
+            if (
+              dirOk &&
+              entryOk &&
+              isTargetSideCapturable(target.side) &&
+              (forAttackCheck || forDefenseCheck || target.invisibleTurns === 0) &&
+              canCaptureVictim(target.pieceId, to, dr * step, dc * step)
+            ) {
+              moves.push({
+                from,
+                to,
+                captureIndex: to,
+                isRifleCapture: isRifleCap ? true : undefined,
+              });
+            }
+            break;
+          }
+        }
       }
     }
   };
@@ -1179,8 +1456,8 @@ function getPseudoMovesForPiece(
     ) {
       return;
     }
-    const nr = r0 + dr;
-    if (nr < 0 || nr >= rows) return;
+    const nr = wrapRow(r0 + dr);
+    if (nr === null) return;
     const nc = wrapCol(c0 + dc);
     if (nc === null) return;
     const to = nr * cols + nc;
@@ -1210,37 +1487,58 @@ function getPseudoMovesForPiece(
   const promoId =
     !ignoreVariantRules && rules.disablePromotion
       ? undefined
-      : (!ignoreVariantRules && rules.promoteToPieceId) || 'builtin:Q';
+      : (!ignoreVariantRules && rules.promoteToPieceId) ||
+        (!ignoreVariantRules && rules.promotionChoicesOverride?.length
+          ? rules.promotionChoicesOverride[0]
+          : undefined) ||
+        'builtin:Q';
 
   const emitKnightLeaps = () => {
-    [[2, 1], [2, -1], [-2, 1], [-2, -1], [1, 2], [1, -2], [-1, 2], [-1, -2]].forEach(([dr, dc]) => {
+    for (let i = 0; i < KNIGHT_8_JUMPS.length; i++) {
+      const [dr, dc] = KNIGHT_8_JUMPS[i];
       if (jumpForbidden) {
-        const legR = r0 + (Math.abs(dr) === 2 ? Math.sign(dr) : 0);
+        const legR = wrapRow(r0 + (Math.abs(dr) === 2 ? Math.sign(dr) : 0));
         const legC = wrapCol(c0 + (Math.abs(dc) === 2 ? Math.sign(dc) : 0));
-        if (legR < 0 || legR >= rows || legC === null) return;
+        if (legR === null || legC === null) continue;
         const legSq = legR * cols + legC;
-        if (!isCellPlayable(state.board, legSq) || state.pieces[legSq]) return;
+        if (!isCellPlayable(state.board, legSq) || state.pieces[legSq]) continue;
       }
       addJump(dr, dc);
-    });
+    }
   };
 
   const emitTemplateMoves = (templateId: string, allowCastle: boolean) => {
     if (templateId === 'builtin:R') {
-      [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([dr, dc]) => addSlide(dr, dc, maxDim));
+      if (isCannonPiece && piece.pieceId === 'builtin:R') {
+        emitCannonMoves(maxDim);
+      } else {
+        for (let i = 0; i < ORTHO_4_DIRS.length; i++) {
+          addSlide(ORTHO_4_DIRS[i][0], ORTHO_4_DIRS[i][1], maxDim);
+        }
+      }
     } else if (templateId === 'builtin:B') {
-      [[1, 1], [1, -1], [-1, 1], [-1, -1]].forEach(([dr, dc]) => addSlide(dr, dc, maxDim));
+      for (let i = 0; i < DIAG_4_DIRS.length; i++) {
+        addSlide(DIAG_4_DIRS[i][0], DIAG_4_DIRS[i][1], maxDim);
+      }
     } else if (templateId === 'builtin:Q') {
-      [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]].forEach(([dr, dc]) =>
-        addSlide(dr, dc, maxDim)
-      );
+      if (isCannonPiece && piece.pieceId === 'builtin:Q') {
+        emitCannonMoves(maxDim);
+        for (let i = 0; i < DIAG_4_DIRS.length; i++) {
+          addSlide(DIAG_4_DIRS[i][0], DIAG_4_DIRS[i][1], maxDim);
+        }
+      } else {
+        for (let i = 0; i < ALL_8_DIRS.length; i++) {
+          addSlide(ALL_8_DIRS[i][0], ALL_8_DIRS[i][1], maxDim);
+        }
+      }
     } else if (templateId === 'builtin:N') {
       emitKnightLeaps();
     } else if (templateId === 'builtin:K') {
       const kRange = pieceExpandedRange > 1 ? pieceExpandedRange : 1;
-      [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]].forEach(([dr, dc]) =>
-        kRange > 1 ? addSlide(dr, dc, kRange) : addJump(dr, dc)
-      );
+      for (let i = 0; i < ALL_8_DIRS.length; i++) {
+        if (kRange > 1) addSlide(ALL_8_DIRS[i][0], ALL_8_DIRS[i][1], kRange);
+        else addJump(ALL_8_DIRS[i][0], ALL_8_DIRS[i][1]);
+      }
       if (allowCastle) {
         // Castling handled below
       }
@@ -1264,12 +1562,12 @@ function getPseudoMovesForPiece(
 
         if (!forAttackCheck) {
           for (const [dr, dc] of activeMoveDiags) {
-            const r1 = r0 + dr;
-            if (r1 < 0 || r1 >= rows) continue;
+            const r1 = wrapRow(r0 + dr);
+            if (r1 === null) continue;
             const c1 = wrapCol(c0 + dc);
             if (c1 === null) continue;
             const to1 = r1 * cols + c1;
-            const isPromo = isFurthestForwardSquare(state.board, r1, c1, fdr, fdc);
+            const isPromo = isPawnPromotionSquare(state.board, r1, c1, fdr, fdc, rules, piece.side, ignoreVariantRules);
             if (
               isCellPlayable(state.board, to1) &&
               !state.pieces[to1] &&
@@ -1280,15 +1578,15 @@ function getPseudoMovesForPiece(
             }
           }
         }
-        const capR = r0 + fdr;
+        const capR = wrapRow(r0 + fdr);
         const capC = wrapCol(c0 + fdc);
-        if (capR >= 0 && capR < rows && capC !== null) {
+        if (capR !== null && capC !== null) {
           const to = capR * cols + capC;
           const target = state.pieces[to];
-          const isPromo = isFurthestForwardSquare(state.board, capR, capC, fdr, fdc);
+          const isPromo = isPawnPromotionSquare(state.board, capR, capC, fdr, fdc, rules, piece.side, ignoreVariantRules);
           if (isCellPlayable(state.board, to) && isDirectionPermitted(fdr, fdc, to) && isEntryPermitted(to)) {
             if (forAttackCheck || forDefenseCheck) {
-              if (!target || canCaptureVictim(target.pieceId, to, fdr, fdc)) {
+              if (!target || (isTargetSideCapturable(target.side) && canCaptureVictim(target.pieceId, to, fdr, fdc))) {
                 if (!rules.noCapturePieces.some((f) => doesPieceMatchFilter(piece.pieceId, f, piece.side))) {
                   moves.push({ from, to, captureIndex: to });
                 }
@@ -1310,13 +1608,13 @@ function getPseudoMovesForPiece(
         }
       } else {
         if (!forAttackCheck && !forDefenseCheck) {
-          const r1 = r0 + fdr;
+          const r1 = wrapRow(r0 + fdr);
           const c1 = wrapCol(c0 + fdc);
-          if (r1 >= 0 && r1 < rows && c1 !== null) {
+          if (r1 !== null && c1 !== null) {
             const to1 = r1 * cols + c1;
             if (isCellPlayable(state.board, to1)) {
               const target1 = state.pieces[to1];
-              const isPromo = isFurthestForwardSquare(state.board, r1, c1, fdr, fdc);
+              const isPromo = isPawnPromotionSquare(state.board, r1, c1, fdr, fdc, rules, piece.side, ignoreVariantRules);
               if (!target1 && isDirectionPermitted(fdr, fdc, to1) && isEntryPermitted(to1)) {
                 moves.push({
                   from,
@@ -1335,9 +1633,9 @@ function getPseudoMovesForPiece(
                           : 1;
                 const effectiveMax = pieceStepCap > 0 ? Math.min(maxInitial, pieceStepCap) : maxInitial;
                 for (let step = 2; step <= effectiveMax; step++) {
-                  const rN = r0 + fdr * step;
+                  const rN = wrapRow(r0 + fdr * step);
                   const cN = wrapCol(c0 + fdc * step);
-                  if (rN < 0 || rN >= rows || cN === null) break;
+                  if (rN === null || cN === null) break;
                   const toN = rN * cols + cN;
                   if (
                     isCellPlayable(state.board, toN) &&
@@ -1345,7 +1643,7 @@ function getPseudoMovesForPiece(
                     isDirectionPermitted(fdr * step, fdc * step, toN) &&
                     isEntryPermitted(toN)
                   ) {
-                    const isPromoN = isFurthestForwardSquare(state.board, rN, cN, fdr, fdc);
+                    const isPromoN = isPawnPromotionSquare(state.board, rN, cN, fdr, fdc, rules, piece.side, ignoreVariantRules);
                     moves.push({
                       from,
                       to: toN,
@@ -1377,9 +1675,9 @@ function getPseudoMovesForPiece(
 
           // Backward pawn step when explicitly permitted ("les pions peuvent reculer")
           if (pawnCanMoveBackward) {
-            const rb = r0 - fdr;
+            const rb = wrapRow(r0 - fdr);
             const cb = wrapCol(c0 - fdc);
-            if (rb >= 0 && rb < rows && cb !== null) {
+            if (rb !== null && cb !== null) {
               const tob = rb * cols + cb;
               if (
                 isCellPlayable(state.board, tob) &&
@@ -1392,16 +1690,16 @@ function getPseudoMovesForPiece(
             }
           }
         } else if (!ignoreVariantRules && rules.pawnCaptureForward) {
-          const r1 = r0 + fdr;
+          const r1 = wrapRow(r0 + fdr);
           const c1 = wrapCol(c0 + fdc);
-          if (r1 >= 0 && r1 < rows && c1 !== null) {
+          if (r1 !== null && c1 !== null) {
             const to1 = r1 * cols + c1;
             const t1 = state.pieces[to1];
             if (
               isCellPlayable(state.board, to1) &&
               isDirectionPermitted(fdr, fdc, to1) &&
               isEntryPermitted(to1) &&
-              (!t1 || canCaptureVictim(t1.pieceId, to1, fdr, fdc))
+              (!t1 || (isTargetSideCapturable(t1.side) && canCaptureVictim(t1.pieceId, to1, fdr, fdc)))
             ) {
               moves.push({ from, to: to1, captureIndex: to1 });
             }
@@ -1414,16 +1712,16 @@ function getPseudoMovesForPiece(
             : diagOffsets;
 
         for (const [dr, dc] of activeDiagOffsets) {
-          const nr = r0 + dr;
+          const nr = wrapRow(r0 + dr);
           const nc = wrapCol(c0 + dc);
-          if (nr < 0 || nr >= rows || nc === null) continue;
+          if (nr === null || nc === null) continue;
           const to = nr * cols + nc;
           if (!isCellPlayable(state.board, to)) continue;
           if (!isDirectionPermitted(dr, dc, to)) continue;
           if (!isEntryPermitted(to)) continue;
 
           const target = state.pieces[to];
-          const isPromo = isFurthestForwardSquare(state.board, nr, nc, fdr, fdc);
+          const isPromo = isPawnPromotionSquare(state.board, nr, nc, fdr, fdc, rules, piece.side, ignoreVariantRules);
 
           if (forAttackCheck || forDefenseCheck) {
             if (!target || (isTargetSideCapturable(target.side) && canCaptureVictim(target.pieceId, to, dr, dc))) {
@@ -1466,9 +1764,9 @@ function getPseudoMovesForPiece(
         if (!ignoreVariantRules && (rules.pawnMoveSideways || rules.pawnCaptureSideways)) {
           const sidewaysOffsets = getPawnSidewaysOffsets(fdr, fdc);
           for (const [dr, dc] of sidewaysOffsets) {
-            const nr = r0 + dr;
+            const nr = wrapRow(r0 + dr);
             const nc = wrapCol(c0 + dc);
-            if (nr < 0 || nr >= rows || nc === null) continue;
+            if (nr === null || nc === null) continue;
             const to = nr * cols + nc;
             if (!isCellPlayable(state.board, to)) continue;
             if (!isDirectionPermitted(dr, dc, to)) continue;
@@ -1683,19 +1981,28 @@ function getPseudoMovesForPiece(
       const canJump = !jumpForbidden && Boolean(def.moves.canJump || parsed.canJump);
 
       if (def.moves.rook) {
-        [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([dr, dc]) => addSlide(dr, dc, maxRange, canJump));
+        if (isCannonPiece) {
+          emitCannonMoves(maxRange);
+        } else {
+          for (let i = 0; i < ORTHO_4_DIRS.length; i++) {
+            addSlide(ORTHO_4_DIRS[i][0], ORTHO_4_DIRS[i][1], maxRange, canJump);
+          }
+        }
       }
       if (def.moves.bishop) {
-        [[1, 1], [1, -1], [-1, 1], [-1, -1]].forEach(([dr, dc]) => addSlide(dr, dc, maxRange, canJump));
+        for (let i = 0; i < DIAG_4_DIRS.length; i++) {
+          addSlide(DIAG_4_DIRS[i][0], DIAG_4_DIRS[i][1], maxRange, canJump);
+        }
       }
       if (def.moves.knight) {
         emitKnightLeaps();
       }
       if (def.moves.king) {
         const kRange = pieceExpandedRange > 1 ? pieceExpandedRange : 1;
-        [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]].forEach(([dr, dc]) =>
-          kRange > 1 ? addSlide(dr, dc, kRange) : addJump(dr, dc)
-        );
+        for (let i = 0; i < ALL_8_DIRS.length; i++) {
+          if (kRange > 1) addSlide(ALL_8_DIRS[i][0], ALL_8_DIRS[i][1], kRange);
+          else addJump(ALL_8_DIRS[i][0], ALL_8_DIRS[i][1]);
+        }
       }
       if (def.moves.pawn) {
         emitTemplateMoves('builtin:P', false);
@@ -1704,9 +2011,9 @@ function getPseudoMovesForPiece(
         const diags: [number, number][] = fdr !== 0 ? [[fdr, -1], [fdr, 1]] : [[-1, fdc], [1, fdc]];
         if (!forAttackCheck && !forDefenseCheck) {
           for (const [dr, dc] of diags) {
-            const nr = r0 + dr;
+            const nr = wrapRow(r0 + dr);
             const nc = wrapCol(c0 + dc);
-            if (nr >= 0 && nr < rows && nc !== null) {
+            if (nr !== null && nc !== null) {
               const to = nr * cols + nc;
               if (
                 isCellPlayable(state.board, to) &&
@@ -1719,9 +2026,9 @@ function getPseudoMovesForPiece(
             }
           }
         }
-        const capR = r0 + fdr;
+        const capR = wrapRow(r0 + fdr);
         const capC = wrapCol(c0 + fdc);
-        if (capR >= 0 && capR < rows && capC !== null) {
+        if (capR !== null && capC !== null) {
           const to = capR * cols + capC;
           const target = state.pieces[to];
           if (
@@ -1738,9 +2045,9 @@ function getPseudoMovesForPiece(
         }
       }
       if (parsed.nightrider) {
-        [[2, 1], [2, -1], [-2, 1], [-2, -1], [1, 2], [1, -2], [-1, 2], [-1, -2]].forEach(([dr, dc]) =>
-          addSlide(dr, dc, maxRange, canJump)
-        );
+        for (let i = 0; i < KNIGHT_8_JUMPS.length; i++) {
+          addSlide(KNIGHT_8_JUMPS[i][0], KNIGHT_8_JUMPS[i][1], maxRange, canJump);
+        }
       }
       for (const [dr, dc] of parsed.extraSlides) {
         addSlide(dr, dc, maxRange, canJump);
@@ -1760,13 +2067,19 @@ function getPseudoMovesForPiece(
         parsed.extraSlides.length === 0 &&
         parsed.extraLeaps.length === 0
       ) {
-        [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]].forEach(([dr, dc]) =>
-          addJump(dr, dc)
-        );
+        if (isCannonPiece) {
+          emitCannonMoves(maxRange);
+        } else {
+          for (let i = 0; i < ALL_8_DIRS.length; i++) {
+            addJump(ALL_8_DIRS[i][0], ALL_8_DIRS[i][1]);
+          }
+        }
       }
     } else {
       // Unknown custom piece fallback: king step
-      [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([dr, dc]) => addJump(dr, dc));
+      for (let i = 0; i < ORTHO_4_DIRS.length; i++) {
+        addJump(ORTHO_4_DIRS[i][0], ORTHO_4_DIRS[i][1]);
+      }
     }
   }
 
@@ -1781,7 +2094,7 @@ function getPseudoMovesForPiece(
         }
       }
     }
-    if (state.board.special?.includes(from)) {
+    if (isBoardSpecial(state.board, from)) {
       for (const [filter, grantedIds] of Object.entries(rules.specialGrantPieceMoves || {})) {
         if (doesPieceMatchFilter(piece.pieceId, filter, piece.side)) {
           for (const tmplId of grantedIds) {
@@ -1818,10 +2131,11 @@ function getPseudoMovesForPiece(
     !forDefenseCheck &&
     (rules.swapAllyPieces || []).some((f) => doesPieceMatchFilter(piece.pieceId, f, piece.side))
   ) {
-    for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
-      const nr = r0 + dr;
+    for (let i = 0; i < ALL_8_DIRS.length; i++) {
+      const [dr, dc] = ALL_8_DIRS[i];
+      const nr = wrapRow(r0 + dr);
       const nc = wrapCol(c0 + dc);
-      if (nr < 0 || nr >= rows || nc === null) continue;
+      if (nr === null || nc === null) continue;
       const to = nr * cols + nc;
       if (to === from || !isCellPlayable(state.board, to)) continue;
       const target = state.pieces[to];
@@ -1834,8 +2148,10 @@ function getPseudoMovesForPiece(
   }
 
   // Deduplicate by target index (non-swap moves take precedence over swaps on same square)
+  if (moves.length <= 1) return moves;
   const unique = new Map<number, LegalMove>();
-  for (const m of moves) {
+  for (let i = 0; i < moves.length; i++) {
+    const m = moves[i];
     if (!unique.has(m.to)) unique.set(m.to, m);
   }
   return Array.from(unique.values());
@@ -1941,18 +2257,689 @@ export function getSpecialPowerMoves(state: GameState, from: number): LegalMove[
   return moves;
 }
 
+function canPieceAttackSquare(
+  state: GameState,
+  from: number,
+  targetSquare: number,
+  forDefenseCheck = false
+): boolean {
+  const piece = state.pieces[from];
+  if (!piece || piece.frozenTurns > 0) return false;
+  if (!isCellPlayable(state.board, targetSquare)) return false;
+
+  const rules = getStateRules(state);
+  const capCount = piece.capturesMade || 0;
+  if (
+    !forDefenseCheck &&
+    (piece.forcedImmobile ||
+      rules.immobilePieces.some((f) => doesPieceMatchFilter(piece.pieceId, f, piece.side)) ||
+      (rules.pieceEvolutionOnCaptures || []).some(
+        (evo) =>
+          evo.becomeImmobile &&
+          capCount >= evo.threshold &&
+          doesPieceMatchFilter(piece.pieceId, evo.filter, piece.side)
+      ) ||
+      (rules.timedRules || []).some(
+        (tr) =>
+          tr.kind === 'global_immobile_until' &&
+          state.fullMoveNumber < tr.turnThreshold &&
+          doesPieceMatchFilter(piece.pieceId, tr.targetFilter || 'all', piece.side)
+      ) ||
+      isFrozenByImmobilizer(state, from, piece, rules))
+  ) {
+    return false;
+  }
+
+  const unlockedBackwardByTurn = (rules.timedRules || []).some(
+    (tr) =>
+      tr.kind === 'unlock_backward_after' &&
+      state.fullMoveNumber >= tr.turnThreshold &&
+      doesPieceMatchFilter(piece.pieceId, tr.targetFilter || 'all', piece.side)
+  );
+  const enabledJumpByTurn = (rules.timedRules || []).some(
+    (tr) =>
+      tr.kind === 'enable_jump_after' &&
+      state.fullMoveNumber >= tr.turnThreshold &&
+      doesPieceMatchFilter(piece.pieceId, tr.targetFilter || 'all', piece.side)
+  );
+
+  const customDef = state.customPieceMap[piece.pieceId];
+  const parsedCustom = customDef ? parsePieceTextConfig(customDef) : null;
+  let cachedCustomArr: PieceDef[] | null = null;
+  const getCustomArr = (): PieceDef[] => {
+    if (!cachedCustomArr) cachedCustomArr = getAllCustomPiecesCached(state.customPieceMap);
+    return cachedCustomArr;
+  };
+  const { rows, cols } = state.board;
+  const r0 = Math.floor(from / cols);
+  const c0 = from % cols;
+  const targetR = Math.floor(targetSquare / cols);
+  const targetC = targetSquare % cols;
+  const diffR = targetR - r0;
+  const diffC = targetC - c0;
+  const [fdr, fdc] = getForwardDirection(state, piece.side);
+
+  const jumpForbidden =
+    !enabledJumpByTurn &&
+    rules.forbidJumpPieces.some((f) => doesPieceMatchFilter(piece.pieceId, f, piece.side));
+  const globalCanJump =
+    !jumpForbidden &&
+    (enabledJumpByTurn ||
+      rules.allCanJump ||
+      rules.canJumpPieces.some((f) => doesPieceMatchFilter(piece.pieceId, f, piece.side)));
+  const canPassAllies =
+    Boolean(parsedCustom?.passThroughAllies) ||
+    Boolean(rules.passThroughAlliesPieces?.some((f) => doesPieceMatchFilter(piece.pieceId, f, piece.side)));
+  const isCannonPiece =
+    Boolean(parsedCustom?.cannon) ||
+    Boolean(rules.cannonPieces?.some((f) => doesPieceMatchFilter(piece.pieceId, f, piece.side)));
+
+  const pieceStepCap = Object.entries(rules.pieceMaxSteps).reduce((acc, [filter, cap]) => {
+    if (cap > 0 && doesPieceMatchFilter(piece.pieceId, filter, piece.side)) {
+      return acc > 0 ? Math.min(acc, cap) : cap;
+    }
+    return acc;
+  }, rules.maxStepsPerMove || 0);
+
+  const pieceExpandedRange = Object.entries(rules.pieceSlideRange || {}).reduce((acc, [filter, rng]) => {
+    if (rng > acc && doesPieceMatchFilter(piece.pieceId, filter, piece.side)) {
+      return rng;
+    }
+    return acc;
+  }, 0);
+
+  const isDirectionPermitted = (drFromStart: number, dcFromStart: number, to: number): boolean => {
+    const absDr = Math.abs(drFromStart);
+    const absDc = Math.abs(dcFromStart);
+    if (
+      absDr > 0 &&
+      absDr === absDc &&
+      rules.forbidDiagonalPieces.some((f) => doesPieceMatchFilter(piece.pieceId, f, piece.side))
+    ) {
+      return false;
+    }
+    if (
+      (drFromStart === 0 || dcFromStart === 0) &&
+      rules.forbidOrthogonalPieces.some((f) => doesPieceMatchFilter(piece.pieceId, f, piece.side))
+    ) {
+      return false;
+    }
+    const dot = drFromStart * fdr + dcFromStart * fdc;
+    if (
+      dot < 0 &&
+      !unlockedBackwardByTurn &&
+      isPieceBackwardForbidden(rules, piece.pieceId, from, to, state.board, customDef, piece.side)
+    ) {
+      return false;
+    }
+    const { noSideways, strictlyForward } = isPieceSidewaysForbidden(
+      rules,
+      piece.pieceId,
+      customDef,
+      piece.side
+    );
+    if (strictlyForward && dot <= 0) return false;
+    if (noSideways && dot === 0) return false;
+    return true;
+  };
+
+  const isEntryPermitted = (to: number): boolean => {
+    if (!isSpecialEntryAllowed(rules, state.board, piece.pieceId, to, piece.side)) return false;
+    if (!isSquareColorAllowed(rules, piece.pieceId, to, cols, piece.side)) return false;
+    if (
+      (rules.locationTriggers || []).some(
+        (trig) =>
+          trig.outcome.kind === 'forbid_entry' &&
+          doesPieceMatchFilter(piece.pieceId, trig.pieceFilter, piece.side) &&
+          doesSquareMatchLocationZone(trig.zone, to, state.board, piece.side, [fdr, fdc])
+      )
+    ) {
+      return false;
+    }
+    return true;
+  };
+
+  const isTargetSideCapturable = (targetSide: PlayerSide): boolean => {
+    const sameSide = targetSide === piece.side;
+    const allied = areSidesAllied(rules, piece.side, targetSide);
+    if (forDefenseCheck) return allied;
+    if (!allied) return true;
+    if (sameSide) return rules.allowFriendlyCapture;
+    return rules.allowTeammateCapture;
+  };
+
+  const canCaptureVictim = (
+    victimPieceId: string,
+    victimSq: number,
+    drFromStart: number,
+    dcFromStart: number
+  ): boolean => {
+    if (forDefenseCheck) return true;
+    const victimPiece = state.pieces[victimSq];
+    if (
+      victimPiece &&
+      areSidesAllied(rules, piece.side, victimPiece.side) &&
+      isRoyalPiece(victimPieceId, state.customPieceMap, rules, victimPiece.side)
+    ) {
+      return false;
+    }
+    const dot = drFromStart * fdr + dcFromStart * fdc;
+    return canPieceCaptureTarget(
+      rules,
+      state.board,
+      piece.pieceId,
+      from,
+      victimPieceId,
+      victimSq,
+      getCustomArr(),
+      state.fullMoveNumber,
+      {
+        attackerValue: getPieceValue(piece.pieceId, state.customPieceMap),
+        victimValue: getPieceValue(victimPieceId, state.customPieceMap),
+        isVictimDefended: false,
+        isVictimAdjacentToKing: false,
+        isVictimUnmoved: false,
+        lastCaptureSquare: state.lastCaptureSquare ?? null,
+        isBackwardMove: dot < 0,
+        attackerSide: piece.side,
+        victimSide: victimPiece?.side,
+      }
+    ).allowed;
+  };
+
+  const hasWrap = rules.wrapHorizontal || rules.wrapVertical;
+
+  const wrapRow = (rawRow: number): number | null => {
+    if (rawRow >= 0 && rawRow < rows) return rawRow;
+    if (rules.wrapVertical) return ((rawRow % rows) + rows) % rows;
+    return null;
+  };
+
+  const wrapCol = (rawCol: number): number | null => {
+    if (rawCol >= 0 && rawCol < cols) return rawCol;
+    if (rules.wrapHorizontal) return ((rawCol % cols) + cols) % cols;
+    return null;
+  };
+
+  const capWrappedSteps = (dr: number, dc: number, baseSteps: number): number => {
+    if (rules.wrapHorizontal && dc !== 0 && dr === 0) return Math.min(baseSteps, Math.max(1, cols - 1));
+    if (rules.wrapVertical && dr !== 0 && dc === 0) return Math.min(baseSteps, Math.max(1, rows - 1));
+    if ((rules.wrapHorizontal || rules.wrapVertical) && dr !== 0 && dc !== 0) {
+      return Math.min(baseSteps, Math.max(rows, cols));
+    }
+    return baseSteps;
+  };
+
+  const checkSlide = (dr: number, dc: number, maxSteps: number, canJump = false): boolean => {
+    const effectiveCanJump = !jumpForbidden && (canJump || globalCanJump);
+    let cappedSteps = pieceStepCap > 0 ? Math.min(maxSteps, pieceStepCap) : maxSteps;
+    cappedSteps = capWrappedSteps(dr, dc, cappedSteps);
+
+    if (!hasWrap) {
+      let stepTarget = 0;
+      if (dr === 0) {
+        if (diffR !== 0 || diffC === 0 || diffC % dc !== 0) return false;
+        stepTarget = diffC / dc;
+      } else if (dc === 0) {
+        if (diffC !== 0 || diffR === 0 || diffR % dr !== 0) return false;
+        stepTarget = diffR / dr;
+      } else {
+        if (diffR === 0 || diffC === 0 || diffR % dr !== 0 || diffC % dc !== 0) return false;
+        const sr = diffR / dr;
+        const sc = diffC / dc;
+        if (sr !== sc) return false;
+        stepTarget = sr;
+      }
+      if (stepTarget < 1 || stepTarget > cappedSteps) return false;
+
+      if (effectiveCanJump) {
+        if (!isDirectionPermitted(diffR, diffC, targetSquare) || !isEntryPermitted(targetSquare)) {
+          return false;
+        }
+        const target = state.pieces[targetSquare];
+        if (!target) return true;
+        return (
+          isTargetSideCapturable(target.side) &&
+          canCaptureVictim(target.pieceId, targetSquare, diffR, diffC)
+        );
+      }
+
+      for (let step = 1; step < stepTarget; step++) {
+        const to = (r0 + dr * step) * cols + (c0 + dc * step);
+        if (!isCellPlayable(state.board, to)) return false;
+        const occ = state.pieces[to];
+        if (occ) {
+          const alliedPass =
+            canPassAllies &&
+            areSidesAllied(rules, piece.side, occ.side) &&
+            !isTargetSideCapturable(occ.side);
+          if (!alliedPass) return false;
+        } else if (!isSpecialEntryAllowed(rules, state.board, piece.pieceId, to, piece.side)) {
+          return false;
+        }
+      }
+      if (!isDirectionPermitted(diffR, diffC, targetSquare) || !isEntryPermitted(targetSquare)) {
+        return false;
+      }
+      const target = state.pieces[targetSquare];
+      if (!target) return true;
+      return (
+        isTargetSideCapturable(target.side) &&
+        canCaptureVictim(target.pieceId, targetSquare, diffR, diffC)
+      );
+    }
+
+    for (let step = 1; step <= cappedSteps; step++) {
+      const nr = wrapRow(r0 + dr * step);
+      if (nr === null) break;
+      const nc = wrapCol(c0 + dc * step);
+      if (nc === null) break;
+      const to = nr * cols + nc;
+      if (to === from) break;
+      if (!isCellPlayable(state.board, to)) {
+        if (!effectiveCanJump) break;
+        continue;
+      }
+      const occ = state.pieces[to];
+      if (to === targetSquare) {
+        if (!isDirectionPermitted(dr * step, dc * step, to) || !isEntryPermitted(to)) {
+          return false;
+        }
+        if (!occ) return true;
+        return (
+          isTargetSideCapturable(occ.side) &&
+          canCaptureVictim(occ.pieceId, to, dr * step, dc * step)
+        );
+      }
+      if (!occ) {
+        if (!isSpecialEntryAllowed(rules, state.board, piece.pieceId, to, piece.side) && !effectiveCanJump) {
+          break;
+        }
+      } else if (!effectiveCanJump) {
+        const alliedPass =
+          canPassAllies &&
+          areSidesAllied(rules, piece.side, occ.side) &&
+          !isTargetSideCapturable(occ.side);
+        if (alliedPass) continue;
+        break;
+      }
+    }
+    return false;
+  };
+
+  const checkCannon = (maxSteps: number): boolean => {
+    for (let d = 0; d < ORTHO_4_DIRS.length; d++) {
+      const [dr, dc] = ORTHO_4_DIRS[d];
+      if (!hasWrap) {
+        if (dr === 0 && (diffR !== 0 || Math.sign(diffC) !== Math.sign(dc))) continue;
+        if (dc === 0 && (diffC !== 0 || Math.sign(diffR) !== Math.sign(dr))) continue;
+      }
+      let cappedSteps = pieceStepCap > 0 ? Math.min(maxSteps, pieceStepCap) : maxSteps;
+      cappedSteps = capWrappedSteps(dr, dc, cappedSteps);
+      let screens = 0;
+      for (let step = 1; step <= cappedSteps; step++) {
+        const nr = wrapRow(r0 + dr * step);
+        if (nr === null) break;
+        const nc = wrapCol(c0 + dc * step);
+        if (nc === null) break;
+        const to = nr * cols + nc;
+        if (to === from) break;
+        if (!isCellPlayable(state.board, to)) break;
+        const occ = state.pieces[to];
+        if (screens === 0) {
+          if (to === targetSquare) return false;
+          if (occ) screens = 1;
+        } else {
+          if (to === targetSquare) {
+            if (!isDirectionPermitted(dr * step, dc * step, to) || !isEntryPermitted(to)) {
+              return false;
+            }
+            if (!occ) return true;
+            return (
+              isTargetSideCapturable(occ.side) &&
+              canCaptureVictim(occ.pieceId, to, dr * step, dc * step)
+            );
+          }
+          if (occ) break;
+        }
+      }
+    }
+    return false;
+  };
+
+  const checkJump = (dr: number, dc: number): boolean => {
+    if (pieceStepCap > 0 && Math.max(Math.abs(dr), Math.abs(dc)) > pieceStepCap) return false;
+    const nr = wrapRow(r0 + dr);
+    if (nr === null) return false;
+    const nc = wrapCol(c0 + dc);
+    if (nc === null) return false;
+    const to = nr * cols + nc;
+    if (to !== targetSquare || to === from) return false;
+    if (!isDirectionPermitted(dr, dc, to) || !isEntryPermitted(to)) return false;
+    const occ = state.pieces[to];
+    if (!occ) return true;
+    return isTargetSideCapturable(occ.side) && canCaptureVictim(occ.pieceId, to, dr, dc);
+  };
+
+  const maxDim = Math.max(rows, cols);
+
+  const checkKnightLeaps = (): boolean => {
+    for (let i = 0; i < KNIGHT_8_JUMPS.length; i++) {
+      const [dr, dc] = KNIGHT_8_JUMPS[i];
+      if (!hasWrap && (dr !== diffR || dc !== diffC)) continue;
+      if (jumpForbidden) {
+        const legR = wrapRow(r0 + (Math.abs(dr) === 2 ? Math.sign(dr) : 0));
+        const legC = wrapCol(c0 + (Math.abs(dc) === 2 ? Math.sign(dc) : 0));
+        if (legR === null || legC === null) continue;
+        const legSq = legR * cols + legC;
+        if (!isCellPlayable(state.board, legSq) || state.pieces[legSq]) continue;
+      }
+      if (checkJump(dr, dc)) return true;
+    }
+    return false;
+  };
+
+  const checkTemplate = (templateId: string): boolean => {
+    if (templateId === 'builtin:R') {
+      if (isCannonPiece && piece.pieceId === 'builtin:R') return checkCannon(maxDim);
+      for (let i = 0; i < ORTHO_4_DIRS.length; i++) {
+        if (checkSlide(ORTHO_4_DIRS[i][0], ORTHO_4_DIRS[i][1], maxDim)) return true;
+      }
+      return false;
+    }
+    if (templateId === 'builtin:B') {
+      for (let i = 0; i < DIAG_4_DIRS.length; i++) {
+        if (checkSlide(DIAG_4_DIRS[i][0], DIAG_4_DIRS[i][1], maxDim)) return true;
+      }
+      return false;
+    }
+    if (templateId === 'builtin:Q') {
+      if (isCannonPiece && piece.pieceId === 'builtin:Q') {
+        if (checkCannon(maxDim)) return true;
+        for (let i = 0; i < DIAG_4_DIRS.length; i++) {
+          if (checkSlide(DIAG_4_DIRS[i][0], DIAG_4_DIRS[i][1], maxDim)) return true;
+        }
+        return false;
+      }
+      for (let i = 0; i < ALL_8_DIRS.length; i++) {
+        if (checkSlide(ALL_8_DIRS[i][0], ALL_8_DIRS[i][1], maxDim)) return true;
+      }
+      return false;
+    }
+    if (templateId === 'builtin:N') {
+      return checkKnightLeaps();
+    }
+    if (templateId === 'builtin:K') {
+      const kRange = pieceExpandedRange > 1 ? pieceExpandedRange : 1;
+      for (let i = 0; i < ALL_8_DIRS.length; i++) {
+        if (kRange > 1 ? checkSlide(ALL_8_DIRS[i][0], ALL_8_DIRS[i][1], kRange) : checkJump(ALL_8_DIRS[i][0], ALL_8_DIRS[i][1])) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (templateId === 'builtin:P') {
+      if (!hasWrap && Math.abs(diffR) > 2 && Math.abs(diffC) > 2) return false;
+      const diagOffsets = getPawnFlankOffsets(fdr, fdc);
+      const backwardDiagOffsets = getPawnBackwardFlankOffsets(fdr, fdc);
+      const pawnCanMoveBackward =
+        unlockedBackwardByTurn ||
+        rules.allowPawnBackward ||
+        (rules.allowPawnBackwardSides || []).includes(piece.side);
+
+      if (rules.berolinaPawns) {
+        const capR = wrapRow(r0 + fdr);
+        const capC = wrapCol(c0 + fdc);
+        if (capR !== null && capC !== null && capR * cols + capC === targetSquare) {
+          const target = state.pieces[targetSquare];
+          if (
+            isDirectionPermitted(fdr, fdc, targetSquare) &&
+            isEntryPermitted(targetSquare) &&
+            (!target || canCaptureVictim(target.pieceId, targetSquare, fdr, fdc)) &&
+            !rules.noCapturePieces.some((f) => doesPieceMatchFilter(piece.pieceId, f, piece.side))
+          ) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      if (rules.pawnCaptureForward) {
+        const r1 = wrapRow(r0 + fdr);
+        const c1 = wrapCol(c0 + fdc);
+        if (r1 !== null && c1 !== null && r1 * cols + c1 === targetSquare) {
+          const t1 = state.pieces[targetSquare];
+          if (
+            isDirectionPermitted(fdr, fdc, targetSquare) &&
+            isEntryPermitted(targetSquare) &&
+            (!t1 || (isTargetSideCapturable(t1.side) && canCaptureVictim(t1.pieceId, targetSquare, fdr, fdc)))
+          ) {
+            return true;
+          }
+        }
+      }
+
+      const activeDiagOffsets = pawnCanMoveBackward
+        ? [...diagOffsets, ...backwardDiagOffsets]
+        : diagOffsets;
+      for (const [dr, dc] of activeDiagOffsets) {
+        const nr = wrapRow(r0 + dr);
+        const nc = wrapCol(c0 + dc);
+        if (nr === null || nc === null || nr * cols + nc !== targetSquare) continue;
+        if (!isDirectionPermitted(dr, dc, targetSquare) || !isEntryPermitted(targetSquare)) continue;
+        const target = state.pieces[targetSquare];
+        if (!target || (isTargetSideCapturable(target.side) && canCaptureVictim(target.pieceId, targetSquare, dr, dc))) {
+          if (!rules.noCapturePieces.some((f) => doesPieceMatchFilter(piece.pieceId, f, piece.side))) {
+            return true;
+          }
+        }
+      }
+
+      if (rules.pawnCaptureSideways) {
+        const sidewaysOffsets = getPawnSidewaysOffsets(fdr, fdc);
+        for (const [dr, dc] of sidewaysOffsets) {
+          const nr = wrapRow(r0 + dr);
+          const nc = wrapCol(c0 + dc);
+          if (nr === null || nc === null || nr * cols + nc !== targetSquare) continue;
+          const target = state.pieces[targetSquare];
+          if (
+            target &&
+            isDirectionPermitted(dr, dc, targetSquare) &&
+            isEntryPermitted(targetSquare) &&
+            isTargetSideCapturable(target.side) &&
+            canCaptureVictim(target.pieceId, targetSquare, dr, dc)
+          ) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    const tDef = state.customPieceMap[templateId];
+    if (tDef) {
+      const parsed = parsePieceTextConfig(tDef);
+      const maxRange = tDef.moves.maxRange > 0 ? tDef.moves.maxRange : parsed.extraRange || maxDim;
+      const canJump = Boolean(tDef.moves.canJump || parsed.canJump);
+      if (tDef.moves.rook) {
+        for (let i = 0; i < ORTHO_4_DIRS.length; i++) {
+          if (checkSlide(ORTHO_4_DIRS[i][0], ORTHO_4_DIRS[i][1], maxRange, canJump)) return true;
+        }
+      }
+      if (tDef.moves.bishop) {
+        for (let i = 0; i < DIAG_4_DIRS.length; i++) {
+          if (checkSlide(DIAG_4_DIRS[i][0], DIAG_4_DIRS[i][1], maxRange, canJump)) return true;
+        }
+      }
+      if (tDef.moves.knight) {
+        for (let i = 0; i < KNIGHT_8_JUMPS.length; i++) {
+          if (checkJump(KNIGHT_8_JUMPS[i][0], KNIGHT_8_JUMPS[i][1])) return true;
+        }
+      }
+      if (tDef.moves.king) {
+        for (let i = 0; i < ALL_8_DIRS.length; i++) {
+          if (checkJump(ALL_8_DIRS[i][0], ALL_8_DIRS[i][1])) return true;
+        }
+      }
+      if (parsed.nightrider) {
+        for (let i = 0; i < KNIGHT_8_JUMPS.length; i++) {
+          if (checkSlide(KNIGHT_8_JUMPS[i][0], KNIGHT_8_JUMPS[i][1], maxRange, canJump)) return true;
+        }
+      }
+      for (const [dr, dc] of parsed.extraSlides) {
+        if (checkSlide(dr, dc, maxRange, canJump)) return true;
+      }
+      for (const [dr, dc] of parsed.extraLeaps) {
+        if (checkJump(dr, dc)) return true;
+      }
+    }
+    return false;
+  };
+
+  const matchingReplacements = Object.entries(rules.replacePieceMoves || {})
+    .filter(([filter]) => doesPieceMatchFilter(piece.pieceId, filter, piece.side))
+    .flatMap(([, ids]) => ids);
+
+  if (matchingReplacements.length > 0) {
+    for (const tmplId of matchingReplacements) {
+      if (checkTemplate(tmplId)) return true;
+    }
+  } else if (
+    piece.pieceId === 'builtin:R' ||
+    piece.pieceId === 'builtin:B' ||
+    piece.pieceId === 'builtin:Q' ||
+    piece.pieceId === 'builtin:N' ||
+    piece.pieceId === 'builtin:K' ||
+    piece.pieceId === 'builtin:P'
+  ) {
+    if (checkTemplate(piece.pieceId)) return true;
+  } else if (customDef && parsedCustom) {
+    const maxRange = customDef.moves.maxRange > 0 ? customDef.moves.maxRange : parsedCustom.extraRange || maxDim;
+    const canJump = !jumpForbidden && Boolean(customDef.moves.canJump || parsedCustom.canJump);
+    if (customDef.moves.rook) {
+      if (isCannonPiece) {
+        if (checkCannon(maxRange)) return true;
+      } else {
+        for (let i = 0; i < ORTHO_4_DIRS.length; i++) {
+          if (checkSlide(ORTHO_4_DIRS[i][0], ORTHO_4_DIRS[i][1], maxRange, canJump)) return true;
+        }
+      }
+    }
+    if (customDef.moves.bishop) {
+      for (let i = 0; i < DIAG_4_DIRS.length; i++) {
+        if (checkSlide(DIAG_4_DIRS[i][0], DIAG_4_DIRS[i][1], maxRange, canJump)) return true;
+      }
+    }
+    if (customDef.moves.knight && checkKnightLeaps()) return true;
+    if (customDef.moves.king) {
+      const kRange = pieceExpandedRange > 1 ? pieceExpandedRange : 1;
+      for (let i = 0; i < ALL_8_DIRS.length; i++) {
+        if (kRange > 1 ? checkSlide(ALL_8_DIRS[i][0], ALL_8_DIRS[i][1], kRange) : checkJump(ALL_8_DIRS[i][0], ALL_8_DIRS[i][1])) {
+          return true;
+        }
+      }
+    }
+    if (customDef.moves.pawn && checkTemplate('builtin:P')) return true;
+    if (parsedCustom.berolina) {
+      const capR = wrapRow(r0 + fdr);
+      const capC = wrapCol(c0 + fdc);
+      if (capR !== null && capC !== null && capR * cols + capC === targetSquare) {
+        const target = state.pieces[targetSquare];
+        if (
+          target &&
+          isDirectionPermitted(fdr, fdc, targetSquare) &&
+          isEntryPermitted(targetSquare) &&
+          isTargetSideCapturable(target.side) &&
+          canCaptureVictim(target.pieceId, targetSquare, fdr, fdc)
+        ) {
+          return true;
+        }
+      }
+    }
+    if (parsedCustom.nightrider) {
+      for (let i = 0; i < KNIGHT_8_JUMPS.length; i++) {
+        if (checkSlide(KNIGHT_8_JUMPS[i][0], KNIGHT_8_JUMPS[i][1], maxRange, canJump)) return true;
+      }
+    }
+    for (const [dr, dc] of parsedCustom.extraSlides) {
+      if (checkSlide(dr, dc, maxRange, canJump)) return true;
+    }
+    for (const [dr, dc] of parsedCustom.extraLeaps) {
+      if (checkJump(dr, dc)) return true;
+    }
+    if (
+      !customDef.moves.rook &&
+      !customDef.moves.bishop &&
+      !customDef.moves.knight &&
+      !customDef.moves.king &&
+      !customDef.moves.pawn &&
+      !parsedCustom.berolina &&
+      !parsedCustom.nightrider &&
+      parsedCustom.extraSlides.length === 0 &&
+      parsedCustom.extraLeaps.length === 0
+    ) {
+      if (isCannonPiece) {
+        if (checkCannon(maxRange)) return true;
+      } else {
+        for (let i = 0; i < ALL_8_DIRS.length; i++) {
+          if (checkJump(ALL_8_DIRS[i][0], ALL_8_DIRS[i][1])) return true;
+        }
+      }
+    }
+  } else {
+    for (let i = 0; i < ORTHO_4_DIRS.length; i++) {
+      if (checkJump(ORTHO_4_DIRS[i][0], ORTHO_4_DIRS[i][1])) return true;
+    }
+  }
+
+  for (const [filter, grantedIds] of Object.entries(rules.grantPieceMoves || {})) {
+    if (doesPieceMatchFilter(piece.pieceId, filter, piece.side)) {
+      for (const tmplId of grantedIds) {
+        if (tmplId !== piece.pieceId && checkTemplate(tmplId)) return true;
+      }
+    }
+  }
+  if (isBoardSpecial(state.board, from)) {
+    for (const [filter, grantedIds] of Object.entries(rules.specialGrantPieceMoves || {})) {
+      if (doesPieceMatchFilter(piece.pieceId, filter, piece.side)) {
+        for (const tmplId of grantedIds) {
+          if (tmplId !== piece.pieceId && checkTemplate(tmplId)) return true;
+        }
+      }
+    }
+  }
+  for (const evo of rules.pieceEvolutionOnCaptures || []) {
+    if (
+      evo.grantPieceId &&
+      capCount >= evo.threshold &&
+      doesPieceMatchFilter(piece.pieceId, evo.filter, piece.side) &&
+      evo.grantPieceId !== piece.pieceId &&
+      checkTemplate(evo.grantPieceId)
+    ) {
+      return true;
+    }
+  }
+  if (piece.grantedMoveIds && piece.grantedMoveIds.length > 0) {
+    for (const tmplId of piece.grantedMoveIds) {
+      if (tmplId !== piece.pieceId && checkTemplate(tmplId)) return true;
+    }
+  }
+
+  return false;
+}
+
 export function isSquareAttackedByEnemy(
   state: GameState,
   square: number,
   defenderSide: PlayerSide
 ): boolean {
   const rules = getStateRules(state);
-  for (const [idxStr, p] of Object.entries(state.pieces)) {
+  for (const idxStr in state.pieces) {
+    const p = state.pieces[Number(idxStr)];
     if (areSidesAllied(rules, p.side, defenderSide) || state.eliminatedSides.includes(p.side)) {
       continue;
     }
-    const moves = getPseudoMovesForPiece(state, Number(idxStr), true);
-    if (moves.some((m) => m.to === square)) return true;
+    if (canPieceAttackSquare(state, Number(idxStr), square, false)) return true;
   }
   return false;
 }
@@ -1963,8 +2950,9 @@ function isSquareDefendedByAlly(
   allySide: PlayerSide
 ): boolean {
   const rules = getStateRules(state);
-  for (const [idxStr, p] of Object.entries(state.pieces)) {
+  for (const idxStr in state.pieces) {
     const sq = Number(idxStr);
+    const p = state.pieces[sq];
     if (
       sq === square ||
       !areSidesAllied(rules, p.side, allySide) ||
@@ -1972,8 +2960,7 @@ function isSquareDefendedByAlly(
     ) {
       continue;
     }
-    const moves = getPseudoMovesForPiece(state, sq, true, false, true);
-    if (moves.some((m) => m.to === square)) return true;
+    if (canPieceAttackSquare(state, sq, square, true)) return true;
   }
   return false;
 }
@@ -1987,7 +2974,8 @@ function isAdjacentToAlliedKing(
   const r0 = Math.floor(square / cols);
   const c0 = square % cols;
   const rules = getStateRules(state);
-  for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+  for (let i = 0; i < ALL_8_DIRS.length; i++) {
+    const [dr, dc] = ALL_8_DIRS[i];
     const nr = r0 + dr;
     const nc = c0 + dc;
     if (nr < 0 || nr >= rows || nc < 0 || nc >= cols) continue;
@@ -1996,7 +2984,7 @@ function isAdjacentToAlliedKing(
       p &&
       areSidesAllied(rules, p.side, side) &&
       !state.eliminatedSides.includes(p.side) &&
-      isKingPiece(p.pieceId, state.customPieceMap)
+      isRoyalPiece(p.pieceId, state.customPieceMap, rules, p.side)
     ) {
       return true;
     }
@@ -2004,10 +2992,26 @@ function isAdjacentToAlliedKing(
   return false;
 }
 
+function findRoyalSquares(state: GameState, side: PlayerSide, out?: number[]): number[] {
+  const rules = getStateRules(state);
+  const res = out || [];
+  for (const idxStr in state.pieces) {
+    const sq = Number(idxStr);
+    const p = state.pieces[sq];
+    if (p.side === side && isRoyalPiece(p.pieceId, state.customPieceMap, rules, p.side)) {
+      res.push(sq);
+    }
+  }
+  return res;
+}
+
 function findKingSquare(state: GameState, side: PlayerSide): number | null {
-  for (const [idxStr, p] of Object.entries(state.pieces)) {
-    if (p.side === side && isKingPiece(p.pieceId, state.customPieceMap)) {
-      return Number(idxStr);
+  const rules = getStateRules(state);
+  for (const idxStr in state.pieces) {
+    const sq = Number(idxStr);
+    const p = state.pieces[sq];
+    if (p.side === side && isRoyalPiece(p.pieceId, state.customPieceMap, rules, p.side)) {
+      return sq;
     }
   }
   return null;
@@ -2017,14 +3021,31 @@ export function computeInCheckSides(state: GameState): PlayerSide[] {
   const rules = getStateRules(state);
   if (rules.noCheckRestriction) return [];
   const checked: PlayerSide[] = [];
+  const royals: number[] = [];
   for (const side of state.activeSides) {
     if (state.eliminatedSides.includes(side)) continue;
-    const kSq = findKingSquare(state, side);
-    if (kSq !== null && isSquareAttackedByEnemy(state, kSq, side)) {
-      checked.push(side);
+    royals.length = 0;
+    findRoyalSquares(state, side, royals);
+    for (let i = 0; i < royals.length; i++) {
+      if (isSquareAttackedByEnemy(state, royals[i], side)) {
+        checked.push(side);
+        break;
+      }
     }
   }
   return checked;
+}
+
+function isKingSafeAfterSim(sim: GameState, side: PlayerSide, rules: CompiledVariantRules): boolean {
+  if (!rules.royalPiecesOverride?.length) {
+    const kSq = findKingSquare(sim, side);
+    return kSq === null || !isSquareAttackedByEnemy(sim, kSq, side);
+  }
+  const royals = findRoyalSquares(sim, side);
+  for (let i = 0; i < royals.length; i++) {
+    if (isSquareAttackedByEnemy(sim, royals[i], side)) return false;
+  }
+  return true;
 }
 
 function getCheckLegalMovesForSquare(
@@ -2040,7 +3061,7 @@ function getCheckLegalMovesForSquare(
   const rules = getStateRules(state);
   const pseudo = getPseudoMovesForPiece(state, from, false);
   const powers = includePowers ? getSpecialPowerMoves(state, from) : [];
-  const candidates = [...pseudo, ...powers];
+  const candidates = powers.length > 0 ? [...pseudo, ...powers] : pseudo;
 
   const hasKing = findKingSquare(state, currentSide) !== null;
   const enforceKingSafety =
@@ -2056,10 +3077,10 @@ function getCheckLegalMovesForSquare(
   }
 
   const legal: LegalMove[] = [];
-  for (const move of candidates) {
-    const sim = applyMoveRaw(state, move);
-    const kSq = findKingSquare(sim, currentSide);
-    if (kSq === null || !isSquareAttackedByEnemy(sim, kSq, currentSide)) {
+  for (let i = 0; i < candidates.length; i++) {
+    const move = candidates[i];
+    const sim = applyMoveRaw(state, move, true);
+    if (isKingSafeAfterSim(sim, currentSide, rules)) {
       legal.push(move);
     }
   }
@@ -2080,8 +3101,9 @@ export function getLegalMovesForSquare(
   const currentSide = getCurrentTurnSide(state);
   let anyCaptureExists = legal.some((m) => m.captureIndex !== undefined);
   if (!anyCaptureExists) {
-    for (const [idxStr, p] of Object.entries(state.pieces)) {
+    for (const idxStr in state.pieces) {
       const sq = Number(idxStr);
+      const p = state.pieces[sq];
       if (p.side === currentSide && sq !== from) {
         if (
           getCheckLegalMovesForSquare(state, sq, includePowers).some(
@@ -2149,7 +3171,7 @@ export function getLegalDropMovesForSide(
       if (isPawnLike) {
         const r = Math.floor(sq / cols);
         const c = sq % cols;
-        if (isFurthestForwardSquare(state.board, r, c, fdr, fdc)) continue;
+        if (isPawnPromotionSquare(state.board, r, c, fdr, fdc, rules, side, false)) continue;
       }
       const candidate: LegalMove = {
         from: -1,
@@ -2158,9 +3180,8 @@ export function getLegalDropMovesForSide(
         dropPieceId: dropPid,
       };
       if (enforceKingSafety) {
-        const sim = applyMoveRaw(state, candidate);
-        const kSq = findKingSquare(sim, side);
-        if (kSq !== null && isSquareAttackedByEnemy(sim, kSq, side)) {
+        const sim = applyMoveRaw(state, candidate, true);
+        if (!isKingSafeAfterSim(sim, side, rules)) {
           continue;
         }
       }
@@ -2201,6 +3222,52 @@ export function getPremoveCandidateTargets(
   return Array.from(targets);
 }
 
+export function hasAnyLegalMoveForSide(
+  state: GameState,
+  side: PlayerSide,
+  includePowers = true
+): boolean {
+  if (state.winner) return false;
+  if (getCurrentTurnSide(state) !== side) return false;
+  const rules = getStateRules(state);
+  const hasKing = findKingSquare(state, side) !== null;
+  const enforceKingSafety =
+    !rules.noCheckRestriction &&
+    !rules.eliminateAllOverride &&
+    hasKing &&
+    (!state.variant.victoryType ||
+      state.variant.victoryType === 'checkmate_or_king' ||
+      state.variant.victoryType === 'king_of_hill');
+
+  for (const idxStr in state.pieces) {
+    const sq = Number(idxStr);
+    const p = state.pieces[sq];
+    if (p.side !== side) continue;
+    const pseudo = getPseudoMovesForPiece(state, sq, false);
+    if (!enforceKingSafety) {
+      if (pseudo.length > 0) return true;
+      if (includePowers && getSpecialPowerMoves(state, sq).length > 0) return true;
+    } else {
+      for (let i = 0; i < pseudo.length; i++) {
+        const sim = applyMoveRaw(state, pseudo[i], true);
+        if (isKingSafeAfterSim(sim, side, rules)) return true;
+      }
+      if (includePowers) {
+        const powers = getSpecialPowerMoves(state, sq);
+        for (let i = 0; i < powers.length; i++) {
+          const sim = applyMoveRaw(state, powers[i], true);
+          if (isKingSafeAfterSim(sim, side, rules)) return true;
+        }
+      }
+    }
+  }
+
+  if (rules.allowPieceDrops && getCurrentTurnSide(state) === side) {
+    if (getLegalDropMovesForSide(state, side).length > 0) return true;
+  }
+  return false;
+}
+
 export function getAllLegalMovesForSide(
   state: GameState,
   side: PlayerSide,
@@ -2208,7 +3275,8 @@ export function getAllLegalMovesForSide(
 ): LegalMove[] {
   if (state.winner) return [];
   const all: LegalMove[] = [];
-  for (const [idxStr, p] of Object.entries(state.pieces)) {
+  for (const idxStr in state.pieces) {
+    const p = state.pieces[Number(idxStr)];
     if (p.side === side) {
       all.push(...getCheckLegalMovesForSquare(state, Number(idxStr), includePowers));
     }
@@ -2232,13 +3300,16 @@ export function explainBlockedMove(
   if (!piece) return null;
   const rules = getStateRules(state);
   const customDef = state.customPieceMap[piece.pieceId];
-  const allCustomPieces = Object.values(state.customPieceMap || {});
+  const allCustomPieces = getAllCustomPiecesCached(state.customPieceMap);
 
   if (rules.immobilePieces.some((f) => doesPieceMatchFilter(piece.pieceId, f, piece.side))) {
     return 'Règle de la variante : cette pièce est immobile et ne peut pas se déplacer.';
   }
   if (piece.forcedImmobile) {
     return 'Règle de la variante : cette pièce a été immobilisée.';
+  }
+  if (isFrozenByImmobilizer(state, from, piece, rules)) {
+    return 'Règle de la variante : cette pièce est immobilisée par une pièce paralysante adjacente.';
   }
 
   // Check if the piece could move there if variant rules were ignored
@@ -2403,18 +3474,76 @@ export function explainBlockedMove(
   return null;
 }
 
-function applyMoveRaw(prevState: GameState, move: LegalMove): GameState {
-  const state = cloneGameState(prevState);
+function applyMoveRaw(
+  prevState: GameState,
+  move: LegalMove,
+  lightweightForCheck = false
+): GameState {
+  const state: GameState = lightweightForCheck
+    ? cloneLightForCheck(prevState)
+    : {
+        ...prevState,
+        pieces: { ...prevState.pieces },
+        activeSides: [...prevState.activeSides],
+        eliminatedSides: [...prevState.eliminatedSides],
+        winningTeam: prevState.winningTeam ? [...prevState.winningTeam] : null,
+        capturesCount: { ...prevState.capturesCount },
+        checksDelivered: { ...(prevState.checksDelivered || { white: 0, black: 0, red: 0, blue: 0, green: 0, gold: 0 }) },
+        moveHistory: [...prevState.moveHistory],
+        inCheckSides: [...prevState.inCheckSides],
+      };
+
+  const recordCaptured = (capturerSide: PlayerSide, pieceId: string, victimSide: PlayerSide) => {
+    if (lightweightForCheck) return;
+    if (!state.capturedPieces || state.capturedPieces === prevState.capturedPieces) {
+      const prevCp = prevState.capturedPieces;
+      state.capturedPieces = {
+        white: prevCp?.white ? [...prevCp.white] : [],
+        black: prevCp?.black ? [...prevCp.black] : [],
+        red: prevCp?.red ? [...prevCp.red] : [],
+        blue: prevCp?.blue ? [...prevCp.blue] : [],
+        green: prevCp?.green ? [...prevCp.green] : [],
+        gold: prevCp?.gold ? [...prevCp.gold] : [],
+      };
+    }
+    state.capturedPieces[capturerSide].push({ pieceId, victimSide });
+  };
+
+  const pushToReserve = (side: PlayerSide, pieceId: string) => {
+    if (lightweightForCheck) return;
+    const prevRes = prevState.capturedReserve;
+    if (!state.capturedReserve || state.capturedReserve === prevRes) {
+      state.capturedReserve = {
+        white: [...(prevRes?.white || [])],
+        black: [...(prevRes?.black || [])],
+        red: [...(prevRes?.red || [])],
+        blue: [...(prevRes?.blue || [])],
+        green: [...(prevRes?.green || [])],
+        gold: [...(prevRes?.gold || [])],
+      };
+    }
+    state.capturedReserve[side].push(pieceId);
+  };
+
   const rules = getStateRules(state);
   state.lastCaptureSquare = null;
 
   // Handle parachutage / piece drops
   if (move.isDrop && move.dropPieceId) {
     const currentSide = getCurrentTurnSide(state);
-    const reserve = state.capturedReserve?.[currentSide] || [];
-    const idxInRes = reserve.indexOf(move.dropPieceId);
-    if (idxInRes >= 0) {
-      reserve.splice(idxInRes, 1);
+    if (!lightweightForCheck) {
+      const prevRes = prevState.capturedReserve;
+      state.capturedReserve = {
+        white: [...(prevRes?.white || [])],
+        black: [...(prevRes?.black || [])],
+        red: [...(prevRes?.red || [])],
+        blue: [...(prevRes?.blue || [])],
+        green: [...(prevRes?.green || [])],
+        gold: [...(prevRes?.gold || [])],
+      };
+      const reserve = state.capturedReserve[currentSide];
+      const idxInRes = reserve.indexOf(move.dropPieceId);
+      if (idxInRes >= 0) reserve.splice(idxInRes, 1);
     }
     state.enPassantTarget = null;
     state.enPassantVictim = null;
@@ -2433,22 +3562,22 @@ function applyMoveRaw(prevState: GameState, move: LegalMove): GameState {
     };
 
     let finalDropIdx = move.to;
-    if (state.board.special?.includes(move.to)) {
+    if (isBoardSpecial(state.board, move.to)) {
       const eff = resolveDynamicSpecialEffect(rules, state.fullMoveNumber);
-      if (eff === 'teleport' && state.board.special.length > 1) {
-        const others = state.board.special.filter((sq) => sq !== move.to && !state.pieces[sq]);
+      if (eff === 'teleport' && (state.board.special?.length || 0) > 1) {
+        const others = state.board.special!.filter((sq) => sq !== move.to && !state.pieces[sq]);
         if (others.length > 0) finalDropIdx = others[0];
-      } else if (eff === 'promote' && !isKingPiece(dropped.pieceId, state.customPieceMap)) {
+      } else if (eff === 'promote' && !isRoyalPiece(dropped.pieceId, state.customPieceMap, rules, dropped.side)) {
         dropped.pieceId = rules.specialPromoteTarget || 'builtin:Q';
       } else if (eff === 'shield') {
         dropped.shielded = true;
       } else if (eff === 'freeze') {
         dropped.frozenTurns = 2;
-      } else if (eff === 'trap' && !isKingPiece(dropped.pieceId, state.customPieceMap)) {
+      } else if (eff === 'trap' && !isRoyalPiece(dropped.pieceId, state.customPieceMap, rules, dropped.side)) {
         return state;
       }
     }
-    const locRes = applyLandingLocationTriggers(state, dropped, finalDropIdx, move.to);
+    const locRes = applyLandingLocationTriggers(state, dropped, finalDropIdx, move.to, lightweightForCheck);
     if (!locRes.destroyed) {
       state.pieces[locRes.finalIndex] = dropped;
       if (locRes.duplicatePending) {
@@ -2458,43 +3587,51 @@ function applyMoveRaw(prevState: GameState, move: LegalMove): GameState {
     return state;
   }
 
-  const moving = state.pieces[move.from];
-  if (!moving) return state;
+  const origMoving = state.pieces[move.from];
+  if (!origMoving) return state;
 
   // Handle ally swap ("échange de place avec un allié")
   if (move.isSwap) {
-    const partner = state.pieces[move.to];
+    const origPartner = state.pieces[move.to];
     state.enPassantTarget = null;
     state.enPassantVictim = null;
-    if (partner) {
-      moving.hasMoved = true;
-      partner.hasMoved = true;
-      state.pieces[move.to] = moving;
-      state.pieces[move.from] = partner;
+    if (origPartner) {
+      const movingCopy = clonePieceInstance(origMoving);
+      const partnerCopy = clonePieceInstance(origPartner);
+      movingCopy.hasMoved = true;
+      partnerCopy.hasMoved = true;
+      state.pieces[move.to] = movingCopy;
+      state.pieces[move.from] = partnerCopy;
     }
     return state;
   }
 
   // Handle special powers first
   if (move.isPower) {
-    if (moving.powerUsesLeft > 0) moving.powerUsesLeft -= 1;
+    const movingCopy = clonePieceInstance(origMoving);
+    if (movingCopy.powerUsesLeft > 0) movingCopy.powerUsesLeft -= 1;
     if (move.isPower === 'teleport') {
       delete state.pieces[move.from];
-      moving.hasMoved = true;
-      state.pieces[move.to] = moving;
+      movingCopy.hasMoved = true;
+      state.pieces[move.to] = movingCopy;
     } else if (move.isPower === 'invisibility') {
-      moving.invisibleTurns = 2;
+      movingCopy.invisibleTurns = 2;
+      state.pieces[move.from] = movingCopy;
     } else if (move.isPower === 'shield') {
-      moving.shielded = true;
+      movingCopy.shielded = true;
+      state.pieces[move.from] = movingCopy;
     } else if (move.isPower === 'transform') {
-      moving.pieceId = move.promotionPieceId || 'builtin:Q';
+      movingCopy.pieceId = move.promotionPieceId || 'builtin:Q';
+      state.pieces[move.from] = movingCopy;
     } else if (move.isPower === 'duplicate') {
+      state.pieces[move.from] = movingCopy;
       state.pieces[move.to] = {
-        ...moving,
+        ...movingCopy,
         uid: `dup_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         powerUsesLeft: 0,
       };
     } else if (move.isPower === 'manipulate' && move.powerTarget !== undefined) {
+      state.pieces[move.from] = movingCopy;
       const targetPiece = state.pieces[move.to];
       if (targetPiece) {
         delete state.pieces[move.to];
@@ -2507,18 +3644,21 @@ function applyMoveRaw(prevState: GameState, move: LegalMove): GameState {
   // Handle Shield absorption on capture (never treat own castling rook as capture)
   const victimIdx = move.captureIndex ?? move.to;
   const victim = state.pieces[victimIdx];
-  const victimIsAllied = victim ? areSidesAllied(rules, moving.side, victim.side) : false;
+  const victimIsAllied = victim ? areSidesAllied(rules, origMoving.side, victim.side) : false;
   const isCaptureTarget = Boolean(
     !move.isCastle &&
       victim &&
       (!victimIsAllied ||
-        (victim.side === moving.side ? rules.allowFriendlyCapture : rules.allowTeammateCapture))
+        (victim.side === origMoving.side ? rules.allowFriendlyCapture : rules.allowTeammateCapture))
   );
   if (victim && isCaptureTarget && victim.shielded) {
-    // Shield absorbs the attack!
-    victim.shielded = false;
+    const victimCopy = clonePieceInstance(victim);
+    victimCopy.shielded = false;
+    state.pieces[victimIdx] = victimCopy;
     return state;
   }
+
+  const moving = clonePieceInstance(origMoving);
 
   // En passant reset
   const prevEpVictim = state.enPassantVictim;
@@ -2547,17 +3687,6 @@ function applyMoveRaw(prevState: GameState, move: LegalMove): GameState {
     }
   }
 
-  if (!state.capturedPieces) {
-    state.capturedPieces = {
-      white: [],
-      black: [],
-      red: [],
-      blue: [],
-      green: [],
-      gold: [],
-    };
-  }
-
   let capturedSuccessful = false;
   let capturedPieceIdForReserve: string | null = null;
   let capturedSquareActual: number | null = null;
@@ -2565,22 +3694,16 @@ function applyMoveRaw(prevState: GameState, move: LegalMove): GameState {
     const epVictimPiece = state.pieces[prevEpVictim];
     capturedPieceIdForReserve = epVictimPiece.pieceId;
     capturedSquareActual = prevEpVictim;
-    state.capturedPieces[moving.side].push({
-      pieceId: epVictimPiece.pieceId,
-      victimSide: epVictimPiece.side,
-    });
+    recordCaptured(moving.side, epVictimPiece.pieceId, epVictimPiece.side);
     delete state.pieces[prevEpVictim];
-    state.capturesCount[moving.side] += 1;
+    if (!lightweightForCheck) state.capturesCount[moving.side] += 1;
     capturedSuccessful = true;
   } else if (victim && isCaptureTarget) {
     capturedPieceIdForReserve = victim.pieceId;
     capturedSquareActual = victimIdx;
-    state.capturedPieces[moving.side].push({
-      pieceId: victim.pieceId,
-      victimSide: victim.side,
-    });
+    recordCaptured(moving.side, victim.pieceId, victim.side);
     delete state.pieces[victimIdx];
-    state.capturesCount[moving.side] += 1;
+    if (!lightweightForCheck) state.capturesCount[moving.side] += 1;
     capturedSuccessful = true;
   }
 
@@ -2592,7 +3715,7 @@ function applyMoveRaw(prevState: GameState, move: LegalMove): GameState {
   const shouldConvertVictim =
     capturedSuccessful &&
     capturedPieceIdForReserve &&
-    !isKingPiece(capturedPieceIdForReserve, state.customPieceMap) &&
+    !isRoyalPiece(capturedPieceIdForReserve, state.customPieceMap, rules) &&
     (rules.convertOnCapturePieces || []).some((f) =>
       doesPieceMatchFilter(moving.pieceId, f, moving.side)
     );
@@ -2600,6 +3723,7 @@ function applyMoveRaw(prevState: GameState, move: LegalMove): GameState {
   // Rifle capture: attacker eliminates target from afar and remains on move.from
   if (move.isRifleCapture && capturedSuccessful) {
     moving.hasMoved = true;
+    state.pieces[move.from] = moving;
     if (shouldConvertVictim && capturedPieceIdForReserve && capturedSquareActual !== null) {
       const def = state.customPieceMap[capturedPieceIdForReserve];
       state.pieces[capturedSquareActual] = {
@@ -2620,12 +3744,25 @@ function applyMoveRaw(prevState: GameState, move: LegalMove): GameState {
   delete state.pieces[move.from];
   moving.hasMoved = true;
 
-  if (capturedSuccessful && (rules.kamikazeOnCapture || rules.atomicCapture)) {
-    if (rules.atomicCapture) {
+  const movingCustomDef = state.customPieceMap[moving.pieceId];
+  const movingParsed = movingCustomDef ? parsePieceTextConfig(movingCustomDef) : null;
+  const pieceIsAtomic =
+    rules.atomicCapture ||
+    Boolean(movingParsed?.atomic) ||
+    Boolean(rules.atomicCapturePieces?.some((f) => doesPieceMatchFilter(moving.pieceId, f, moving.side)));
+  const pieceIsKamikaze =
+    pieceIsAtomic ||
+    rules.kamikazeOnCapture ||
+    Boolean(movingParsed?.kamikaze) ||
+    Boolean(rules.kamikazeOnCapturePieces?.some((f) => doesPieceMatchFilter(moving.pieceId, f, moving.side)));
+
+  if (capturedSuccessful && pieceIsKamikaze) {
+    if (pieceIsAtomic) {
       const { rows, cols } = state.board;
       const vr = Math.floor(victimIdx / cols);
       const vc = victimIdx % cols;
-      for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      for (let i = 0; i < ALL_8_DIRS.length; i++) {
+        const [dr, dc] = ALL_8_DIRS[i];
         const nr = vr + dr;
         const nc = vc + dc;
         if (nr >= 0 && nr < rows && nc >= 0 && nc < cols) {
@@ -2633,10 +3770,7 @@ function applyMoveRaw(prevState: GameState, move: LegalMove): GameState {
           const adjP = state.pieces[adjSq];
           if (adjP && adjP.pieceId !== 'builtin:P') {
             if (adjP.side !== moving.side) {
-              state.capturedPieces[moving.side].push({
-                pieceId: adjP.pieceId,
-                victimSide: adjP.side,
-              });
+              recordCaptured(moving.side, adjP.pieceId, adjP.side);
             }
             delete state.pieces[adjSq];
           }
@@ -2663,9 +3797,9 @@ function applyMoveRaw(prevState: GameState, move: LegalMove): GameState {
     capturedSuccessful &&
     rules.allowPieceDrops &&
     capturedPieceIdForReserve &&
-    !isKingPiece(capturedPieceIdForReserve, state.customPieceMap)
+    !isRoyalPiece(capturedPieceIdForReserve, state.customPieceMap, rules)
   ) {
-    state.capturedReserve[moving.side].push(capturedPieceIdForReserve);
+    pushToReserve(moving.side, capturedPieceIdForReserve);
   }
 
   if (move.promotionPieceId) {
@@ -2673,7 +3807,7 @@ function applyMoveRaw(prevState: GameState, move: LegalMove): GameState {
   } else if (
     capturedSuccessful &&
     rules.promoteOnCapturePieces.some((f) => doesPieceMatchFilter(moving.pieceId, f, moving.side)) &&
-    !isKingPiece(moving.pieceId, state.customPieceMap)
+    !isRoyalPiece(moving.pieceId, state.customPieceMap, rules, moving.side)
   ) {
     moving.pieceId = rules.promoteOnCaptureTarget || 'builtin:Q';
   } else if (capturedSuccessful && (rules.pieceEvolutionOnCaptures || []).length > 0) {
@@ -2683,7 +3817,7 @@ function applyMoveRaw(prevState: GameState, move: LegalMove): GameState {
         (moving.capturesMade || 0) >= e.threshold &&
         doesPieceMatchFilter(moving.pieceId, e.filter, moving.side)
     );
-    if (evo?.becomePieceId && !isKingPiece(moving.pieceId, state.customPieceMap)) {
+    if (evo?.becomePieceId && !isRoyalPiece(moving.pieceId, state.customPieceMap, rules, moving.side)) {
       moving.pieceId = evo.becomePieceId;
     }
   }
@@ -2718,20 +3852,20 @@ function applyMoveRaw(prevState: GameState, move: LegalMove): GameState {
   let finalIndex = move.to;
 
   // Special square effects when landing (supports dropdown, descriptive text, or periodic rotation)!
-  if (state.board.special?.includes(move.to)) {
+  if (isBoardSpecial(state.board, move.to)) {
     const eff = resolveDynamicSpecialEffect(rules, state.fullMoveNumber);
-    if (eff === 'teleport' && state.board.special.length > 1) {
-      const others = state.board.special.filter((sq) => sq !== move.to && !state.pieces[sq]);
+    if (eff === 'teleport' && (state.board.special?.length || 0) > 1) {
+      const others = state.board.special!.filter((sq) => sq !== move.to && !state.pieces[sq]);
       if (others.length > 0) {
         finalIndex = others[0];
       }
-    } else if (eff === 'promote' && !isKingPiece(moving.pieceId, state.customPieceMap)) {
+    } else if (eff === 'promote' && !isRoyalPiece(moving.pieceId, state.customPieceMap, rules, moving.side)) {
       moving.pieceId = rules.specialPromoteTarget || 'builtin:Q';
     } else if (eff === 'shield') {
       moving.shielded = true;
     } else if (eff === 'freeze') {
       moving.frozenTurns = 2;
-    } else if (eff === 'trap' && !isKingPiece(moving.pieceId, state.customPieceMap)) {
+    } else if (eff === 'trap' && !isRoyalPiece(moving.pieceId, state.customPieceMap, rules, moving.side)) {
       // Piece is destroyed by trap
       return state;
     }
@@ -2741,7 +3875,8 @@ function applyMoveRaw(prevState: GameState, move: LegalMove): GameState {
     state,
     moving,
     finalIndex,
-    move.from * 17 + move.to * 31
+    move.from * 17 + move.to * 31,
+    lightweightForCheck
   );
   if (locRes.destroyed) {
     return state;
@@ -2762,7 +3897,8 @@ function spawnAdjacentLocationDuplicate(
   const { rows, cols } = state.board;
   const r0 = Math.floor(centerSq / cols);
   const c0 = centerSq % cols;
-  for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+  for (let i = 0; i < ALL_8_DIRS.length; i++) {
+    const [dr, dc] = ALL_8_DIRS[i];
     const nr = r0 + dr;
     const nc = c0 + dc;
     if (nr >= 0 && nr < rows && nc >= 0 && nc < cols) {
@@ -2784,7 +3920,8 @@ function applyLandingLocationTriggers(
   state: GameState,
   moving: BoardPieceInstance,
   arrivalIndex: number,
-  moveSeed: number
+  moveSeed: number,
+  lightweightForCheck = false
 ): { finalIndex: number; destroyed: boolean; duplicatePending: boolean } {
   const rules = getStateRules(state);
   const triggers = rules.locationTriggers || [];
@@ -2804,7 +3941,7 @@ function applyLandingLocationTriggers(
 
     switch (trig.outcome.kind) {
       case 'promote':
-        if (!isKingPiece(moving.pieceId, state.customPieceMap)) {
+        if (!isRoyalPiece(moving.pieceId, state.customPieceMap, rules, moving.side)) {
           moving.pieceId = trig.outcome.targetPieceId;
         }
         break;
@@ -2826,7 +3963,7 @@ function applyLandingLocationTriggers(
         break;
       }
       case 'convert_side':
-        if (!isKingPiece(moving.pieceId, state.customPieceMap)) {
+        if (!isRoyalPiece(moving.pieceId, state.customPieceMap, rules, moving.side)) {
           const enemySide = state.activeSides.find(
             (s) => !state.eliminatedSides.includes(s) && !areSidesAllied(rules, moving.side, s)
           );
@@ -2868,7 +4005,7 @@ function applyLandingLocationTriggers(
         break;
       }
       case 'destroy':
-        if (!isKingPiece(moving.pieceId, state.customPieceMap) || trig.pieceFilter !== 'all') {
+        if (!isRoyalPiece(moving.pieceId, state.customPieceMap, rules, moving.side) || trig.pieceFilter !== 'all') {
           return { finalIndex, destroyed: true, duplicatePending: false };
         }
         break;
@@ -2876,7 +4013,8 @@ function applyLandingLocationTriggers(
         const { rows, cols } = state.board;
         const vr = Math.floor(finalIndex / cols);
         const vc = finalIndex % cols;
-        for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+        for (let i = 0; i < ALL_8_DIRS.length; i++) {
+          const [dr, dc] = ALL_8_DIRS[i];
           const nr = vr + dr;
           const nc = vc + dc;
           if (nr >= 0 && nr < rows && nc >= 0 && nc < cols) {
@@ -2884,11 +4022,11 @@ function applyLandingLocationTriggers(
             const adjP = state.pieces[adjSq];
             if (
               adjP &&
-              (!isKingPiece(adjP.pieceId, state.customPieceMap) ||
+              (!isRoyalPiece(adjP.pieceId, state.customPieceMap, rules, adjP.side) ||
                 rules.noCheckRestriction ||
                 rules.eliminateAllOverride)
             ) {
-              if (adjP.side !== moving.side) {
+              if (!lightweightForCheck && adjP.side !== moving.side) {
                 state.capturedPieces[moving.side].push({
                   pieceId: adjP.pieceId,
                   victimSide: adjP.side,
@@ -2898,7 +4036,7 @@ function applyLandingLocationTriggers(
             }
           }
         }
-        if (!isKingPiece(moving.pieceId, state.customPieceMap) || trig.pieceFilter !== 'all') {
+        if (!isRoyalPiece(moving.pieceId, state.customPieceMap, rules, moving.side) || trig.pieceFilter !== 'all') {
           return { finalIndex, destroyed: true, duplicatePending: false };
         }
         break;
@@ -2921,14 +4059,14 @@ export function applyMove(prevState: GameState, move: LegalMove): GameState {
     : Boolean(move.captureIndex !== undefined && prevState.pieces[move.captureIndex]) ||
       movingBefore?.pieceId === 'builtin:P';
 
-  const state = applyMoveRaw(prevState, move);
+  const state = applyMoveRaw(prevState, move, false);
   const rules = getStateRules(state);
   state.halfMoveClock = isCaptureOrPawn ? 0 : prevState.halfMoveClock + 1;
 
   // Special square double_action
   if (
     !move.isPower &&
-    state.board.special?.includes(move.to) &&
+    isBoardSpecial(state.board, move.to) &&
     resolveDynamicSpecialEffect(rules, state.fullMoveNumber) === 'double_action' &&
     !state.bonusActionGrantedThisTurn
   ) {
@@ -3011,9 +4149,13 @@ export function applyMove(prevState: GameState, move: LegalMove): GameState {
 
   // Reverse win (Antichess / Qui-perd-gagne)
   if (rules.reverseWin) {
+    const aliveCounts: Partial<Record<PlayerSide, number>> = {};
+    for (const idxStr in state.pieces) {
+      const p = state.pieces[Number(idxStr)];
+      aliveCounts[p.side] = (aliveCounts[p.side] || 0) + 1;
+    }
     for (const s of state.activeSides) {
-      const sidePieces = Object.values(state.pieces).filter((p) => p.side === s);
-      if (sidePieces.length === 0) {
+      if ((aliveCounts[s] || 0) === 0) {
         setWinnerForSide(
           s,
           `${SIDE_LABELS[s]} n’ont plus aucune pièce et remportent la partie (Qui-perd-gagne) !`,
@@ -3024,38 +4166,90 @@ export function applyMove(prevState: GameState, move: LegalMove): GameState {
     }
   }
 
-  // Check if any side lost all pieces or lost their king
+  // Check if any side lost all pieces, lost royal pieces, bare king, pawn extinction, or custom type extinction
+  const loseTypeFilters = rules.loseAllTypeLoses || [];
+  const needPrevScan =
+    loseTypeFilters.length > 0 ||
+    rules.bareKingLoses ||
+    rules.loseAllPawnsLoses ||
+    (!rules.reverseWin && !rules.eliminateAllOverride && state.variant.victoryType !== 'eliminate_all');
+
+  const nowStats: Partial<
+    Record<PlayerSide, { count: number; hasRoyal: boolean; hasPawns: boolean; typeMask: number }>
+  > = {};
+  const prevStats: Partial<
+    Record<PlayerSide, { count: number; hasRoyal: boolean; hasPawns: boolean; typeMask: number }>
+  > = {};
+
+  for (const idxStr in state.pieces) {
+    const p = state.pieces[Number(idxStr)];
+    let st = nowStats[p.side];
+    if (!st) {
+      st = { count: 0, hasRoyal: false, hasPawns: false, typeMask: 0 };
+      nowStats[p.side] = st;
+    }
+    st.count += 1;
+    if (!st.hasRoyal && isRoyalPiece(p.pieceId, state.customPieceMap, rules, p.side)) {
+      st.hasRoyal = true;
+    }
+    if (rules.loseAllPawnsLoses && !st.hasPawns && isPawnLikeForOrientation(p.pieceId, state.customPieceMap)) {
+      st.hasPawns = true;
+    }
+    for (let ti = 0; ti < loseTypeFilters.length; ti++) {
+      const bit = 1 << ti;
+      if ((st.typeMask & bit) === 0 && doesPieceMatchFilter(p.pieceId, loseTypeFilters[ti], p.side)) {
+        st.typeMask |= bit;
+      }
+    }
+  }
+
+  if (needPrevScan) {
+    for (const idxStr in prevState.pieces) {
+      const p = prevState.pieces[Number(idxStr)];
+      let st = prevStats[p.side];
+      if (!st) {
+        st = { count: 0, hasRoyal: false, hasPawns: false, typeMask: 0 };
+        prevStats[p.side] = st;
+      }
+      st.count += 1;
+      if (!st.hasRoyal && isRoyalPiece(p.pieceId, state.customPieceMap, rules, p.side)) {
+        st.hasRoyal = true;
+      }
+      if (rules.loseAllPawnsLoses && !st.hasPawns && isPawnLikeForOrientation(p.pieceId, state.customPieceMap)) {
+        st.hasPawns = true;
+      }
+      for (let ti = 0; ti < loseTypeFilters.length; ti++) {
+        const bit = 1 << ti;
+        if ((st.typeMask & bit) === 0 && doesPieceMatchFilter(p.pieceId, loseTypeFilters[ti], p.side)) {
+          st.typeMask |= bit;
+        }
+      }
+    }
+  }
+
   const newlyEliminated: PlayerSide[] = [];
   for (const s of state.activeSides) {
     if (state.eliminatedSides.includes(s)) continue;
-    const sidePieces = Object.values(state.pieces).filter((p) => p.side === s);
-    const hasKing = sidePieces.some((p) => isKingPiece(p.pieceId, state.customPieceMap));
-    const prevSidePieces = Object.values(prevState.pieces).filter((p) => p.side === s);
-    const startedWithKing = prevSidePieces.some((p) =>
-      isKingPiece(p.pieceId, state.customPieceMap)
-    );
-    const isBareKingLoss =
-      rules.bareKingLoses &&
-      hasKing &&
-      sidePieces.length === 1 &&
-      prevSidePieces.length > 1;
-    const hadPawnsBefore = prevSidePieces.some((p) =>
-      isPawnLikeForOrientation(p.pieceId, state.customPieceMap)
-    );
-    const hasPawnsNow = sidePieces.some((p) =>
-      isPawnLikeForOrientation(p.pieceId, state.customPieceMap)
-    );
-    const isPawnExtinctionLoss = rules.loseAllPawnsLoses && hadPawnsBefore && !hasPawnsNow;
+    const ns = nowStats[s] || { count: 0, hasRoyal: false, hasPawns: false, typeMask: 0 };
+    const ps = prevStats[s] || { count: 0, hasRoyal: false, hasPawns: false, typeMask: 0 };
+    const isBareKingLoss = rules.bareKingLoses && ns.hasRoyal && ns.count === 1 && ps.count > 1;
+    const isPawnExtinctionLoss = rules.loseAllPawnsLoses && ps.hasPawns && !ns.hasPawns;
+    let isTypeExtinctionLoss = false;
+    if (loseTypeFilters.length > 0) {
+      const lostBits = ps.typeMask & ~ns.typeMask;
+      if (lostBits !== 0) isTypeExtinctionLoss = true;
+    }
 
     if (
-      sidePieces.length === 0 ||
-      (startedWithKing &&
-        !hasKing &&
+      ns.count === 0 ||
+      (ps.hasRoyal &&
+        !ns.hasRoyal &&
         !rules.reverseWin &&
         !rules.eliminateAllOverride &&
         state.variant.victoryType !== 'eliminate_all') ||
       isBareKingLoss ||
-      isPawnExtinctionLoss
+      isPawnExtinctionLoss ||
+      isTypeExtinctionLoss
     ) {
       newlyEliminated.push(s);
     }
@@ -3112,7 +4306,7 @@ export function applyMove(prevState: GameState, move: LegalMove): GameState {
     }
     for (const sq of hillSquares) {
       const p = state.pieces[sq];
-      if (p && isKingPiece(p.pieceId, state.customPieceMap)) {
+      if (p && isRoyalPiece(p.pieceId, state.customPieceMap, rules, p.side)) {
         setWinnerForSide(
           p.side,
           `${SIDE_LABELS[p.side]} atteignent la case royale !`,
@@ -3140,10 +4334,11 @@ export function applyMove(prevState: GameState, move: LegalMove): GameState {
 
   // Reach opposite rank victory from parsed rules
   if (rules.reachOppositeRankPieces.length > 0) {
-    const { rows, cols } = state.board;
-    for (const [idxStr, p] of Object.entries(state.pieces)) {
-      if (!rules.reachOppositeRankPieces.some((f) => doesPieceMatchFilter(p.pieceId, f, p.side))) continue;
+    const { cols } = state.board;
+    for (const idxStr in state.pieces) {
       const idx = Number(idxStr);
+      const p = state.pieces[idx];
+      if (!rules.reachOppositeRankPieces.some((f) => doesPieceMatchFilter(p.pieceId, f, p.side))) continue;
       const r = Math.floor(idx / cols);
       const c = idx % cols;
       const [fdr, fdc] = getForwardDirection(state, p.side);
@@ -3230,13 +4425,35 @@ export function applyMove(prevState: GameState, move: LegalMove): GameState {
     }
   }
 
+  // Capture points victory ("Premier à 15 points gagne")
+  if ((rules.pointsTarget || 0) > 0) {
+    const currentTeam = getTeamSides(rules, currentSide).filter((m) => state.activeSides.includes(m));
+    const teamPoints =
+      currentTeam.length > 1
+        ? currentTeam.reduce((sum, m) => sum + getCapturePointsForSide(state, m), 0)
+        : getCapturePointsForSide(state, currentSide);
+    if (teamPoints >= rules.pointsTarget) {
+      setWinnerForSide(
+        currentSide,
+        `${SIDE_LABELS[currentSide]} atteignent ${teamPoints} points de capture (objectif ${rules.pointsTarget}) !`,
+        `atteint ${teamPoints} points de capture !`
+      );
+      return state;
+    }
+  }
+
   // Decrement actionsRemaining or advance turn
   state.actionsRemaining -= 1;
   if (state.actionsRemaining <= 0) {
-    for (const p of Object.values(state.pieces)) {
-      if (p.side === currentSide) {
-        if (p.invisibleTurns > 0) p.invisibleTurns -= 1;
-        if (p.frozenTurns > 0) p.frozenTurns -= 1;
+    for (const idxStr in state.pieces) {
+      const sq = Number(idxStr);
+      const p = state.pieces[sq];
+      if (p.side === currentSide && (p.invisibleTurns > 0 || p.frozenTurns > 0)) {
+        state.pieces[sq] = {
+          ...p,
+          invisibleTurns: p.invisibleTurns > 0 ? p.invisibleTurns - 1 : 0,
+          frozenTurns: p.frozenTurns > 0 ? p.frozenTurns - 1 : 0,
+        };
       }
     }
 
@@ -3248,6 +4465,25 @@ export function applyMove(prevState: GameState, move: LegalMove): GameState {
     }
     if (nextIdx <= state.turnIndex) {
       state.fullMoveNumber += 1;
+      if ((rules.maxTurnsLimit || 0) > 0 && state.fullMoveNumber > rules.maxTurnsLimit) {
+        if (
+          rules.surviveWinnerSide &&
+          state.activeSides.includes(rules.surviveWinnerSide) &&
+          !state.eliminatedSides.includes(rules.surviveWinnerSide)
+        ) {
+          setWinnerForSide(
+            rules.surviveWinnerSide,
+            `${SIDE_LABELS[rules.surviveWinnerSide]} ont survécu ${rules.maxTurnsLimit} tours et remportent la partie !`,
+            `remporte la partie en survivant ${rules.maxTurnsLimit} tours !`
+          );
+        } else {
+          state.winner = 'draw';
+          state.winningTeam = null;
+          state.endReason = `Limite de ${rules.maxTurnsLimit} tours atteinte (match nul).`;
+          state.inCheckSides = [];
+        }
+        return state;
+      }
     }
     state.turnIndex = nextIdx;
     state.actionsRemaining = rules.progressiveActions
@@ -3279,7 +4515,7 @@ export function applyMove(prevState: GameState, move: LegalMove): GameState {
     }
   }
 
-  // Check checkmate / stalemate for next active player (team-aware)
+  // Check checkmate / stalemate for next active player (team-aware, zero-allocation early exit)
   const advanceToNextAliveSide = () => {
     let nxt = (state.turnIndex + 1) % state.activeSides.length;
     let g = 0;
@@ -3291,8 +4527,8 @@ export function applyMove(prevState: GameState, move: LegalMove): GameState {
   };
 
   const nextSide = getCurrentTurnSide(state);
-  const nextMoves = getAllLegalMovesForSide(state, nextSide, true);
-  if (nextMoves.length === 0) {
+  const nextHasMove = hasAnyLegalMoveForSide(state, nextSide, true);
+  if (!nextHasMove) {
     if (rules.reverseWin) {
       setWinnerForSide(
         nextSide,
@@ -3345,7 +4581,7 @@ export function applyMove(prevState: GameState, move: LegalMove): GameState {
         const allyIdx = state.activeSides.indexOf(ally);
         if (allyIdx < 0) return false;
         const probeState = { ...state, turnIndex: allyIdx };
-        return getAllLegalMovesForSide(probeState, ally, true).length > 0;
+        return hasAnyLegalMoveForSide(probeState, ally, true);
       });
       if (allyWithMoves) {
         advanceToNextAliveSide();
