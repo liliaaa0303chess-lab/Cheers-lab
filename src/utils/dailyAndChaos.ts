@@ -176,6 +176,13 @@ export interface DailyQuestsDayState {
   stats: DailyQuestStats;
 }
 
+export interface WeeklyQuestWeekState {
+  weekKey: string;
+  revealed: boolean;
+  quest: DailyQuestInstance;
+  stats: DailyQuestStats;
+}
+
 export const DAILY_QUEST_COUNT = 5;
 export const DAILY_QUEST_TIER_WEIGHTS = {
   simple: 0.93,
@@ -198,8 +205,10 @@ export interface EngagementState {
   quests: Partial<Record<DiscoveryQuestId, boolean>>;
   hideQuestsCard: boolean;
   dailyQuests?: DailyQuestsDayState;
+  weeklyQuest?: WeeklyQuestWeekState;
   hideDailyQuestsCard?: boolean;
   recentDailyQuestIds?: string[];
+  recentWeeklyQuestIds?: string[];
   pendingUltraBoxes?: number;
   ultraBoxesOpened?: number;
   ultra100kBoxAwarded?: boolean;
@@ -241,6 +250,27 @@ export function getYesterdayDateKey(dateKey: string): string {
   const dt = new Date(y, m - 1, d);
   dt.setDate(dt.getDate() - 1);
   return getLocalDateKey(dt);
+}
+
+/** Retourne la clé YYYY-MM-DD du lundi de la semaine en cours (réinitialisation hebdomadaire chaque lundi). */
+export function getLocalWeekMondayKey(dateOrKey: Date | string = new Date()): string {
+  let dt: Date;
+  if (typeof dateOrKey === 'string') {
+    const [y, m, d] = dateOrKey.split('-').map((n) => Number(n));
+    dt = y && m && d ? new Date(y, m - 1, d) : new Date();
+  } else {
+    dt = new Date(dateOrKey.getFullYear(), dateOrKey.getMonth(), dateOrKey.getDate());
+  }
+  const daysSinceMonday = (dt.getDay() + 6) % 7;
+  dt.setDate(dt.getDate() - daysSinceMonday);
+  return getLocalDateKey(dt);
+}
+
+export function getDaysUntilMondayReset(dateKey: string = getLocalDateKey()): number {
+  const [y, m, d] = dateKey.split('-').map((n) => Number(n));
+  const dt = y && m && d ? new Date(y, m - 1, d) : new Date();
+  const daysSinceMonday = (dt.getDay() + 6) % 7;
+  return 7 - daysSinceMonday;
 }
 
 export function hashDateKey(dateKey: string): number {
@@ -607,6 +637,324 @@ export const DAILY_QUEST_TEMPLATES: DailyQuestTemplate[] = [
   },
 ];
 
+export const WEEKLY_QUEST_TEMPLATES: DailyQuestTemplate[] = [
+  // Commun — Semaine accessible mais nettement plus longue (1 éclat · 93%)
+  {
+    id: 'wq_s_play_10',
+    tier: 'simple',
+    title: 'Jouer 10 parties cette semaine',
+    hint: 'Cumulez 10 parties avant lundi prochain, quel que soit le mode.',
+    metric: 'gamesPlayed',
+    target: 10,
+    rewardGold: 1,
+    actionLabel: 'Jouer',
+    targetAction: 'play',
+  },
+  {
+    id: 'wq_s_wins_6',
+    tier: 'simple',
+    title: 'Remporter 6 victoires dans la semaine',
+    hint: 'Gagnez 6 parties entre lundi et dimanche.',
+    metric: 'wins',
+    target: 6,
+    rewardGold: 1,
+    actionLabel: 'Jouer',
+    targetAction: 'play',
+  },
+  {
+    id: 'wq_s_captures_35',
+    tier: 'simple',
+    title: 'Capturer 35 pièces adverses',
+    hint: 'Prenez 35 pièces au fil de vos parties de la semaine.',
+    metric: 'captures',
+    target: 35,
+    rewardGold: 1,
+    actionLabel: 'Jouer',
+    targetAction: 'play',
+  },
+  {
+    id: 'wq_s_checks_20',
+    tier: 'simple',
+    title: 'Donner 20 échecs au roi',
+    hint: 'Mettez le roi adverse sous pression 20 fois cette semaine.',
+    metric: 'checks',
+    target: 20,
+    rewardGold: 1,
+    actionLabel: 'Jouer',
+    targetAction: 'play',
+  },
+  {
+    id: 'wq_s_ranked_6',
+    tier: 'simple',
+    title: 'Disputer 6 parties classées ÉOL',
+    hint: 'Complétez 6 rencontres avec classement ÉOL actif.',
+    metric: 'rankedGames',
+    target: 6,
+    rewardGold: 1,
+    actionLabel: 'Classé',
+    targetAction: 'play',
+  },
+  {
+    id: 'wq_s_community_5',
+    tier: 'simple',
+    title: 'Jouer 5 parties sur la communauté',
+    hint: 'Testez 5 fois des variantes créées par d’autres joueurs.',
+    metric: 'communityGames',
+    target: 5,
+    rewardGold: 1,
+    actionLabel: 'Découvrir',
+    targetAction: 'discover',
+  },
+  {
+    id: 'wq_s_variants_3',
+    tier: 'simple',
+    title: 'Créer 3 nouvelles variantes perso',
+    hint: 'Enregistrez trois créations originales dans votre atelier.',
+    metric: 'variantsCreated',
+    target: 3,
+    rewardGold: 1,
+    actionLabel: 'Créer',
+    targetAction: 'create',
+  },
+  {
+    id: 'wq_s_distinct_5',
+    tier: 'simple',
+    title: 'Explorer 5 variantes différentes',
+    hint: 'Jouez sur au moins 5 variantes distinctes cette semaine.',
+    metric: 'distinctVariantsCount',
+    target: 5,
+    rewardGold: 1,
+    actionLabel: 'Découvrir',
+    targetAction: 'discover',
+  },
+  {
+    id: 'wq_s_daily_3',
+    tier: 'simple',
+    title: 'Réussir 3 Défis du jour',
+    hint: 'Validez trois Défis du jour différents sur la semaine.',
+    metric: 'dailyChallengeWins',
+    target: 3,
+    rewardGold: 1,
+    actionLabel: 'Défi',
+    targetAction: 'daily',
+  },
+  {
+    id: 'wq_s_chaos_4',
+    tier: 'simple',
+    title: 'Gagner 4 manches du Tour du Chaos',
+    hint: 'Avancez sur 4 manches gagnantes du Tour du Chaos.',
+    metric: 'chaosStagesWon',
+    target: 4,
+    rewardGold: 1,
+    actionLabel: 'Chaos',
+    targetAction: 'chaos',
+  },
+
+  // Super — Semaine difficile et soutenue (18 éclats · 5%)
+  {
+    id: 'wq_m_wins_18',
+    tier: 'medium',
+    title: 'Signer 18 victoires cette semaine',
+    hint: 'Maintenez un rythme gagnant avec 18 succès avant lundi.',
+    metric: 'wins',
+    target: 18,
+    rewardGold: 18,
+    actionLabel: 'Jouer',
+    targetAction: 'play',
+  },
+  {
+    id: 'wq_m_captures_90',
+    tier: 'medium',
+    title: 'Grande offensive : 90 captures',
+    hint: 'Accumulez 90 prises adverses tout au long de la semaine.',
+    metric: 'captures',
+    target: 90,
+    rewardGold: 18,
+    actionLabel: 'Jouer',
+    targetAction: 'play',
+  },
+  {
+    id: 'wq_m_ranked_wins_14',
+    tier: 'medium',
+    title: '14 victoires classées ÉOL',
+    hint: 'Grimpez au classement grâce à 14 succès ÉOL hebdomadaires.',
+    metric: 'rankedWins',
+    target: 14,
+    rewardGold: 18,
+    actionLabel: 'Classé',
+    targetAction: 'play',
+  },
+  {
+    id: 'wq_m_ai10_noundo_6',
+    tier: 'medium',
+    title: '6× Bot Niv. 10+ sans annuler',
+    hint: 'Battez six fois une IA Maître (10+) avec zéro retour arrière.',
+    metric: 'aiWinsLevel10NoUndo',
+    target: 6,
+    rewardGold: 18,
+    actionLabel: 'Défier IA',
+    targetAction: 'play',
+  },
+  {
+    id: 'wq_m_fast_wins_8',
+    tier: 'medium',
+    title: '8 victoires éclair (< 25 coups)',
+    hint: 'Pliez 8 parties gagnantes en 25 coups ou moins cette semaine.',
+    metric: 'fastWins25',
+    target: 8,
+    rewardGold: 18,
+    actionLabel: 'Jouer',
+    targetAction: 'play',
+  },
+  {
+    id: 'wq_m_chaos_full_3',
+    tier: 'medium',
+    title: 'Boucler 3 Tours du Chaos (3/3)',
+    hint: 'Vainquez trois Boss finaux du Tour du Chaos dans la semaine.',
+    metric: 'chaosFullRuns',
+    target: 3,
+    rewardGold: 18,
+    actionLabel: 'Chaos',
+    targetAction: 'chaos',
+  },
+  {
+    id: 'wq_m_daily_5',
+    tier: 'medium',
+    title: 'Assiduité : 5 Défis du jour',
+    hint: 'Remportez cinq Défis du jour sur les sept jours de la semaine.',
+    metric: 'dailyChallengeWins',
+    target: 5,
+    rewardGold: 18,
+    actionLabel: 'Défi',
+    targetAction: 'daily',
+  },
+
+  // Impressionnant — Campagne extrême sur la semaine (62 éclats · 1,5%)
+  {
+    id: 'wq_e_wins_30',
+    tier: 'extreme',
+    title: 'Campagne hebdo : 30 victoires',
+    hint: 'Trente victoires complètes à décrocher avant la réinitialisation.',
+    metric: 'wins',
+    target: 30,
+    rewardGold: 62,
+    actionLabel: 'Jouer',
+    targetAction: 'play',
+  },
+  {
+    id: 'wq_e_ai15_noundo_5',
+    tier: 'extreme',
+    title: '5× Bot Niv. 15+ sans annuler',
+    hint: 'Dominez cinq fois l’IA Élite (15+) sans aucune annulation.',
+    metric: 'aiWinsLevel15NoUndo',
+    target: 5,
+    rewardGold: 62,
+    actionLabel: 'Défier IA',
+    targetAction: 'play',
+  },
+  {
+    id: 'wq_e_ranked_wins_22',
+    tier: 'extreme',
+    title: 'Maîtrise classée : 22 victoires ÉOL',
+    hint: 'Remportez 22 parties classées ÉOL dans la semaine.',
+    metric: 'rankedWins',
+    target: 22,
+    rewardGold: 62,
+    actionLabel: 'Classé',
+    targetAction: 'play',
+  },
+  {
+    id: 'wq_e_captures_160',
+    tier: 'extreme',
+    title: 'Siège total : 160 captures',
+    hint: 'Capturez 160 pièces adverses avant lundi matin.',
+    metric: 'captures',
+    target: 160,
+    rewardGold: 62,
+    actionLabel: 'Jouer',
+    targetAction: 'play',
+  },
+  {
+    id: 'wq_e_chaos_full_5',
+    tier: 'extreme',
+    title: '5 conquêtes du Tour du Chaos (3/3)',
+    hint: 'Terminez cinq Tours du Chaos complets cette semaine.',
+    metric: 'chaosFullRuns',
+    target: 5,
+    rewardGold: 62,
+    actionLabel: 'Chaos',
+    targetAction: 'chaos',
+  },
+  {
+    id: 'wq_e_ai13_8',
+    tier: 'extreme',
+    title: 'Stratège infatigable : 8× Bot Niv. 13+',
+    hint: 'Surclassez huit fois un Bot Grand Maître (niveau 13+).',
+    metric: 'aiWinsLevel13Plus',
+    target: 8,
+    rewardGold: 62,
+    actionLabel: 'Défier IA',
+    targetAction: 'play',
+  },
+
+  // Prodigieux — Épreuve ultra hebdomadaire (186 éclats ou Boîte Mystère Ultra · 0,5%)
+  {
+    id: 'wq_u_wins_45',
+    tier: 'ultra',
+    title: 'Odyssée hebdomadaire : 45 victoires',
+    hint: 'Un exploit d’endurance : décrocher 45 victoires en une semaine.',
+    metric: 'wins',
+    target: 45,
+    rewardGold: 186,
+    actionLabel: 'Jouer',
+    targetAction: 'play',
+  },
+  {
+    id: 'wq_u_ai17_noundo_3',
+    tier: 'ultra',
+    title: 'Triple Prodige : 3× Bot Niv. 17+ sans annuler',
+    hint: 'Terrassez trois fois l’IA Légende (17+) avec 0 annulation.',
+    metric: 'aiWinsLevel17NoUndo',
+    target: 3,
+    rewardGold: 186,
+    actionLabel: 'Défier IA',
+    targetAction: 'play',
+  },
+  {
+    id: 'wq_u_ai15_noundo_8',
+    tier: 'ultra',
+    title: 'Grand Maître Absolu : 8× Bot Niv. 15+ sans annuler',
+    hint: 'Huit victoires parfaites contre l’IA Élite (15+) sans annuler.',
+    metric: 'aiWinsLevel15NoUndo',
+    target: 8,
+    rewardGold: 186,
+    actionLabel: 'Défier IA',
+    targetAction: 'play',
+  },
+  {
+    id: 'wq_u_ranked_wins_32',
+    tier: 'ultra',
+    title: 'Trône ÉOL : 32 victoires classées',
+    hint: 'Trente-deux victoires classées ÉOL accumulées avant lundi.',
+    metric: 'rankedWins',
+    target: 32,
+    rewardGold: 186,
+    actionLabel: 'Classé',
+    targetAction: 'play',
+  },
+  {
+    id: 'wq_u_chaos_full_7',
+    tier: 'ultra',
+    title: 'Seigneur du Chaos : 7 Tours du Chaos (3/3)',
+    hint: 'Bouclez sept Tours du Chaos complets au cours de la semaine.',
+    metric: 'chaosFullRuns',
+    target: 7,
+    rewardGold: 186,
+    actionLabel: 'Chaos',
+    targetAction: 'chaos',
+  },
+];
+
 export function rollDailyQuestTier(rng: () => number = Math.random): DailyQuestTier {
   const r = rng();
   if (r < 0.93) return 'simple';
@@ -615,32 +963,36 @@ export function rollDailyQuestTier(rng: () => number = Math.random): DailyQuestT
   return 'ultra';
 }
 
+function pickNonRepeatingFromPool(
+  candidates: DailyQuestTemplate[],
+  rng: () => number,
+  recentIds: string[]
+): DailyQuestTemplate {
+  const recentIndexMap = new Map<string, number>();
+  recentIds.forEach((id, idx) => {
+    recentIndexMap.set(id, idx);
+  });
+  const fresh = candidates.filter((t) => !recentIndexMap.has(t.id));
+  if (fresh.length > 0) {
+    return fresh[Math.floor(rng() * fresh.length) % fresh.length];
+  }
+  const sortedOldestFirst = [...candidates].sort(
+    (a, b) => (recentIndexMap.get(a.id) ?? -1) - (recentIndexMap.get(b.id) ?? -1)
+  );
+  const oldestRank = recentIndexMap.get(sortedOldestFirst[0].id) ?? -1;
+  const oldestGroup = sortedOldestFirst.filter(
+    (t) => (recentIndexMap.get(t.id) ?? -1) === oldestRank
+  );
+  return oldestGroup[Math.floor(rng() * oldestGroup.length) % oldestGroup.length];
+}
+
 export function generateDailyQuestsForDate(
   dateKey: string = getLocalDateKey(),
   rng: () => number = Math.random,
   recentIds: string[] = []
 ): DailyQuestsDayState {
   const usedIds = new Set<string>();
-  const recentIndexMap = new Map<string, number>();
-  recentIds.forEach((id, idx) => {
-    recentIndexMap.set(id, idx);
-  });
   const quests: DailyQuestInstance[] = [];
-
-  const pickNonRepeatingFromPool = (candidates: DailyQuestTemplate[]): DailyQuestTemplate => {
-    const fresh = candidates.filter((t) => !recentIndexMap.has(t.id));
-    if (fresh.length > 0) {
-      return fresh[Math.floor(rng() * fresh.length) % fresh.length];
-    }
-    const sortedOldestFirst = [...candidates].sort(
-      (a, b) => (recentIndexMap.get(a.id) ?? -1) - (recentIndexMap.get(b.id) ?? -1)
-    );
-    const oldestRank = recentIndexMap.get(sortedOldestFirst[0].id) ?? -1;
-    const oldestGroup = sortedOldestFirst.filter(
-      (t) => (recentIndexMap.get(t.id) ?? -1) === oldestRank
-    );
-    return oldestGroup[Math.floor(rng() * oldestGroup.length) % oldestGroup.length];
-  };
 
   for (let slot = 0; slot < DAILY_QUEST_COUNT; slot++) {
     const rolledTier = rollDailyQuestTier(rng);
@@ -648,7 +1000,7 @@ export function generateDailyQuestsForDate(
     if (pool.length === 0) {
       pool = DAILY_QUEST_TEMPLATES.filter((t) => !usedIds.has(t.id));
     }
-    const pick = pickNonRepeatingFromPool(pool);
+    const pick = pickNonRepeatingFromPool(pool, rng, recentIds);
     usedIds.add(pick.id);
     const rewardKind: DailyQuestRewardKind =
       pick.tier === 'ultra' && rng() < 0.5 ? 'ultra_box' : 'gold';
@@ -677,6 +1029,40 @@ export function generateDailyQuestsForDate(
   };
 }
 
+export function generateWeeklyQuestForDate(
+  dateKey: string = getLocalDateKey(),
+  rng: () => number = Math.random,
+  recentIds: string[] = []
+): WeeklyQuestWeekState {
+  const weekKey = getLocalWeekMondayKey(dateKey);
+  const rolledTier = rollDailyQuestTier(rng);
+  const tierPool = WEEKLY_QUEST_TEMPLATES.filter((t) => t.tier === rolledTier);
+  const pool = tierPool.length > 0 ? tierPool : WEEKLY_QUEST_TEMPLATES;
+  const pick = pickNonRepeatingFromPool(pool, rng, recentIds);
+  const rewardKind: DailyQuestRewardKind =
+    pick.tier === 'ultra' && rng() < 0.5 ? 'ultra_box' : 'gold';
+
+  return {
+    weekKey,
+    revealed: false,
+    quest: {
+      id: pick.id,
+      tier: pick.tier,
+      title: pick.title,
+      hint: pick.hint,
+      metric: pick.metric,
+      target: pick.target,
+      progress: 0,
+      rewardGold: rewardKind === 'ultra_box' ? 0 : pick.rewardGold,
+      rewardKind,
+      completed: false,
+      actionLabel: pick.actionLabel,
+      targetAction: pick.targetAction,
+    },
+    stats: createEmptyDailyQuestStats(),
+  };
+}
+
 function getDailyMetricValue(stats: DailyQuestStats, metric: DailyQuestMetric): number {
   if (metric === 'distinctVariantsCount') {
     return Array.isArray(stats.distinctVariantIds) ? stats.distinctVariantIds.length : 0;
@@ -684,19 +1070,12 @@ function getDailyMetricValue(stats: DailyQuestStats, metric: DailyQuestMetric): 
   return Math.max(0, Number(stats[metric] || 0));
 }
 
-function sanitizeDailyQuestsDayState(
-  raw: unknown,
-  dateKey: string,
-  rng: () => number = Math.random
-): DailyQuestsDayState | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const obj = raw as Partial<DailyQuestsDayState>;
-  if (obj.dateKey !== dateKey || !Array.isArray(obj.quests) || obj.quests.length !== DAILY_QUEST_COUNT) {
-    return null;
-  }
+function sanitizeQuestStats(rawStatsInput: unknown): DailyQuestStats {
   const emptyStats = createEmptyDailyQuestStats();
-  const rawStats = (obj.stats && typeof obj.stats === 'object' ? obj.stats : {}) as Partial<DailyQuestStats>;
-  const stats: DailyQuestStats = {
+  const rawStats = (
+    rawStatsInput && typeof rawStatsInput === 'object' ? rawStatsInput : {}
+  ) as Partial<DailyQuestStats>;
+  return {
     gamesPlayed: Math.max(0, Number(rawStats.gamesPlayed || 0)),
     wins: Math.max(0, Number(rawStats.wins || 0)),
     captures: Math.max(0, Number(rawStats.captures || 0)),
@@ -718,39 +1097,59 @@ function sanitizeDailyQuestsDayState(
     communityGames: Math.max(0, Number(rawStats.communityGames || 0)),
     variantsCreated: Math.max(0, Number(rawStats.variantsCreated || 0)),
     distinctVariantIds: Array.isArray(rawStats.distinctVariantIds)
-      ? rawStats.distinctVariantIds.map(String).slice(0, 50)
+      ? rawStats.distinctVariantIds.map(String).slice(0, 100)
       : emptyStats.distinctVariantIds,
   };
+}
 
+function sanitizeQuestInstance(raw: unknown): DailyQuestInstance | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const q = raw as Partial<DailyQuestInstance>;
+  if (!q.id || !q.title) return null;
+  const tier: DailyQuestTier =
+    q.tier === 'medium' || q.tier === 'extreme' || q.tier === 'ultra' ? q.tier : 'simple';
+  const rewardKind: DailyQuestRewardKind =
+    tier === 'ultra' && q.rewardKind === 'ultra_box' ? 'ultra_box' : 'gold';
+  const target = Math.max(1, Math.trunc(Number(q.target || 1)));
+  const progress = Math.max(0, Math.min(target, Math.trunc(Number(q.progress || 0))));
+  return {
+    id: String(q.id),
+    tier,
+    title: String(q.title),
+    hint: String(q.hint || ''),
+    metric: q.metric || 'gamesPlayed',
+    target,
+    progress,
+    rewardGold: rewardKind === 'ultra_box' ? 0 : DAILY_QUEST_REWARD_BY_TIER[tier],
+    rewardKind,
+    completed: Boolean(q.completed),
+    actionLabel: String(q.actionLabel || 'Jouer'),
+    targetAction:
+      q.targetAction === 'create' ||
+      q.targetAction === 'daily' ||
+      q.targetAction === 'chaos' ||
+      q.targetAction === 'discover'
+        ? q.targetAction
+        : 'play',
+  };
+}
+
+function sanitizeDailyQuestsDayState(
+  raw: unknown,
+  dateKey: string,
+  rng: () => number = Math.random
+): DailyQuestsDayState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Partial<DailyQuestsDayState>;
+  if (obj.dateKey !== dateKey || !Array.isArray(obj.quests) || obj.quests.length !== DAILY_QUEST_COUNT) {
+    return null;
+  }
+  const stats = sanitizeQuestStats(obj.stats);
   const quests: DailyQuestInstance[] = [];
-  for (const q of obj.quests) {
-    if (!q || typeof q !== 'object' || !q.id || !q.title) return null;
-    const tier: DailyQuestTier =
-      q.tier === 'medium' || q.tier === 'extreme' || q.tier === 'ultra' ? q.tier : 'simple';
-    const rewardKind: DailyQuestRewardKind =
-      tier === 'ultra' && q.rewardKind === 'ultra_box' ? 'ultra_box' : 'gold';
-    const target = Math.max(1, Math.trunc(Number(q.target || 1)));
-    const progress = Math.max(0, Math.min(target, Math.trunc(Number(q.progress || 0))));
-    quests.push({
-      id: String(q.id),
-      tier,
-      title: String(q.title),
-      hint: String(q.hint || ''),
-      metric: q.metric || 'gamesPlayed',
-      target,
-      progress,
-      rewardGold: rewardKind === 'ultra_box' ? 0 : DAILY_QUEST_REWARD_BY_TIER[tier],
-      rewardKind,
-      completed: Boolean(q.completed),
-      actionLabel: String(q.actionLabel || 'Jouer'),
-      targetAction:
-        q.targetAction === 'create' ||
-        q.targetAction === 'daily' ||
-        q.targetAction === 'chaos' ||
-        q.targetAction === 'discover'
-          ? q.targetAction
-          : 'play',
-    });
+  for (const rawQ of obj.quests) {
+    const clean = sanitizeQuestInstance(rawQ);
+    if (!clean) return null;
+    quests.push(clean);
   }
 
   void rng;
@@ -770,6 +1169,23 @@ function sanitizeDailyQuestsDayState(
   };
 }
 
+function sanitizeWeeklyQuestWeekState(
+  raw: unknown,
+  weekKey: string
+): WeeklyQuestWeekState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Partial<WeeklyQuestWeekState>;
+  if (obj.weekKey !== weekKey) return null;
+  const quest = sanitizeQuestInstance(obj.quest);
+  if (!quest) return null;
+  return {
+    weekKey,
+    revealed: Boolean(obj.revealed),
+    quest,
+    stats: sanitizeQuestStats(obj.stats),
+  };
+}
+
 function appendRecentQuestIds(prev: string[] | undefined, nextIds: string[]): string[] {
   const nextSet = new Set(nextIds);
   const kept = (Array.isArray(prev) ? prev : []).filter((id) => !nextSet.has(id));
@@ -781,6 +1197,7 @@ export function createDefaultEngagementState(
   rng: () => number = Math.random
 ): EngagementState {
   const initialDaily = generateDailyQuestsForDate(dateKey, rng);
+  const initialWeekly = generateWeeklyQuestForDate(dateKey, rng);
   return {
     daily: {
       completedDates: [],
@@ -805,8 +1222,10 @@ export function createDefaultEngagementState(
     quests: {},
     hideQuestsCard: false,
     dailyQuests: initialDaily,
+    weeklyQuest: initialWeekly,
     hideDailyQuestsCard: false,
     recentDailyQuestIds: initialDaily.quests.map((q) => q.id),
+    recentWeeklyQuestIds: [initialWeekly.quest.id],
     pendingUltraBoxes: 0,
     ultraBoxesOpened: 0,
     ultra100kBoxAwarded: false,
@@ -815,6 +1234,7 @@ export function createDefaultEngagementState(
 
 export function loadEngagementState(): EngagementState {
   const todayKey = getLocalDateKey();
+  const weekKey = getLocalWeekMondayKey(todayKey);
   try {
     const raw = localStorage.getItem(ENGAGEMENT_STORAGE_KEY);
     if (!raw) {
@@ -837,6 +1257,18 @@ export function loadEngagementState(): EngagementState {
           prevRecentIds,
           resolvedDailyQuests.quests.map((q) => q.id)
         );
+
+    const prevRecentWeeklyIds = Array.isArray(parsed.recentWeeklyQuestIds)
+      ? parsed.recentWeeklyQuestIds.map(String).slice(-25)
+      : [];
+    const parsedWeeklyQuest = sanitizeWeeklyQuestWeekState(parsed.weeklyQuest, weekKey);
+    const resolvedWeeklyQuest =
+      parsedWeeklyQuest ||
+      generateWeeklyQuestForDate(todayKey, Math.random, prevRecentWeeklyIds);
+    const nextRecentWeeklyIds = parsedWeeklyQuest
+      ? prevRecentWeeklyIds
+      : appendRecentQuestIds(prevRecentWeeklyIds, [resolvedWeeklyQuest.quest.id]);
+
     const result: EngagementState = {
       daily: {
         completedDates: Array.isArray(parsed.daily?.completedDates)
@@ -873,13 +1305,15 @@ export function loadEngagementState(): EngagementState {
       },
       hideQuestsCard: Boolean(parsed.hideQuestsCard),
       dailyQuests: resolvedDailyQuests,
+      weeklyQuest: resolvedWeeklyQuest,
       hideDailyQuestsCard: Boolean(parsed.hideDailyQuestsCard),
       recentDailyQuestIds: nextRecentIds,
+      recentWeeklyQuestIds: nextRecentWeeklyIds,
       pendingUltraBoxes: Math.max(0, Math.trunc(Number(parsed.pendingUltraBoxes || 0))),
       ultraBoxesOpened: Math.max(0, Math.trunc(Number(parsed.ultraBoxesOpened || 0))),
       ultra100kBoxAwarded: Boolean(parsed.ultra100kBoxAwarded),
     };
-    if (!parsedDailyQuests) {
+    if (!parsedDailyQuests || !parsedWeeklyQuest) {
       saveEngagementState(result);
     }
     return result;
@@ -1819,37 +2253,16 @@ function applyDailyQuestStatsUpdate(
   return { nextState, newlyCompleted, awardedGold, awardedUltraBoxes };
 }
 
-export function recordDailyQuestGameOutcome(
-  current: EngagementState,
+function accumulateQuestStatsFromGame(
+  prevStats: DailyQuestStats,
   record: GameRecord,
   context?: {
-    dateKey?: string;
     playerId?: string;
     playerNickname?: string;
     variants?: Variant[];
     chaosFullRunCleared?: boolean;
-    persist?: boolean;
   }
-): {
-  nextState: EngagementState;
-  newlyCompleted: DailyQuestInstance[];
-  awardedGold: number;
-  awardedUltraBoxes: number;
-} {
-  const dateKey = context?.dateKey || getLocalDateKey();
-  const ensured = ensureDailyQuestsForDate(current, dateKey, Math.random, {
-    persist: context?.persist,
-  }).nextState;
-
-  if (
-    record.mode === 'analysis' ||
-    record.type === 'Variante créée' ||
-    record.result === 'saved'
-  ) {
-    return { nextState: ensured, newlyCompleted: [], awardedGold: 0, awardedUltraBoxes: 0 };
-  }
-
-  const prevStats = ensured.dailyQuests!.stats;
+): DailyQuestStats {
   const won = record.result === 'win';
   const ranked =
     (record.mode === 'ai' || record.mode === 'online' || record.mode === 'local') &&
@@ -1892,7 +2305,7 @@ export function recordDailyQuestGameOutcome(
       ? [...prevStats.distinctVariantIds, record.variantId]
       : prevStats.distinctVariantIds;
 
-  const nextStats: DailyQuestStats = {
+  return {
     ...prevStats,
     gamesPlayed: prevStats.gamesPlayed + 1,
     wins: prevStats.wins + (won ? 1 : 0),
@@ -1919,7 +2332,39 @@ export function recordDailyQuestGameOutcome(
     communityGames: prevStats.communityGames + (isCommunity ? 1 : 0),
     distinctVariantIds: nextDistinct,
   };
+}
 
+export function recordDailyQuestGameOutcome(
+  current: EngagementState,
+  record: GameRecord,
+  context?: {
+    dateKey?: string;
+    playerId?: string;
+    playerNickname?: string;
+    variants?: Variant[];
+    chaosFullRunCleared?: boolean;
+    persist?: boolean;
+  }
+): {
+  nextState: EngagementState;
+  newlyCompleted: DailyQuestInstance[];
+  awardedGold: number;
+  awardedUltraBoxes: number;
+} {
+  const dateKey = context?.dateKey || getLocalDateKey();
+  const ensured = ensureDailyQuestsForDate(current, dateKey, Math.random, {
+    persist: context?.persist,
+  }).nextState;
+
+  if (
+    record.mode === 'analysis' ||
+    record.type === 'Variante créée' ||
+    record.result === 'saved'
+  ) {
+    return { nextState: ensured, newlyCompleted: [], awardedGold: 0, awardedUltraBoxes: 0 };
+  }
+
+  const nextStats = accumulateQuestStatsFromGame(ensured.dailyQuests!.stats, record, context);
   return applyDailyQuestStatsUpdate(ensured, nextStats, dateKey, {
     persist: context?.persist,
   });
@@ -1942,6 +2387,169 @@ export function recordDailyQuestVariantCreated(
     variantsCreated: prevStats.variantsCreated + 1,
   };
   return applyDailyQuestStatsUpdate(ensured, nextStats, dateKey, options);
+}
+
+export function ensureWeeklyQuestForDate(
+  current: EngagementState,
+  dateKey: string = getLocalDateKey(),
+  rng: () => number = Math.random,
+  options?: { persist?: boolean }
+): { nextState: EngagementState; resetOccurred: boolean } {
+  const weekKey = getLocalWeekMondayKey(dateKey);
+  const valid = sanitizeWeeklyQuestWeekState(current.weeklyQuest, weekKey);
+  if (valid) {
+    return {
+      nextState: current.weeklyQuest === valid ? current : { ...current, weeklyQuest: valid },
+      resetOccurred: false,
+    };
+  }
+  const seededRecentIds = appendRecentQuestIds(
+    current.recentWeeklyQuestIds,
+    current.weeklyQuest?.quest?.id ? [current.weeklyQuest.quest.id] : []
+  );
+  const nextWeekly = generateWeeklyQuestForDate(dateKey, rng, seededRecentIds);
+  const nextState: EngagementState = {
+    ...current,
+    weeklyQuest: nextWeekly,
+    recentWeeklyQuestIds: appendRecentQuestIds(seededRecentIds, [nextWeekly.quest.id]),
+  };
+  if (options?.persist !== false) {
+    saveEngagementState(nextState);
+  }
+  return { nextState, resetOccurred: true };
+}
+
+export function revealWeeklyQuest(
+  current: EngagementState,
+  dateKey: string = getLocalDateKey(),
+  options?: { persist?: boolean }
+): EngagementState {
+  const ensured = ensureWeeklyQuestForDate(current, dateKey, Math.random, {
+    persist: options?.persist,
+  }).nextState;
+  const weekly = ensured.weeklyQuest!;
+  if (weekly.revealed) return ensured;
+  const nextState: EngagementState = {
+    ...ensured,
+    weeklyQuest: {
+      ...weekly,
+      revealed: true,
+    },
+  };
+  if (options?.persist !== false) {
+    saveEngagementState(nextState);
+  }
+  return nextState;
+}
+
+function applyWeeklyQuestStatsUpdate(
+  current: EngagementState,
+  nextStats: DailyQuestStats,
+  options?: { persist?: boolean }
+): {
+  nextState: EngagementState;
+  newlyCompleted: DailyQuestInstance | null;
+  awardedGold: number;
+  awardedUltraBoxes: number;
+} {
+  const baseWeek = current.weeklyQuest!;
+  const q = baseWeek.quest;
+  const rawVal = getDailyMetricValue(nextStats, q.metric);
+  const nextProgress = Math.min(q.target, rawVal);
+
+  let newlyCompleted: DailyQuestInstance | null = null;
+  let awardedGold = 0;
+  let awardedUltraBoxes = 0;
+  let updatedQuest: DailyQuestInstance;
+
+  if (!q.completed && nextProgress >= q.target) {
+    updatedQuest = {
+      ...q,
+      progress: q.target,
+      completed: true,
+    };
+    newlyCompleted = updatedQuest;
+    if (q.rewardKind === 'ultra_box') {
+      awardedUltraBoxes = 1;
+    } else {
+      awardedGold = q.rewardGold;
+    }
+  } else {
+    updatedQuest = {
+      ...q,
+      progress: q.completed ? q.target : nextProgress,
+    };
+  }
+
+  const nextState: EngagementState = {
+    ...current,
+    pendingUltraBoxes: Math.max(0, (current.pendingUltraBoxes || 0) + awardedUltraBoxes),
+    weeklyQuest: {
+      weekKey: baseWeek.weekKey,
+      revealed: baseWeek.revealed,
+      quest: updatedQuest,
+      stats: nextStats,
+    },
+  };
+  if (options?.persist !== false) {
+    saveEngagementState(nextState);
+  }
+  return { nextState, newlyCompleted, awardedGold, awardedUltraBoxes };
+}
+
+export function recordWeeklyQuestGameOutcome(
+  current: EngagementState,
+  record: GameRecord,
+  context?: {
+    dateKey?: string;
+    playerId?: string;
+    playerNickname?: string;
+    variants?: Variant[];
+    chaosFullRunCleared?: boolean;
+    persist?: boolean;
+  }
+): {
+  nextState: EngagementState;
+  newlyCompleted: DailyQuestInstance | null;
+  awardedGold: number;
+  awardedUltraBoxes: number;
+} {
+  const dateKey = context?.dateKey || getLocalDateKey();
+  const ensured = ensureWeeklyQuestForDate(current, dateKey, Math.random, {
+    persist: context?.persist,
+  }).nextState;
+
+  if (
+    record.mode === 'analysis' ||
+    record.type === 'Variante créée' ||
+    record.result === 'saved'
+  ) {
+    return { nextState: ensured, newlyCompleted: null, awardedGold: 0, awardedUltraBoxes: 0 };
+  }
+
+  const nextStats = accumulateQuestStatsFromGame(ensured.weeklyQuest!.stats, record, context);
+  return applyWeeklyQuestStatsUpdate(ensured, nextStats, {
+    persist: context?.persist,
+  });
+}
+
+export function recordWeeklyQuestVariantCreated(
+  current: EngagementState,
+  dateKey: string = getLocalDateKey(),
+  options?: { persist?: boolean }
+): {
+  nextState: EngagementState;
+  newlyCompleted: DailyQuestInstance | null;
+  awardedGold: number;
+  awardedUltraBoxes: number;
+} {
+  const ensured = ensureWeeklyQuestForDate(current, dateKey, Math.random, options).nextState;
+  const prevStats = ensured.weeklyQuest!.stats;
+  const nextStats: DailyQuestStats = {
+    ...prevStats,
+    variantsCreated: prevStats.variantsCreated + 1,
+  };
+  return applyWeeklyQuestStatsUpdate(ensured, nextStats, options);
 }
 
 

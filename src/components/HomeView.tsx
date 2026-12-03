@@ -53,6 +53,7 @@ interface HomeViewProps {
   onToggleQuestsCard?: (visible: boolean) => void;
   onDailyQuestAction?: (target: DailyQuestTargetAction) => void;
   onRevealDailyQuest?: (questId: string) => void;
+  onRevealWeeklyQuest?: () => void;
   onOpenUltraBox?: () => void;
   onToggleDailyQuestsCard?: (visible: boolean) => void;
   onOpenChallenges?: (tab?: 'streak' | 'bots') => void;
@@ -73,6 +74,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onToggleQuestsCard,
   onDailyQuestAction,
   onRevealDailyQuest,
+  onRevealWeeklyQuest,
   onOpenUltraBox,
   onToggleDailyQuestsCard,
   onOpenChallenges,
@@ -327,7 +329,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       </section>
 
-      {/* 3. Quêtes quotidiennes aléatoires (voile individuel doré -> écran rareté) */}
+      {/* 3. Quêtes quotidiennes & hebdomadaire (voile individuel doré -> écran rareté) */}
       {engagementState && !engagementState.hideDailyQuestsCard && onDailyQuestAction && (
         <DailyQuestsCard
           engagement={engagementState}
@@ -335,6 +337,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           soundVolume={soundVolume}
           onQuestAction={onDailyQuestAction}
           onRevealQuest={(questId) => onRevealDailyQuest?.(questId)}
+          onRevealWeeklyQuest={onRevealWeeklyQuest}
           onOpenUltraBox={onOpenUltraBox}
           onHideCard={() => onToggleDailyQuestsCard?.(false)}
         />
@@ -456,7 +459,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 onClick={() => onToggleDailyQuestsCard(true)}
                 className="text-xs text-slate-500 hover:text-sky-400 transition-colors"
               >
-                Réafficher « Quêtes du jour »
+                Réafficher « Quêtes du jour &amp; hebdo »
               </button>
             )}
             {engagementState?.hideQuestsCard && onToggleQuestsCard && (

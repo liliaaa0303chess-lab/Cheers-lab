@@ -51,22 +51,30 @@ import {
   DAILY_QUEST_REWARD_BY_TIER,
   DAILY_QUEST_TIER_WEIGHTS,
   DAILY_REWARD_GOLD,
+  WEEKLY_QUEST_TEMPLATES,
   advanceChaosRun,
   buildDailyChallenge,
   completeDailyChallenge,
   consumeUltraMysteryBox,
   createDefaultEngagementState,
   ensureDailyQuestsForDate,
+  ensureWeeklyQuestForDate,
   evaluateDiscoveryQuests,
   generateDailyQuestsForDate,
+  generateWeeklyQuestForDate,
   getActiveChaosWinStreakDays,
   getChaosStageMeta,
+  getDaysUntilMondayReset,
+  getLocalWeekMondayKey,
   grantUltraMysteryBoxes,
   recordDailyQuestGameOutcome,
   recordDailyQuestVariantCreated,
   recordVariantMatchOutcome,
+  recordWeeklyQuestGameOutcome,
+  recordWeeklyQuestVariantCreated,
   revealDailyQuestById,
   revealDailyQuests,
+  revealWeeklyQuest,
   rollDailyQuestTier,
   startNewChaosRun,
 } from '../src/utils/dailyAndChaos';
@@ -1466,6 +1474,112 @@ async function run() {
     const goldFallback = rollUltraMysteryBoxReward(testProf, () => 0.99);
     assert.equal(goldFallback.kind, 'gold');
     assert.ok(goldFallback.goldAmount! >= 100 && goldFallback.goldAmount! <= 186);
+  }
+
+  // Test 21: Weekly Quest (resets every Monday, same 4 rarity tiers & rules, much longer targets)
+  {
+    // Dec 3, 2026 is a Thursday -> week Monday is 2026-11-30; Sunday Dec 6 stays in same week; Monday Dec 7 resets!
+    assert.equal(getLocalWeekMondayKey('2026-12-03'), '2026-11-30');
+    assert.equal(getLocalWeekMondayKey('2026-11-30'), '2026-11-30');
+    assert.equal(getLocalWeekMondayKey('2026-12-06'), '2026-11-30');
+    assert.equal(getLocalWeekMondayKey('2026-12-07'), '2026-12-07');
+    assert.equal(getDaysUntilMondayReset('2026-11-30'), 7);
+    assert.equal(getDaysUntilMondayReset('2026-12-03'), 4);
+    assert.equal(getDaysUntilMondayReset('2026-12-06'), 1);
+
+    assert.ok(WEEKLY_QUEST_TEMPLATES.some((t) => t.tier === 'simple' && t.rewardGold === 1));
+    assert.ok(WEEKLY_QUEST_TEMPLATES.some((t) => t.tier === 'medium' && t.rewardGold === 18));
+    assert.ok(WEEKLY_QUEST_TEMPLATES.some((t) => t.tier === 'extreme' && t.rewardGold === 62));
+    assert.ok(WEEKLY_QUEST_TEMPLATES.some((t) => t.tier === 'ultra' && t.rewardGold === 186));
+    // Every weekly quest must require multiple actions (>= 3) so it is genuinely longer than daily ones
+    assert.ok(WEEKLY_QUEST_TEMPLATES.every((t) => t.target >= 3));
+
+    const wInit = generateWeeklyQuestForDate('2026-12-03', () => 0.996); // ultra
+    assert.equal(wInit.weekKey, '2026-11-30');
+    assert.equal(wInit.revealed, false);
+    assert.equal(wInit.quest.tier, 'ultra');
+    assert.equal(wInit.quest.completed, false);
+    assert.equal(wInit.quest.progress, 0);
+
+    let engW = createDefaultEngagementState('2026-12-03', () => 0.1);
+    assert.equal(engW.weeklyQuest!.weekKey, '2026-11-30');
+    assert.equal(engW.weeklyQuest!.revealed, false);
+    engW = revealWeeklyQuest(engW, '2026-12-03', { persist: false });
+    assert.equal(engW.weeklyQuest!.revealed, true);
+
+    // Override weekly quest to a controlled 3-variant weekly target to verify progress + no premature reset before Monday
+    engW = {
+      ...engW,
+      weeklyQuest: {
+        weekKey: '2026-11-30',
+        revealed: true,
+        stats: engW.weeklyQuest!.stats,
+        quest: {
+          id: 'wq_s_variants_3',
+          tier: 'simple',
+          title: 'Créer 3 nouvelles variantes perso',
+          hint: '',
+          metric: 'variantsCreated',
+          target: 3,
+          progress: 0,
+          rewardGold: 1,
+          rewardKind: 'gold',
+          completed: false,
+          actionLabel: 'Créer',
+          targetAction: 'create',
+        },
+      },
+    };
+
+    // Friday Dec 4: same week -> does NOT reset
+    const friCheck = ensureWeeklyQuestForDate(engW, '2026-12-04', () => 0.1, { persist: false });
+    assert.equal(friCheck.resetOccurred, false);
+    engW = friCheck.nextState;
+
+    const w1 = recordWeeklyQuestVariantCreated(engW, '2026-12-04', { persist: false });
+    assert.equal(w1.awardedGold, 0);
+    assert.equal(w1.nextState.weeklyQuest!.quest.progress, 1);
+
+    const w2 = recordWeeklyQuestVariantCreated(w1.nextState, '2026-12-05', { persist: false });
+    assert.equal(w2.nextState.weeklyQuest!.quest.progress, 2);
+
+    // Sunday Dec 6: still same week -> completes and pays +1 gold cleanly
+    const w3 = recordWeeklyQuestVariantCreated(w2.nextState, '2026-12-06', { persist: false });
+    assert.equal(w3.awardedGold, 1);
+    assert.equal(w3.newlyCompleted?.id, 'wq_s_variants_3');
+    assert.equal(w3.nextState.weeklyQuest!.quest.completed, true);
+
+    // Extra game on Sunday should not double-pay
+    const wExtra = recordWeeklyQuestGameOutcome(
+      w3.nextState,
+      {
+        id: 'g_wq_1',
+        type: 'Partie contre IA',
+        mode: 'ai',
+        competitive: true,
+        variantId: 'var_classic_8x8',
+        variantName: 'Échecs Classiques',
+        opponentName: 'Bot 5',
+        aiLevel: 5,
+        result: 'win',
+        date: new Date().toISOString(),
+      },
+      { dateKey: '2026-12-06', persist: false }
+    );
+    assert.equal(wExtra.awardedGold, 0);
+
+    // Monday Dec 7: MUST reset weekly quest, stats, revealed=false, and avoid previous week's ID
+    const prevWeeklyId = wExtra.nextState.weeklyQuest!.quest.id;
+    const monCheck = ensureWeeklyQuestForDate(wExtra.nextState, '2026-12-07', () => 0.1, {
+      persist: false,
+    });
+    assert.equal(monCheck.resetOccurred, true);
+    assert.equal(monCheck.nextState.weeklyQuest!.weekKey, '2026-12-07');
+    assert.equal(monCheck.nextState.weeklyQuest!.revealed, false);
+    assert.equal(monCheck.nextState.weeklyQuest!.quest.completed, false);
+    assert.equal(monCheck.nextState.weeklyQuest!.quest.progress, 0);
+    assert.equal(monCheck.nextState.weeklyQuest!.stats.wins, 0);
+    assert.notEqual(monCheck.nextState.weeklyQuest!.quest.id, prevWeeklyId);
   }
 
   console.log('All Chess Lab engine & progression tests passed!');

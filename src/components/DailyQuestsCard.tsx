@@ -13,6 +13,7 @@ import {
   Star,
 } from 'lucide-react';
 import {
+  getDaysUntilMondayReset,
   type DailyQuestInstance,
   type DailyQuestTargetAction,
   type DailyQuestTier,
@@ -27,6 +28,7 @@ interface DailyQuestsCardProps {
   soundVolume?: number;
   onQuestAction: (target: DailyQuestTargetAction) => void;
   onRevealQuest: (questId: string) => void;
+  onRevealWeeklyQuest?: () => void;
   onOpenUltraBox?: () => void;
   onHideCard: () => void;
 }
@@ -86,28 +88,35 @@ export const DailyQuestsCard: React.FC<DailyQuestsCardProps> = ({
   soundVolume = 65,
   onQuestAction,
   onRevealQuest,
+  onRevealWeeklyQuest,
   onOpenUltraBox,
   onHideCard,
 }) => {
-  const [overlayQuest, setOverlayQuest] = useState<DailyQuestInstance | null>(null);
+  const [overlayReveal, setOverlayReveal] = useState<{
+    quest: DailyQuestInstance;
+    scope: 'daily' | 'weekly';
+  } | null>(null);
   const [recentUnveiledId, setRecentUnveiledId] = useState<string | null>(null);
 
   const dailyDay = engagement.dailyQuests;
   const quests: DailyQuestInstance[] = dailyDay?.quests || [];
+  const weeklyState = engagement.weeklyQuest;
+  const weeklyQuest = weeklyState?.quest;
+  const daysUntilMonday = getDaysUntilMondayReset();
 
   useEffect(() => {
-    if (!overlayQuest) return;
+    if (!overlayReveal) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
-        setOverlayQuest(null);
+        setOverlayReveal(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [overlayQuest]);
+  }, [overlayReveal]);
 
-  if (quests.length === 0) return null;
+  if (quests.length === 0 && !weeklyQuest) return null;
 
   const revealedSet = new Set(
     Array.isArray(dailyDay?.revealedQuestIds)
@@ -119,14 +128,22 @@ export const DailyQuestsCard: React.FC<DailyQuestsCardProps> = ({
 
   const revealedCount = quests.filter((q) => revealedSet.has(q.id)).length;
   const completedCount = quests.filter((q) => q.completed).length;
-  const allDone = completedCount === quests.length;
+  const allDone = quests.length > 0 && completedCount === quests.length;
   const pendingUltraBoxes = Math.max(0, engagement.pendingUltraBoxes || 0);
 
   const handleUnveilOne = (quest: DailyQuestInstance) => {
     setRecentUnveiledId(quest.id);
     onRevealQuest(quest.id);
     playChessSound('questReveal', soundEnabled, soundVolume, undefined, quest.tier);
-    setOverlayQuest(quest);
+    setOverlayReveal({ quest, scope: 'daily' });
+  };
+
+  const handleUnveilWeekly = () => {
+    if (!weeklyQuest) return;
+    setRecentUnveiledId(weeklyQuest.id);
+    onRevealWeeklyQuest?.();
+    playChessSound('questReveal', soundEnabled, soundVolume, undefined, weeklyQuest.tier);
+    setOverlayReveal({ quest: weeklyQuest, scope: 'weekly' });
   };
 
   return (
@@ -139,15 +156,15 @@ export const DailyQuestsCard: React.FC<DailyQuestsCardProps> = ({
           <div className="flex items-center gap-2.5 flex-wrap">
             <h2 className="text-sm sm:text-base font-bold font-display text-slate-900 dark:text-slate-50 flex items-center gap-1.5">
               <CalendarClock className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
-              <span>Quêtes quotidiennes</span>
+              <span>Quêtes quotidiennes &amp; hebdo</span>
             </h2>
             <span className="text-xs font-mono-num font-semibold text-slate-500 dark:text-slate-400">
               · {revealedCount}/{quests.length} révélées · {completedCount}/{quests.length} terminées
             </span>
           </div>
           <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-            {revealedCount < quests.length
-              ? 'Touchez une carte dorée pour révéler sa rareté et son défi du jour.'
+            {revealedCount < quests.length || (weeklyState && !weeklyState.revealed)
+              ? 'Touchez une carte dorée pour révéler sa rareté et votre défi.'
               : allDone
                 ? 'Toutes les quêtes du jour sont terminées — 5 nouvelles quêtes arriveront demain.'
                 : 'Commun (93%) · Super (5%) · Impressionnant (1,5%) · Prodigieux (0,5%).'}
@@ -157,7 +174,7 @@ export const DailyQuestsCard: React.FC<DailyQuestsCardProps> = ({
         <button
           type="button"
           onClick={onHideCard}
-          title="Masquer les quêtes du jour"
+          title="Masquer les quêtes"
           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0 whitespace-nowrap"
         >
           <EyeOff className="w-3.5 h-3.5" />
@@ -322,22 +339,154 @@ export const DailyQuestsCard: React.FC<DailyQuestsCardProps> = ({
         })}
       </div>
 
+      {/* Quête hebdomadaire (réinitialisation tous les lundis, mêmes principes, plus longue à réaliser) */}
+      {weeklyQuest && (
+        <div className="pt-3 border-t border-slate-200/85 dark:border-slate-800/85 space-y-2.5">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-amber-500 dark:text-amber-300 shrink-0" />
+              <span>Quête hebdomadaire</span>
+            </div>
+            <span className="text-[11px] font-mono-num font-medium text-slate-500 dark:text-slate-400">
+              Réinitialisée chaque lundi · {daysUntilMonday} j restant{daysUntilMonday > 1 ? 's' : ''}
+            </span>
+          </div>
+
+          {!weeklyState?.revealed ? (
+            <button
+              type="button"
+              onClick={handleUnveilWeekly}
+              className="w-full quest-gold-cover rounded-xl border border-amber-300/90 p-4 text-left flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-h-[96px] shadow-[0_6px_22px_rgba(245,158,11,0.2)] hover:brightness-105 active:scale-[0.99] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+            >
+              <div className="space-y-0.5">
+                <div className="text-[11px] font-bold text-amber-950/80 font-mono-num">
+                  Défi de la semaine · Reset lundi
+                </div>
+                <div className="text-sm sm:text-base font-extrabold text-slate-950 leading-snug">
+                  Appuyez pour découvrir la quête hebdomadaire
+                </div>
+                <div className="text-[11px] font-semibold text-amber-950/85">
+                  Grand objectif de la semaine sous voile doré
+                </div>
+              </div>
+              <span className="w-9 h-9 rounded-lg bg-amber-950/15 border border-amber-950/20 flex items-center justify-center text-amber-950 shrink-0 self-end sm:self-center">
+                <Lock className="w-4 h-4" />
+              </span>
+            </button>
+          ) : (
+            (() => {
+              const done = weeklyQuest.completed;
+              const pct = Math.min(
+                100,
+                Math.max(0, Math.round((weeklyQuest.progress / Math.max(1, weeklyQuest.target)) * 100))
+              );
+              const tierUi = TIER_META[weeklyQuest.tier] || TIER_META.simple;
+
+              return (
+                <div
+                  className={`flex flex-col justify-between gap-2.5 p-4 rounded-xl border transition-colors ${
+                    recentUnveiledId === weeklyQuest.id ? 'animate-quest-reveal' : ''
+                  } ${done ? 'border-emerald-500/40 bg-emerald-500/10' : tierUi.cardClass}`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={`text-xs font-extrabold tracking-tight ${tierUi.labelClass}`}>
+                      Hebdo · {tierUi.word} ·{' '}
+                      <span className="font-mono-num font-semibold">{tierUi.chance}</span>
+                    </span>
+
+                    {weeklyQuest.rewardKind === 'ultra_box' ? (
+                      <span className="inline-flex items-center gap-1 text-xs font-bold text-fuchsia-700 dark:text-fuchsia-300 whitespace-nowrap">
+                        <Gift className="w-3.5 h-3.5 shrink-0" />
+                        <span>Boîte Ultra</span>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-xs font-mono-num font-extrabold text-amber-700 dark:text-amber-300 shrink-0">
+                        +{weeklyQuest.rewardGold}
+                        <GoldShardIcon className="w-3.5 h-3.5 shrink-0" />
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      {done ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                      ) : weeklyQuest.tier === 'ultra' ? (
+                        <Star className="w-4 h-4 text-fuchsia-600 dark:text-amber-300 shrink-0 mt-0.5" />
+                      ) : weeklyQuest.tier === 'extreme' ? (
+                        <Flame className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0 mt-0.5" />
+                      ) : weeklyQuest.tier === 'medium' ? (
+                        <Sparkles className="w-4 h-4 text-violet-600 dark:text-violet-400 shrink-0 mt-0.5" />
+                      ) : (
+                        <Circle className="w-4 h-4 text-emerald-600/80 dark:text-emerald-400/80 shrink-0 mt-0.5" />
+                      )}
+
+                      <div className="min-w-0">
+                        <div
+                          className={`text-xs sm:text-sm font-semibold leading-snug ${
+                            done
+                              ? 'text-emerald-800 dark:text-emerald-300 line-through decoration-emerald-400/60'
+                              : 'text-slate-900 dark:text-slate-100'
+                          }`}
+                        >
+                          {weeklyQuest.title}
+                        </div>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 leading-snug">
+                          {weeklyQuest.hint}
+                        </p>
+                      </div>
+                    </div>
+
+                    {!done && (
+                      <button
+                        type="button"
+                        onClick={() => onQuestAction(weeklyQuest.targetAction)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#151c27] hover:border-sky-500 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors shrink-0 min-h-[36px] whitespace-nowrap"
+                      >
+                        <span>{weeklyQuest.actionLabel}</span>
+                        <ArrowRight className="w-3 h-3 text-sky-600 dark:text-sky-400" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <div className="flex-1 h-1.5 rounded-full bg-slate-200/90 dark:bg-slate-800 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          done ? 'bg-emerald-500' : tierUi.barClass
+                        }`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <span className="text-[11px] font-mono-num text-slate-600 dark:text-slate-400 shrink-0">
+                      {weeklyQuest.progress}/{weeklyQuest.target}
+                    </span>
+                  </div>
+                </div>
+              );
+            })()
+          )}
+        </div>
+      )}
+
       {/* Écran complet de révélation selon la rareté de la quête */}
-      {overlayQuest &&
+      {overlayReveal &&
         typeof document !== 'undefined' &&
         createPortal(
           (() => {
-            const tierUi = TIER_META[overlayQuest.tier] || TIER_META.simple;
+            const tierUi = TIER_META[overlayReveal.quest.tier] || TIER_META.simple;
             return (
               <div
                 role="dialog"
                 aria-modal="true"
                 aria-label={`Quête ${tierUi.word} révélée`}
-                onClick={() => setOverlayQuest(null)}
+                onClick={() => setOverlayReveal(null)}
                 className={`fixed inset-0 z-[92] ${tierUi.screenClass} animate-screen-pop flex flex-col items-center justify-between px-6 py-10 sm:py-14 text-center cursor-pointer select-none`}
               >
                 <div className="text-xs sm:text-sm font-bold text-slate-950/75 font-mono-num">
-                  Quête quotidienne · Probabilité {tierUi.chance}
+                  {overlayReveal.scope === 'weekly'
+                    ? `Quête hebdomadaire · Probabilité ${tierUi.chance} · Reset lundi`
+                    : `Quête quotidienne · Probabilité ${tierUi.chance}`}
                 </div>
 
                 <div className="max-w-2xl space-y-6 my-auto">
@@ -347,15 +496,15 @@ export const DailyQuestsCard: React.FC<DailyQuestsCardProps> = ({
 
                   <div className="space-y-3 pt-2 border-t border-slate-950/15">
                     <p className="text-xl sm:text-3xl font-extrabold text-slate-950 leading-snug">
-                      {overlayQuest.title}
+                      {overlayReveal.quest.title}
                     </p>
                     <p className="text-sm sm:text-base font-medium text-slate-950/80 max-w-xl mx-auto leading-relaxed">
-                      {overlayQuest.hint}
+                      {overlayReveal.quest.hint}
                     </p>
                   </div>
 
                   <div className="pt-2 inline-flex items-center justify-center gap-2 text-base sm:text-xl font-black text-slate-950 font-mono-num">
-                    {overlayQuest.rewardKind === 'ultra_box' ? (
+                    {overlayReveal.quest.rewardKind === 'ultra_box' ? (
                       <>
                         <Gift className="w-6 h-6 shrink-0" />
                         <span>Récompense : Boîte Mystère Ultra</span>
@@ -364,8 +513,8 @@ export const DailyQuestsCard: React.FC<DailyQuestsCardProps> = ({
                       <>
                         <GoldShardIcon className="w-6 h-6 shrink-0" />
                         <span>
-                          Récompense : +{overlayQuest.rewardGold} éclat
-                          {overlayQuest.rewardGold > 1 ? 's' : ''} d’or
+                          Récompense : +{overlayReveal.quest.rewardGold} éclat
+                          {overlayReveal.quest.rewardGold > 1 ? 's' : ''} d’or
                         </span>
                       </>
                     )}

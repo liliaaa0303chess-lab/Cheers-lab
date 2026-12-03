@@ -151,12 +151,16 @@ import {
   consumeUltraMysteryBox,
   createDefaultEngagementState,
   ensureDailyQuestsForDate,
+  ensureWeeklyQuestForDate,
   evaluateDiscoveryQuests,
   grantUltraMysteryBoxes,
   loadEngagementState,
   recordDailyQuestGameOutcome,
   recordDailyQuestVariantCreated,
+  recordWeeklyQuestGameOutcome,
+  recordWeeklyQuestVariantCreated,
   revealDailyQuestById,
+  revealWeeklyQuest,
   saveEngagementState,
   setDailyQuestsCardVisibility,
   setHomeWidgetVisibility,
@@ -403,6 +407,10 @@ export default function App() {
     updateEngagementState((prev) => revealDailyQuestById(prev, questId));
   };
 
+  const handleRevealWeeklyQuest = () => {
+    updateEngagementState((prev) => revealWeeklyQuest(prev));
+  };
+
   const handleOpenUltraBoxModal = () => {
     setUltraBoxRewardResult(null);
     setUltraBoxModalOpen(true);
@@ -454,18 +462,19 @@ export default function App() {
     navigateToScreen(target);
   };
 
-  // Automatic daily rollover check so 5 fresh random quests appear every new calendar day
+  // Automatic rollover check: daily quests reset every day & weekly quest resets every Monday
   useEffect(() => {
-    const syncDailyQuestsRollover = () => {
-      const check = ensureDailyQuestsForDate(engagementRef.current);
-      if (check.resetOccurred) {
-        updateEngagementState(check.nextState);
+    const syncQuestsRollover = () => {
+      const dailyCheck = ensureDailyQuestsForDate(engagementRef.current);
+      const weeklyCheck = ensureWeeklyQuestForDate(dailyCheck.nextState);
+      if (dailyCheck.resetOccurred || weeklyCheck.resetOccurred) {
+        updateEngagementState(weeklyCheck.nextState);
       }
     };
-    syncDailyQuestsRollover();
-    const timer = window.setInterval(syncDailyQuestsRollover, 60_000);
+    syncQuestsRollover();
+    const timer = window.setInterval(syncQuestsRollover, 60_000);
     const onVis = () => {
-      if (document.visibilityState === 'visible') syncDailyQuestsRollover();
+      if (document.visibilityState === 'visible') syncQuestsRollover();
     };
     document.addEventListener('visibilitychange', onVis);
     return () => {
@@ -1677,21 +1686,38 @@ export default function App() {
 
     if (!alreadyExisted) {
       const dqRes = recordDailyQuestVariantCreated(engagementRef.current);
-      updateEngagementState(dqRes.nextState);
-      if (dqRes.awardedUltraBoxes > 0) {
+      const wqRes = recordWeeklyQuestVariantCreated(dqRes.nextState);
+      updateEngagementState(wqRes.nextState);
+      const totalGold = dqRes.awardedGold + wqRes.awardedGold;
+      const totalBoxes = dqRes.awardedUltraBoxes + wqRes.awardedUltraBoxes;
+      if (totalBoxes > 0) {
         setUltraBoxRewardResult(null);
         setUltraBoxModalOpen(true);
       }
-      if (dqRes.awardedGold > 0) {
+      if (totalGold > 0) {
         setState((prev) => ({
           ...prev,
           profile: {
             ...prev.profile,
-            goldCoins: Math.max(0, Math.trunc(prev.profile.goldCoins || 0)) + dqRes.awardedGold,
+            goldCoins: Math.max(0, Math.trunc(prev.profile.goldCoins || 0)) + totalGold,
           },
         }));
+      }
+      if (wqRes.newlyCompleted && dqRes.newlyCompleted.length > 0) {
         notify(
-          `Quête du jour validée (+${dqRes.awardedGold} éclat${dqRes.awardedGold > 1 ? 's' : ''} d’or) !`
+          `Quêtes du jour et hebdomadaire validées (+${totalGold} éclat${totalGold > 1 ? 's' : ''} d’or) !`
+        );
+      } else if (wqRes.newlyCompleted) {
+        notify(
+          `Quête hebdomadaire validée : « ${wqRes.newlyCompleted.title} » (${
+            wqRes.newlyCompleted.rewardKind === 'ultra_box'
+              ? '1 Boîte Mystère Ultra'
+              : `+${wqRes.awardedGold} éclat${wqRes.awardedGold > 1 ? 's' : ''} d’or`
+          }) !`
+        );
+      } else if (totalGold > 0) {
+        notify(
+          `Quête du jour validée (+${totalGold} éclat${totalGold > 1 ? 's' : ''} d’or) !`
         );
       }
     }
@@ -2251,33 +2277,48 @@ export default function App() {
       playerNickname: stateRef.current.profile.nickname,
       variants: stateRef.current.variants,
     });
-    updateEngagementState(dqRes.nextState);
-    const bonusGold = baseBonusGold + dqRes.awardedGold;
+    const wqRes = recordWeeklyQuestGameOutcome(dqRes.nextState, record, {
+      playerId: stateRef.current.profile.id,
+      playerNickname: stateRef.current.profile.nickname,
+      variants: stateRef.current.variants,
+    });
+    updateEngagementState(wqRes.nextState);
+    const totalQuestGold = dqRes.awardedGold + wqRes.awardedGold;
+    const totalQuestBoxes = dqRes.awardedUltraBoxes + wqRes.awardedUltraBoxes;
+    const bonusGold = baseBonusGold + totalQuestGold;
 
-    if (dqRes.awardedUltraBoxes > 0) {
+    if (totalQuestBoxes > 0) {
       setUltraBoxRewardResult(null);
       setUltraBoxModalOpen(true);
     }
 
-    if (dqRes.newlyCompleted.length === 1) {
+    const totalDoneCount = dqRes.newlyCompleted.length + (wqRes.newlyCompleted ? 1 : 0);
+    if (wqRes.newlyCompleted && dqRes.newlyCompleted.length === 0) {
+      const done = wqRes.newlyCompleted;
+      const prizeLabel =
+        done.rewardKind === 'ultra_box'
+          ? '1 Boîte Mystère Ultra'
+          : `+${wqRes.awardedGold} éclat${wqRes.awardedGold > 1 ? 's' : ''} d’or`;
+      notify(`Quête hebdomadaire accomplie : « ${done.title} » (${prizeLabel}) !`);
+    } else if (totalDoneCount === 1 && dqRes.newlyCompleted.length === 1) {
       const done = dqRes.newlyCompleted[0];
       const prizeLabel =
         done.rewardKind === 'ultra_box'
           ? '1 Boîte Mystère Ultra'
           : `+${dqRes.awardedGold} éclat${dqRes.awardedGold > 1 ? 's' : ''} d’or`;
       notify(`Quête du jour accomplie : « ${done.title} » (${prizeLabel}) !`);
-    } else if (dqRes.newlyCompleted.length > 1) {
+    } else if (totalDoneCount > 1) {
       const parts: string[] = [];
-      if (dqRes.awardedGold > 0) {
-        parts.push(`+${dqRes.awardedGold} éclats d’or`);
+      if (totalQuestGold > 0) {
+        parts.push(`+${totalQuestGold} éclats d’or`);
       }
-      if (dqRes.awardedUltraBoxes > 0) {
+      if (totalQuestBoxes > 0) {
         parts.push(
-          `${dqRes.awardedUltraBoxes} Boîte${dqRes.awardedUltraBoxes > 1 ? 's' : ''} Mystère Ultra`
+          `${totalQuestBoxes} Boîte${totalQuestBoxes > 1 ? 's' : ''} Mystère Ultra`
         );
       }
       notify(
-        `${dqRes.newlyCompleted.length} quêtes du jour accomplies${parts.length ? ` (${parts.join(' + ')})` : ''} !`
+        `${totalDoneCount} quêtes accomplies${parts.length ? ` (${parts.join(' + ')})` : ''} !`
       );
     }
 
@@ -2896,6 +2937,7 @@ export default function App() {
             onToggleQuestsCard={handleToggleQuestsCard}
             onDailyQuestAction={handleQuestAction}
             onRevealDailyQuest={handleRevealDailyQuest}
+            onRevealWeeklyQuest={handleRevealWeeklyQuest}
             onOpenUltraBox={handleOpenUltraBoxModal}
             onToggleDailyQuestsCard={handleToggleDailyQuestsCard}
             onPlayVariant={(v) => {
