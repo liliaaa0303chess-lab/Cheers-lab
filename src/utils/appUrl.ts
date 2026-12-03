@@ -7,10 +7,28 @@ function isHostedInAiStudioOrLocal(hostname: string): boolean {
     host === 'localhost' ||
     host === '127.0.0.1' ||
     host.startsWith('ais-dev-') ||
-    host.startsWith('ais-pre-') ||
-    host.endsWith('.run.app') ||
     host.includes('aistudio.google.com')
   );
+}
+
+export function extractRoomCodeInput(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (trimmed.includes('room=')) {
+    try {
+      const url = new URL(trimmed.startsWith('http') ? trimmed : `https://example.com/?${trimmed.replace(/^[/?]+/, '')}`);
+      const param = url.searchParams.get('room');
+      if (param) {
+        return param.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 12);
+      }
+    } catch {
+      const m = trimmed.match(/[?&]room=([a-zA-Z0-9_-]+)/i);
+      if (m?.[1]) {
+        return m[1].replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 12);
+      }
+    }
+  }
+  return trimmed.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 12);
 }
 
 export function normalizeAppOrigin(raw: string): string | null {

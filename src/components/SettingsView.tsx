@@ -7,12 +7,15 @@ import {
   ChevronDown,
   Cloud,
   CloudOff,
+  Gift,
+  Grid,
   Info,
   Palette,
   RefreshCw,
   Shield,
   ShieldCheck,
   Smartphone,
+  Sparkles,
   Swords,
   Trash2,
   Trophy,
@@ -47,12 +50,16 @@ import {
   getUnlockedEmblemSymbols,
   getUnlockedGoldEffects,
   getUnlockedTitlesForProfile,
+  getUnlockedUltraBoards,
+  getUnlockedUltraPieces,
   GOLD_100_OPTIONS,
   GOLD_1000_TITLES,
+  GOLD_100K_BOX_THRESHOLD,
   GOLD_EFFECT_MILESTONES,
   isGoldEffectActive,
   PRESTIGE_BOARD_THEMES,
   resolveEquippedTitle,
+  ULTRA_MYSTERY_TITLES,
   type BigGoldCategory,
   type GoldEffectCategory,
 } from '../utils/goldRewards';
@@ -72,6 +79,10 @@ interface SettingsViewProps {
   cloudConnecting?: boolean;
   cloudAuthError?: string | null;
   onConnectCloud: () => void;
+  onConnectEmailCloud?: (email: string, password: string, mode: 'login' | 'signup') => Promise<boolean>;
+  onResendVerificationEmail?: () => Promise<void>;
+  onReloadCloudUser?: () => Promise<void>;
+  onSendPasswordReset?: (email: string) => Promise<void>;
   onDisconnectCloud: () => void;
   onSyncAllNow: () => Promise<void>;
   onUpdateProfile: (next: Profile) => void;
@@ -83,6 +94,9 @@ interface SettingsViewProps {
   showHomeWidget?: boolean;
   onToggleHomeWidget?: (visible: boolean) => void;
   openGoldNonce?: number;
+  pendingUltraBoxes?: number;
+  ultraBoxesOpened?: number;
+  onOpenUltraBox?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -120,6 +134,8 @@ type SettingsSectionId =
   | 'safety'
   | 'reset';
 
+type SettingsCategory = 'all' | 'app' | 'progress' | 'community';
+
 export const SettingsView: React.FC<SettingsViewProps> = ({
   profile,
   settings,
@@ -127,6 +143,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   cloudConnecting = false,
   cloudAuthError = null,
   onConnectCloud,
+  onConnectEmailCloud,
+  onResendVerificationEmail,
+  onReloadCloudUser,
+  onSendPasswordReset,
   onDisconnectCloud,
   onSyncAllNow,
   onUpdateProfile,
@@ -138,6 +158,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   showHomeWidget = true,
   onToggleHomeWidget,
   openGoldNonce = 0,
+  pendingUltraBoxes = 0,
+  ultraBoxesOpened = 0,
+  onOpenUltraBox,
   onNotify,
 }) => {
   const [nickname, setNickname] = useState(profile.nickname);
@@ -145,15 +168,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [themeName, setThemeName] = useState('');
   const [confirmReset, setConfirmReset] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [cloudEmail, setCloudEmail] = useState('');
+  const [cloudPassword, setCloudPassword] = useState('');
+  const [cloudEmailMode, setCloudEmailMode] = useState<'login' | 'signup'>('login');
   const [leaderboard, setLeaderboard] = useState<LeaderboardCard[]>([]);
   const [goldLeaderboard, setGoldLeaderboard] = useState<LeaderboardCard[]>([]);
   const [infoModal, setInfoModal] = useState<'firebase' | 'install' | null>(null);
+  const [settingsCategory, setSettingsCategory] = useState<SettingsCategory>('all');
   const [openSections, setOpenSections] = useState<Partial<Record<SettingsSectionId, boolean>>>({});
   const [shareUrlInput, setShareUrlInput] = useState<string>(() => getPublicAppUrl());
   const [editingShareUrl, setEditingShareUrl] = useState(false);
   const [goldSubOpen, setGoldSubOpen] = useState<{ small?: boolean; big?: boolean; titles?: boolean }>({});
   const [smallFilter, setSmallFilter] = useState<'all' | GoldEffectCategory>('all');
   const [bigFilter, setBigFilter] = useState<'all' | BigGoldCategory>('all');
+
+  const isCloudVerified = Boolean(firebaseUser && firebaseUser.emailVerified);
 
   const goldCoins = Math.max(0, Math.trunc(profile.goldCoins || 0));
   const unlockedEffects = getUnlockedGoldEffects(goldCoins);
@@ -199,8 +228,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     loadLeaderboard();
   }, [firebaseUser, loadLeaderboard]);
 
+  const unlockedUltraPieces = getUnlockedUltraPieces(profile);
+  const unlockedUltraBoards = getUnlockedUltraBoards(profile);
+  const ownedUltraIdSet = new Set(profile.ultraRewardIds || []);
+  const unlockedUltraTitles = ULTRA_MYSTERY_TITLES.filter((item) =>
+    ownedUltraIdSet.has(item.rewardId)
+  );
+  const gold100kProgressPct = Math.min(
+    100,
+    Math.round((goldCoins / GOLD_100K_BOX_THRESHOLD) * 100)
+  );
+
   useEffect(() => {
     if (openGoldNonce > 0) {
+      setSettingsCategory((prev) =>
+        prev === 'app' || prev === 'community' ? 'progress' : prev
+      );
       setOpenSections((prev) => ({ ...prev, gold: true }));
     }
   }, [openGoldNonce]);
@@ -253,19 +296,58 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
   const [sq1, sq2] = boardPreviewPalettes[settings.boardTexture] || boardPreviewPalettes.plain;
 
+  const showCat = (cat: Exclude<SettingsCategory, 'all'>) =>
+    settingsCategory === 'all' || settingsCategory === cat;
+
   return (
     <div className="space-y-4">
-      <div className="pb-1">
-        <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-50">
-          Profil & Paramètres
-        </h1>
-        <p className="text-sm text-slate-600 dark:text-slate-400">
-          Touchez une rubrique pour la déplier et personnaliser votre expérience.
-        </p>
+      <div className="pb-1 space-y-3">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-50">
+            Profil & Paramètres
+          </h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400">
+            Filtrez par catégorie puis touchez une rubrique pour la déplier.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          {(
+            [
+              ['all', 'Tout afficher'],
+              ['progress', 'Profil & Éclats'],
+              ['app', 'Compte & Style'],
+              ['community', 'Classements & Aide'],
+            ] as const
+          ).map(([cat, label]) => (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setSettingsCategory(cat)}
+              className={`px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors min-h-[36px] ${
+                settingsCategory === cat
+                  ? 'border-sky-500 bg-sky-500/15 text-sky-600 dark:text-sky-300'
+                  : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] text-slate-600 dark:text-slate-400 hover:border-slate-400'
+              }`}
+            >
+              {label}
+              {cat === 'progress' && pendingUltraBoxes > 0
+                ? ` · ${pendingUltraBoxes} coffre${pendingUltraBoxes > 1 ? 's' : ''}`
+                : ''}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Accordéons (dépliants) de paramètres */}
       <div className="space-y-3">
+        {showCat('app') && (
+          <>
+            {settingsCategory === 'all' && (
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 pt-1">
+                1. Compte, appareil & apparence
+              </div>
+            )}
         {/* Dépliant Cloud Firebase (optionnel) */}
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] overflow-hidden">
           <button
@@ -277,7 +359,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-sky-500/10 border border-sky-500/25 flex items-center justify-center shrink-0">
                 {firebaseUser ? (
-                  <Cloud className="w-4 h-4 text-emerald-400" />
+                  <Cloud className={`w-4 h-4 ${isCloudVerified ? 'text-emerald-400' : 'text-amber-400'}`} />
                 ) : (
                   <CloudOff className="w-4 h-4 text-slate-400" />
                 )}
@@ -288,7 +370,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
                 <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
                   {firebaseUser
-                    ? `Synchronisé (${firebaseUser.displayName || 'Google'})`
+                    ? isCloudVerified
+                      ? `Synchronisé (${firebaseUser.displayName || firebaseUser.email || 'Cloud'})`
+                      : `E-mail à vérifier (${firebaseUser.email || 'compte'})`
                     : 'Local uniquement — sauvegarder ÉOL et variantes dans le Cloud'}
                 </div>
               </div>
@@ -305,10 +389,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <span
                   className={`inline-block text-xs font-semibold ${
-                    firebaseUser ? 'text-emerald-400' : 'text-slate-400'
+                    isCloudVerified
+                      ? 'text-emerald-400'
+                      : firebaseUser
+                        ? 'text-amber-400'
+                        : 'text-slate-400'
                   }`}
                 >
-                  {firebaseUser ? 'Synchronisé' : 'Local uniquement'}
+                  {isCloudVerified
+                    ? 'Synchronisé'
+                    : firebaseUser
+                      ? 'E-mail non vérifié — synchro en pause'
+                      : 'Local uniquement'}
                 </span>
                 <button
                   type="button"
@@ -321,39 +413,71 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
 
               <p className="text-xs text-slate-600 dark:text-slate-400">
-                Restez 100 % sans compte obligatoire, ou reliez Google pour sauvegarder votre ÉOL, vos variantes et vos parties entre téléphone et ordinateur.
+                Restez 100 % sans compte obligatoire, ou reliez Google / un e-mail pour sauvegarder votre ÉOL, vos éclats d’or et vos variantes entre téléphone et ordinateur.
               </p>
               <p className="text-xs text-sky-700 dark:text-sky-300 bg-sky-500/10 border border-sky-500/25 rounded-xl px-3 py-2 leading-relaxed">
-                {firebaseUser
+                {isCloudVerified
                   ? 'Vos variantes publiques sont enregistrées dans le Cloud : tout le monde peut en profiter durablement dans « Découvrir ».'
                   : 'Tout le monde pourra profiter durablement de vos variantes publiques dans « Découvrir » si vous synchronisez avec Firebase.'}
               </p>
               {firebaseUser ? (
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <button
-                    type="button"
-                    disabled={syncing}
-                    onClick={async () => {
-                      setSyncing(true);
-                      await onSyncAllNow();
-                      loadLeaderboard();
-                      setSyncing(false);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-xs min-h-[40px]"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                    <span>Synchroniser maintenant</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onDisconnectCloud}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs min-h-[40px]"
-                  >
-                    Déconnecter ({firebaseUser.displayName || 'Google'})
-                  </button>
+                <div className="space-y-2.5 pt-1">
+                  {!isCloudVerified && (
+                    <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-200 space-y-2">
+                      <p>
+                        Votre compte ({firebaseUser.email || 'Cloud'}) est connecté, mais votre adresse e-mail n’est pas encore vérifiée. Cliquez sur le lien reçu par e-mail (pensez aux spams) puis appuyez sur « Actualiser ».
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {onReloadCloudUser && (
+                          <button
+                            type="button"
+                            disabled={cloudConnecting}
+                            onClick={() => void onReloadCloudUser()}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold text-xs"
+                          >
+                            <RefreshCw className={`w-3.5 h-3.5 ${cloudConnecting ? 'animate-spin' : ''}`} />
+                            <span>J’ai validé — Actualiser</span>
+                          </button>
+                        )}
+                        {onResendVerificationEmail && (
+                          <button
+                            type="button"
+                            onClick={() => void onResendVerificationEmail()}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-400/50 text-amber-200 hover:bg-amber-500/10 text-xs font-medium"
+                          >
+                            Renvoyer l’e-mail
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={syncing || !isCloudVerified}
+                      onClick={async () => {
+                        setSyncing(true);
+                        await onSyncAllNow();
+                        loadLeaderboard();
+                        setSyncing(false);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-semibold text-xs min-h-[40px]"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                      <span>Synchroniser maintenant</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onDisconnectCloud}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs min-h-[40px]"
+                    >
+                      Déconnecter ({firebaseUser.displayName || firebaseUser.email || 'Cloud'})
+                    </button>
+                  </div>
                 </div>
               ) : (
-                <div className="space-y-2.5">
+                <div className="space-y-3">
                   <button
                     type="button"
                     disabled={cloudConnecting}
@@ -362,9 +486,87 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   >
                     <Cloud className={`w-4 h-4 ${cloudConnecting ? 'animate-pulse' : ''}`} />
                     <span>
-                      {cloudConnecting ? 'Connexion Google en cours…' : 'Synchroniser avec Google (Firebase)'}
+                      {cloudConnecting ? 'Connexion en cours…' : 'Synchroniser avec Google (Firebase)'}
                     </span>
                   </button>
+
+                  {onConnectEmailCloud && (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        const ok = await onConnectEmailCloud(cloudEmail, cloudPassword, cloudEmailMode);
+                        if (ok) setCloudPassword('');
+                      }}
+                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0f151f] p-3.5 space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                          Connexion par e-mail (compatible tous navigateurs)
+                        </span>
+                        <div className="flex gap-1 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() => setCloudEmailMode('login')}
+                            className={`px-2 py-1 rounded-md border ${
+                              cloudEmailMode === 'login'
+                                ? 'border-sky-500 bg-sky-500/15 text-sky-400 font-semibold'
+                                : 'border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-400'
+                            }`}
+                          >
+                            Se connecter
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setCloudEmailMode('signup')}
+                            className={`px-2 py-1 rounded-md border ${
+                              cloudEmailMode === 'signup'
+                                ? 'border-sky-500 bg-sky-500/15 text-sky-400 font-semibold'
+                                : 'border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-400'
+                            }`}
+                          >
+                            Créer un compte
+                          </button>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input
+                          type="email"
+                          value={cloudEmail}
+                          onChange={(e) => setCloudEmail(e.target.value)}
+                          placeholder="votre@email.com"
+                          autoComplete="email"
+                          className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#151c27] px-3 py-2 text-xs"
+                        />
+                        <input
+                          type="password"
+                          value={cloudPassword}
+                          onChange={(e) => setCloudPassword(e.target.value)}
+                          placeholder="Mot de passe (6+ car.)"
+                          autoComplete={cloudEmailMode === 'signup' ? 'new-password' : 'current-password'}
+                          className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#151c27] px-3 py-2 text-xs"
+                        />
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <button
+                          type="submit"
+                          disabled={cloudConnecting}
+                          className="px-3.5 py-2 rounded-lg bg-slate-900 dark:bg-slate-800 hover:border-sky-400 border border-slate-700 text-white text-xs font-semibold min-h-[36px]"
+                        >
+                          {cloudEmailMode === 'signup' ? 'Créer & synchroniser' : 'Connexion E-mail'}
+                        </button>
+                        {cloudEmailMode === 'login' && onSendPasswordReset && (
+                          <button
+                            type="button"
+                            onClick={() => void onSendPasswordReset(cloudEmail)}
+                            className="text-[11px] text-sky-400 hover:underline"
+                          >
+                            Mot de passe oublié ?
+                          </button>
+                        )}
+                      </div>
+                    </form>
+                  )}
+
                   {cloudAuthError && (
                     <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200 leading-relaxed space-y-1.5">
                       <p>{cloudAuthError}</p>
@@ -755,7 +957,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           )}
         </section>
+          </>
+        )}
 
+        {showCat('progress') && (
+          <>
+            {settingsCategory === 'all' && (
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 pt-2">
+                2. Profil, carte de combat & récompenses
+              </div>
+            )}
         {/* Dépliant Profil & Statistiques ÉOL */}
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] overflow-hidden">
           <button
@@ -1059,8 +1270,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   Éclats d’or
                 </div>
                 <div className="text-xs text-slate-500 dark:text-slate-400 truncate font-mono-num">
-                  {goldCoins} éclat{goldCoins > 1 ? 's' : ''} · {unlockedEffects.length} récompense{unlockedEffects.length > 1 ? 's' : ''}
-                  {nextSmallMilestone ? ` · prochain palier à ${nextSmallMilestone.coinsRequired} éclats` : ''}
+                  {goldCoins.toLocaleString('fr-FR')} éclat{goldCoins > 1 ? 's' : ''} · {unlockedEffects.length} récompense{unlockedEffects.length > 1 ? 's' : ''}
+                  {pendingUltraBoxes > 0
+                    ? ` · ${pendingUltraBoxes} Boîte${pendingUltraBoxes > 1 ? 's' : ''} Ultra`
+                    : nextSmallMilestone
+                      ? ` · prochain palier à ${nextSmallMilestone.coinsRequired} éclats`
+                      : ''}
                 </div>
               </div>
             </div>
@@ -1118,6 +1333,183 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     prochain à {nextTitleInfo.threshold.toLocaleString('fr-FR')} éclats
                   </div>
                 </div>
+              </div>
+
+              {/* Boîte Mystère Ultra */}
+              <div className="quest-bg-nacree rounded-2xl border p-4 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-slate-50">
+                      <Gift className="w-4 h-4 text-fuchsia-600 dark:text-fuchsia-300 shrink-0" />
+                      <span>Boîte Mystère Ultra</span>
+                    </div>
+                    <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
+                      Débloquée uniquement via une quête Prodigieuse (0,5 %) ou au palier des 100 000 éclats d’or. Contient au hasard entre 100 et 186 éclats, une pièce spéciale, un titre exclusif ou un plateau spécial.
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      Coffres ouverts
+                    </div>
+                    <div className="text-base font-extrabold font-mono-num text-fuchsia-700 dark:text-fuchsia-200">
+                      {ultraBoxesOpened}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] text-slate-700 dark:text-slate-200">
+                    <span>Palier 100 000 éclats d’or</span>
+                    <span className="font-mono-num font-semibold">
+                      {goldCoins >= GOLD_100K_BOX_THRESHOLD
+                        ? 'Atteint ✓'
+                        : `${goldCoins.toLocaleString('fr-FR')} / 100 000 (${gold100kProgressPct}%)`}
+                    </span>
+                  </div>
+                  <div className="h-2 rounded-full bg-white/70 dark:bg-slate-950/60 border border-fuchsia-400/30 overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-amber-400 via-fuchsia-400 to-sky-400 transition-all"
+                      style={{ width: `${Math.max(goldCoins > 0 ? 2 : 0, gold100kProgressPct)}%` }}
+                    />
+                  </div>
+                </div>
+
+                {pendingUltraBoxes > 0 && onOpenUltraBox && (
+                  <button
+                    type="button"
+                    onClick={onOpenUltraBox}
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs shadow-sm min-h-[42px]"
+                  >
+                    <Sparkles className="w-4 h-4 shrink-0" />
+                    <span>
+                      Ouvrir la Boîte Mystère Ultra ({pendingUltraBoxes} prête
+                      {pendingUltraBoxes > 1 ? 's' : ''})
+                    </span>
+                  </button>
+                )}
+
+                {(unlockedUltraPieces.length > 0 ||
+                  unlockedUltraBoards.length > 0 ||
+                  unlockedUltraTitles.length > 0) && (
+                  <div className="pt-2 border-t border-slate-900/10 dark:border-white/15 space-y-2.5">
+                    {unlockedUltraPieces.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                          Pièces spéciales débloquées ({unlockedUltraPieces.length})
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {unlockedUltraPieces.map((piece) => (
+                            <div
+                              key={piece.id}
+                              className="rounded-xl border border-slate-900/15 dark:border-white/20 bg-white/80 dark:bg-slate-950/60 p-2.5 flex items-center gap-2.5 text-xs"
+                            >
+                              <ChessPieceArtwork
+                                pieceId={piece.id}
+                                symbol={piece.symbol}
+                                side="white"
+                                lightColor={piece.light}
+                                darkColor={piece.dark}
+                                texture={piece.texture}
+                                mode="board"
+                                className="w-8 h-8 shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <div className="font-bold text-slate-900 dark:text-slate-100 truncate">
+                                  {piece.name}
+                                </div>
+                                <div className="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-2">
+                                  {piece.powers || piece.customMoves}
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {unlockedUltraBoards.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-1">
+                          <Grid className="w-3.5 h-3.5" />
+                          <span>Plateaux spéciaux débloqués ({unlockedUltraBoards.length})</span>
+                        </div>
+                        <div className="space-y-1.5">
+                          {unlockedUltraBoards.map((item) => {
+                            const applied =
+                              settings.boardTexture === item.board.texture &&
+                              settings.boardLight.toLowerCase() === item.board.light.toLowerCase() &&
+                              settings.boardDark.toLowerCase() === item.board.dark.toLowerCase();
+                            return (
+                              <div
+                                key={item.rewardId}
+                                className="rounded-xl border border-slate-900/15 dark:border-white/20 bg-white/80 dark:bg-slate-950/60 p-2.5 flex items-center justify-between gap-2 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <div className="font-bold text-slate-900 dark:text-slate-100">
+                                    {item.name}
+                                  </div>
+                                  <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                                    {item.description}
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onUpdateSettings({
+                                      ...settings,
+                                      boardTexture: item.board.texture,
+                                      boardLight: item.board.light,
+                                      boardDark: item.board.dark,
+                                    });
+                                    onNotify(`Plateau « ${item.name} » appliqué !`);
+                                  }}
+                                  className={`px-2.5 py-1.5 rounded-lg font-bold text-[11px] shrink-0 ${
+                                    applied
+                                      ? 'border border-emerald-500/60 bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                                      : 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                                  }`}
+                                >
+                                  {applied ? '✓ Appliqué' : 'Appliquer'}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {unlockedUltraTitles.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                          Titres exclusifs Ultra ({unlockedUltraTitles.length})
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {unlockedUltraTitles.map((item) => {
+                            const equipped = resolveEquippedTitle(profile) === item.title;
+                            return (
+                              <button
+                                key={item.rewardId}
+                                type="button"
+                                onClick={() => {
+                                  onUpdateProfile({ ...profile, equippedTitle: item.title });
+                                  onNotify(`Titre équipé : « ${item.title} »`);
+                                }}
+                                className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold ${
+                                  equipped
+                                    ? 'border-amber-500 bg-amber-400/25 text-slate-900 dark:text-amber-200'
+                                    : 'border-slate-900/15 dark:border-white/20 bg-white/80 dark:bg-slate-950/60 text-slate-800 dark:text-slate-200'
+                                }`}
+                              >
+                                ✦ {item.title}
+                                {equipped ? ' ✓' : ''}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* 1. Petites récompenses : tous les 10 */}
@@ -1807,7 +2199,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           )}
         </section>
+          </>
+        )}
 
+        {showCat('app') && (
+          <>
+            {settingsCategory === 'all' && (
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 pt-2">
+                3. Audio, classements & aide
+              </div>
+            )}
         {/* Dépliant Son */}
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] overflow-hidden">
           <button
@@ -1876,7 +2277,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           )}
         </section>
+          </>
+        )}
 
+        {showCat('community') && (
+          <>
+            {settingsCategory === 'all' && !showCat('app') && (
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 pt-2">
+                3. Classements, tutoriel & données
+              </div>
+            )}
         {/* Dépliant Classement ÉOL Cloud */}
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] overflow-hidden">
           <button
@@ -2233,6 +2643,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           )}
         </section>
+          </>
+        )}
       </div>
 
       {infoModal &&

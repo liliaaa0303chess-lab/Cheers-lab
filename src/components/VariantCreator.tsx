@@ -588,6 +588,13 @@ export const VariantCreator: React.FC<VariantCreatorProps> = ({
           </div>
           <button
             type="button"
+            onClick={onOpenPieceCreator}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 hover:border-sky-400 text-xs sm:text-sm font-medium min-h-[44px]"
+          >
+            <span>Atelier de pièces →</span>
+          </button>
+          <button
+            type="button"
             onClick={() => onChangeDraft(createEmptyDraftVariant(profile))}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-sm min-h-[44px]"
           >

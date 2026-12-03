@@ -73,8 +73,14 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const [showReplayBoard, setShowReplayBoard] = useState(false);
   const [isReplayFullscreen, setIsReplayFullscreen] = useState(false);
   const [openOpponentMenuId, setOpenOpponentMenuId] = useState<string | null>(null);
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'wins' | 'losses' | 'created'>('all');
 
-  const displayedHistory = history;
+  const displayedHistory = useMemo(() => {
+    if (historyFilter === 'wins') return history.filter((r) => r.result === 'win');
+    if (historyFilter === 'losses') return history.filter((r) => r.result === 'loss');
+    if (historyFilter === 'created') return history.filter((r) => r.type === 'Variante créée');
+    return history;
+  }, [history, historyFilter]);
 
   const isFriendRecord = (rec: GameRecord) =>
     Boolean(rec.opponentUid && friends.some((f) => f.uid === rec.opponentUid));
@@ -212,18 +218,52 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-50">
-          Historique des parties
-        </h1>
-        <p className="text-sm text-slate-600 dark:text-slate-400">
-          Ouvrez une partie pour la revoir coup par coup ou cliquez sur un adversaire pour consulter son profil ou lui envoyer une demande d’ami.
-        </p>
+      <div className="space-y-3">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-50">
+            Historique des parties
+          </h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400">
+            Ouvrez une partie pour la revoir coup par coup ou cliquez sur un adversaire pour voir son profil ou l’ajouter en ami.
+          </p>
+        </div>
+        {history.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  ['all', `Tout (${history.length})`],
+                  ['wins', `Victoires (${history.filter((r) => r.result === 'win').length})`],
+                  ['losses', `Défaites (${history.filter((r) => r.result === 'loss').length})`],
+                  ['created', `Créations (${history.filter((r) => r.type === 'Variante créée').length})`],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setHistoryFilter(id)}
+                  className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+                    historyFilter === id
+                      ? 'border-sky-400 bg-sky-500/15 text-sky-600 dark:text-sky-300'
+                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] text-slate-600 dark:text-slate-400 hover:border-slate-400'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <span className="text-xs font-mono-num text-slate-500 dark:text-slate-400">
+              {history.filter((r) => Boolean(r.replayMoves?.length)).length} replays disponibles
+            </span>
+          </div>
+        )}
       </div>
 
       {displayedHistory.length === 0 ? (
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] p-8 text-center text-sm text-slate-500">
-          Aucune partie ou analyse enregistrée pour le moment.
+          {history.length === 0
+            ? 'Aucune partie ou analyse enregistrée pour le moment.'
+            : 'Aucun élément pour ce filtre.'}
         </div>
       ) : (() => {
         const playedRecords = displayedHistory.filter((rec) => rec.type !== 'Variante créée');

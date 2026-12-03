@@ -17,12 +17,14 @@ assert.equal(userProps.goldEffectIds.maxItems, 256);
 assert.equal(userProps.disabledGoldEffects.maxItems, 256);
 assert.equal(userProps.botRebellion16Unlocked.type, 'boolean');
 assert.equal(userProps.botRespectUnlocked.type, 'boolean');
+assert.equal(userProps.ultraRewardIds.maxItems, 64);
 
 // 2. Default deny & verified user primitives exist
 assert.match(rulesText, /allow read, write:\s*if false;/);
 assert.match(rulesText, /function isVerifiedUser\(\)/);
 assert.match(rulesText, /data\.goldEffectIds\.size\(\)\s*<=\s*256/);
 assert.match(rulesText, /data\.disabledGoldEffects\.size\(\)\s*<=\s*256/);
+assert.match(rulesText, /data\.ultraRewardIds\.size\(\)\s*<=\s*64/);
 
 // 3. Anti-update-gap parity between isValidUserProfile and /users/{userId} update affectedKeys
 for (const key of [
@@ -31,6 +33,7 @@ for (const key of [
   'botRebellionUnlocked',
   'botRebellion16Unlocked',
   'botRespectUnlocked',
+  'ultraRewardIds',
 ]) {
   const occurrences = rulesText.split(`'${key}'`).length - 1;
   assert.ok(

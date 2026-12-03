@@ -2,6 +2,7 @@ import { makeDefaultBoard } from '../engine/chessEngine';
 import type {
   BattleCardGoldDecorations,
   BattleCardStyle,
+  BoardConfig,
   BoardTexture,
   PieceDef,
   PieceTexture,
@@ -2232,6 +2233,12 @@ export function getUnlockedTitlesForProfile(profile: Profile): string[] {
   if (profile.botRespectUnlocked) {
     titles.push('Respect Éternel des Bots');
   }
+  const ownedUltra = new Set(profile.ultraRewardIds || []);
+  for (const item of ULTRA_MYSTERY_TITLES) {
+    if (ownedUltra.has(item.rewardId)) {
+      titles.push(item.title);
+    }
+  }
   const maxTier = Math.floor(coins / 1000);
   const safeDisplayTiers = Math.min(maxTier, 500);
   for (let tier = 1; tier <= safeDisplayTiers; tier++) {
@@ -2341,4 +2348,341 @@ export function getNewlyUnlockedGoldRewards(
 
   return unlocked.sort((a, b) => a.coinsRequired - b.coinsRequired);
 }
+
+// ---------- Boîte Mystère Ultra (Quêtes Prodigieuses & Palier 100 000 Éclats) ----------
+export const GOLD_100K_BOX_THRESHOLD = 100_000;
+
+export const ULTRA_MYSTERY_PIECES: PieceDef[] = [
+  {
+    id: 'ultra:sovereign_pearl',
+    name: 'Souveraine Nacrée',
+    symbol: '🐚',
+    visibility: 'private',
+    moves: {
+      rook: true,
+      bishop: true,
+      knight: true,
+      king: false,
+      pawn: false,
+      maxRange: 4,
+      canJump: true,
+    },
+    customMoves: 'Tour + Fou portée 4 + saut de Cavalier',
+    powerType: 'shield',
+    powers: 'Armure nacrée (2 utilisations) : protège une pièce contre une capture.',
+    conditions: 'Exclusivité Boîte Mystère Ultra',
+    limits: 2,
+    limitsText: '2 boucliers',
+    texture: 'marble',
+    light: '#fdf4ff',
+    dark: '#701a75',
+    description: 'Pièce rarissime issue d’une Boîte Mystère Ultra : allie portée royale et bouclier nacré.',
+  },
+  {
+    id: 'ultra:astralis',
+    name: 'Astralis',
+    symbol: '🌠',
+    visibility: 'private',
+    moves: {
+      rook: false,
+      bishop: true,
+      knight: true,
+      king: true,
+      pawn: false,
+      maxRange: 5,
+      canJump: true,
+    },
+    customMoves: 'Diagonales portée 5 + saut de Cavalier + pas royal',
+    powerType: 'teleport',
+    powers: 'Saut astral (2 utilisations) : téléportation vers une case libre.',
+    conditions: 'Exclusivité Boîte Mystère Ultra',
+    limits: 2,
+    limitsText: '2 téléportations',
+    texture: 'metal',
+    light: '#ecfeff',
+    dark: '#0e7490',
+    description: 'Pièce cosmique exclusive des Boîtes Mystères Ultra, dotée de téléportation astrale.',
+  },
+  {
+    id: 'ultra:prism_archon',
+    name: 'Archonte du Prisme',
+    symbol: '🔮',
+    visibility: 'private',
+    moves: {
+      rook: true,
+      bishop: true,
+      knight: false,
+      king: true,
+      pawn: false,
+      maxRange: 4,
+      canJump: false,
+    },
+    customMoves: 'Lignes et diagonales portée 4',
+    powerType: 'duplicate',
+    powers: 'Réfraction (1 utilisation) : duplique l’Archonte sur une case adjacente libre.',
+    conditions: 'Exclusivité Boîte Mystère Ultra',
+    limits: 1,
+    limitsText: '1 duplication',
+    texture: 'marble',
+    light: '#f5f3ff',
+    dark: '#5b21b6',
+    description: 'Pièce prismatique capable de se dédoubler dans les parties décisives.',
+  },
+  {
+    id: 'ultra:lunar_specter',
+    name: 'Spectre Lunaire',
+    symbol: '🌒',
+    visibility: 'private',
+    moves: {
+      rook: true,
+      bishop: false,
+      knight: true,
+      king: true,
+      pawn: false,
+      maxRange: 3,
+      canJump: true,
+    },
+    customMoves: 'Lignes portée 3 + saut de Cavalier',
+    powerType: 'invisibility',
+    powers: 'Voile lunaire (2 utilisations) : dissimule la pièce pendant 2 tours.',
+    conditions: 'Exclusivité Boîte Mystère Ultra',
+    limits: 2,
+    limitsText: '2 camouflages',
+    texture: 'stone',
+    light: '#f1f5f9',
+    dark: '#1e293b',
+    description: 'Chasseur furtif des Boîtes Mystères Ultra qui frappe depuis l’ombre.',
+  },
+  {
+    id: 'ultra:solaris_vanguard',
+    name: 'Avant-Garde Solaris',
+    symbol: '🌞',
+    visibility: 'private',
+    moves: {
+      rook: true,
+      bishop: true,
+      knight: false,
+      king: true,
+      pawn: false,
+      maxRange: 0,
+      canJump: false,
+    },
+    customMoves: 'Dame complète',
+    powerType: 'transform',
+    powers: 'Transmutation solaire (1 utilisation) : transforme une pièce alliée proche.',
+    conditions: 'Exclusivité Boîte Mystère Ultra',
+    limits: 1,
+    limitsText: '1 transmutation',
+    texture: 'metal',
+    light: '#fffbeb',
+    dark: '#b45309',
+    description: 'Pièce solaire souveraine débloquée uniquement via une Boîte Mystère Ultra.',
+  },
+];
+
+export const ULTRA_MYSTERY_TITLES: { rewardId: string; title: string; description: string }[] = [
+  {
+    rewardId: 'ultra_title_prodigieux',
+    title: 'Prodigieux de Chess Lab',
+    description: 'Titre rare obtenu en ouvrant une Boîte Mystère Ultra.',
+  },
+  {
+    rewardId: 'ultra_title_nacre',
+    title: 'Gardien du Nacre',
+    description: 'Distinction nacrée réservée aux vainqueurs de défis impossibles.',
+  },
+  {
+    rewardId: 'ultra_title_coffre',
+    title: 'Souverain du Coffre Ultra',
+    description: 'Symbole de prestige tiré au hasard dans une Boîte Mystère Ultra.',
+  },
+  {
+    rewardId: 'ultra_title_impossibles',
+    title: 'Maître des Quêtes Impossibles',
+    description: 'Prouve votre sang-froid face aux quêtes les plus extrêmes.',
+  },
+  {
+    rewardId: 'ultra_title_legende',
+    title: 'Légende Nacrée',
+    description: 'Titre lumineux exclusif des récompenses Ultra.',
+  },
+];
+
+function makeUltraBoardConfig(opts: {
+  id: string;
+  name: string;
+  texture: BoardTexture;
+  light: string;
+  dark: string;
+  special: number[];
+  specialEffectType: BoardConfig['specialEffectType'];
+  specialEffect: string;
+}): BoardConfig {
+  const board = makeDefaultBoard(8, 8);
+  board.id = opts.id;
+  board.name = opts.name;
+  board.visibility = 'private';
+  board.texture = opts.texture;
+  board.light = opts.light;
+  board.dark = opts.dark;
+  board.special = opts.special;
+  board.specialEffectType = opts.specialEffectType;
+  board.specialEffect = opts.specialEffect;
+  return board;
+}
+
+export const ULTRA_MYSTERY_BOARDS: {
+  rewardId: string;
+  name: string;
+  description: string;
+  board: BoardConfig;
+}[] = [
+  {
+    rewardId: 'ultra:board_nacre',
+    name: 'Échiquier Nacre Impérial',
+    description: 'Marbre irisé nacre et améthyste avec sanctuaire protecteur central.',
+    board: makeUltraBoardConfig({
+      id: 'ultra:board_nacre',
+      name: 'Échiquier Nacre Impérial',
+      texture: 'marble',
+      light: '#fdf4ff',
+      dark: '#7e5a8d',
+      special: [27, 28, 35, 36],
+      specialEffectType: 'shield',
+      specialEffect: 'Sanctuaire nacré : protège la pièce qui contrôle le centre.',
+    }),
+  },
+  {
+    rewardId: 'ultra:board_aurora',
+    name: 'Sanctuaire Aurore Boréale',
+    description: 'Cases nocturnes boréales équipées de 4 portails de téléportation.',
+    board: makeUltraBoardConfig({
+      id: 'ultra:board_aurora',
+      name: 'Sanctuaire Aurore Boréale',
+      texture: 'night',
+      light: '#ecfeff',
+      dark: '#0f4c5c',
+      special: [18, 21, 42, 45],
+      specialEffectType: 'teleport',
+      specialEffect: 'Portails boréaux aux 4 angles intérieurs.',
+    }),
+  },
+  {
+    rewardId: 'ultra:board_opal',
+    name: 'Cour d’Opale Solaire',
+    description: 'Échiquier nuit dorée aux cases d’élan solaire double action.',
+    board: makeUltraBoardConfig({
+      id: 'ultra:board_opal',
+      name: 'Cour d’Opale Solaire',
+      texture: 'gold_night',
+      light: '#fff7ed',
+      dark: '#9a3412',
+      special: [27, 36],
+      specialEffectType: 'double_action',
+      specialEffect: 'Cases solaires : offrent une action bonus en plein duel.',
+    }),
+  },
+  {
+    rewardId: 'ultra:board_prisme',
+    name: 'Prisme Astral',
+    description: 'Marbre stellaire avec nexus de promotion rapide au centre.',
+    board: makeUltraBoardConfig({
+      id: 'ultra:board_prisme',
+      name: 'Prisme Astral',
+      texture: 'marble',
+      light: '#f5f3ff',
+      dark: '#4c1d95',
+      special: [28, 35],
+      specialEffectType: 'promote',
+      specialEffect: 'Nexus astral : accélère la promotion des pièces.',
+    }),
+  },
+];
+
+export function getUnlockedUltraPieces(profile: Profile): PieceDef[] {
+  const owned = new Set(profile.ultraRewardIds || []);
+  return ULTRA_MYSTERY_PIECES.filter((piece) => owned.has(piece.id));
+}
+
+export function getUnlockedUltraBoards(profile: Profile): typeof ULTRA_MYSTERY_BOARDS {
+  const owned = new Set(profile.ultraRewardIds || []);
+  return ULTRA_MYSTERY_BOARDS.filter((item) => owned.has(item.rewardId));
+}
+
+export type UltraMysteryBoxRewardKind = 'gold' | 'piece' | 'title' | 'board';
+
+export interface UltraMysteryBoxReward {
+  kind: UltraMysteryBoxRewardKind;
+  rewardId?: string;
+  goldAmount?: number;
+  piece?: PieceDef;
+  title?: string;
+  board?: BoardConfig;
+  label: string;
+  description: string;
+}
+
+export function rollUltraMysteryBoxReward(
+  profile: Profile,
+  rng: () => number = Math.random
+): UltraMysteryBoxReward {
+  const owned = new Set(profile.ultraRewardIds || []);
+  const availablePieces = ULTRA_MYSTERY_PIECES.filter((p) => !owned.has(p.id));
+  const availableTitles = ULTRA_MYSTERY_TITLES.filter((t) => !owned.has(t.rewardId));
+  const availableBoards = ULTRA_MYSTERY_BOARDS.filter((b) => !owned.has(b.rewardId));
+
+  const categories: UltraMysteryBoxRewardKind[] = ['gold'];
+  if (availablePieces.length > 0) categories.push('piece');
+  if (availableTitles.length > 0) categories.push('title');
+  if (availableBoards.length > 0) categories.push('board');
+
+  const safePick = <T,>(arr: T[]): T => {
+    const idx = Math.min(arr.length - 1, Math.max(0, Math.floor(rng() * arr.length)));
+    return arr[idx];
+  };
+
+  const chosenKind = safePick(categories);
+
+  if (chosenKind === 'piece' && availablePieces.length > 0) {
+    const piece = safePick(availablePieces);
+    return {
+      kind: 'piece',
+      rewardId: piece.id,
+      piece,
+      label: `Pièce spéciale : ${piece.symbol} ${piece.name}`,
+      description: piece.description,
+    };
+  }
+
+  if (chosenKind === 'title' && availableTitles.length > 0) {
+    const titleObj = safePick(availableTitles);
+    return {
+      kind: 'title',
+      rewardId: titleObj.rewardId,
+      title: titleObj.title,
+      label: `Titre exclusif : « ${titleObj.title} »`,
+      description: titleObj.description,
+    };
+  }
+
+  if (chosenKind === 'board' && availableBoards.length > 0) {
+    const boardObj = safePick(availableBoards);
+    return {
+      kind: 'board',
+      rewardId: boardObj.rewardId,
+      board: { ...boardObj.board },
+      label: `Plateau spécial : ${boardObj.name}`,
+      description: boardObj.description,
+    };
+  }
+
+  const goldAmount = 100 + Math.min(86, Math.max(0, Math.floor(rng() * 87)));
+  return {
+    kind: 'gold',
+    goldAmount,
+    label: `+${goldAmount} Éclats d’or`,
+    description: 'Trésor aléatoire (entre 100 et 186 éclats d’or) extrait de la Boîte Mystère Ultra !',
+  };
+}
+
 

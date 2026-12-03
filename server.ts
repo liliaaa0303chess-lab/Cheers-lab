@@ -150,6 +150,7 @@ interface QueueEntry {
   nickname: string;
   eol: number;
   mode: 'specific' | 'random';
+  allowAnyVariant?: boolean;
   competitive: boolean;
   variantId: string | null;
   variantSnapshot?: Variant;
@@ -224,11 +225,14 @@ function safeSend(ws: WebSocket, payload: unknown) {
 
 function generateRoomCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let out = '';
-  for (let i = 0; i < 6; i++) {
-    out += chars[crypto.randomInt(0, chars.length)];
+  for (let attempt = 0; attempt < 25; attempt++) {
+    let out = '';
+    for (let i = 0; i < 6; i++) {
+      out += chars[crypto.randomInt(0, chars.length)];
+    }
+    if (!roomByCode.has(out)) return out;
   }
-  return out;
+  return `${Date.now().toString(36).toUpperCase().slice(-6)}`;
 }
 
 function buildInitialClocks(variant: Variant): Record<PlayerSide, number> {
@@ -415,87 +419,100 @@ function tryMatchQueue() {
     }
   }
 
-  // 2. Standard 2-player ELO-balanced matchmaking (tight gap early -> full pool before 10s expiry)
-  for (let i = 0; i < matchmakingQueue.length; i++) {
-    const a = matchmakingQueue[i];
-    if (a.ws.readyState !== WebSocket.OPEN) continue;
+  // 2. Standard 2-player ELO-balanced matchmaking (exact variant priority -> cross-variant fallback after 3.5s)
+  for (let pass = 0; pass < 2; pass++) {
+    const allowCrossVariantPass = pass === 1;
+    for (let i = 0; i < matchmakingQueue.length; i++) {
+      const a = matchmakingQueue[i];
+      if (a.ws.readyState !== WebSocket.OPEN) continue;
+      if ((a.variantSnapshot?.players || 2) > 2) continue;
 
-    let bestIdx = -1;
-    let bestDiff = Infinity;
+      let bestIdx = -1;
+      let bestDiff = Infinity;
 
-    for (let j = i + 1; j < matchmakingQueue.length; j++) {
-      const b = matchmakingQueue[j];
-      if (b.ws.readyState !== WebSocket.OPEN) continue;
-      if (a.userId === b.userId) continue;
+      for (let j = i + 1; j < matchmakingQueue.length; j++) {
+        const b = matchmakingQueue[j];
+        if (b.ws.readyState !== WebSocket.OPEN) continue;
+        if (a.userId === b.userId) continue;
+        if ((b.variantSnapshot?.players || 2) > 2) continue;
+        if (a.competitive !== b.competitive) continue;
 
-      const compatible =
-        a.competitive === b.competitive &&
-        ((a.mode === 'random' && b.mode === 'random') ||
+        const waitSec = Math.max((now - a.joinedAt) / 1000, (now - b.joinedAt) / 1000);
+        const exactOrRandomMatch =
+          (a.mode === 'random' && b.mode === 'random') ||
           (a.mode === 'specific' && b.mode === 'specific' && a.variantId === b.variantId) ||
           (a.mode === 'specific' && b.mode === 'random') ||
-          (a.mode === 'random' && b.mode === 'specific'));
+          (a.mode === 'random' && b.mode === 'specific');
 
-      if (!compatible) continue;
+        const crossVariantFallback =
+          allowCrossVariantPass &&
+          waitSec >= 3.5 &&
+          a.allowAnyVariant !== false &&
+          b.allowAnyVariant !== false;
 
-      const waitSec = Math.max((now - a.joinedAt) / 1000, (now - b.joinedAt) / 1000);
-      const maxGap = waitSec >= 6.5 ? 99999 : waitSec >= 3 ? 600 : 220;
-      const diff = Math.abs(a.eol - b.eol);
-      if (diff <= maxGap && diff < bestDiff) {
-        bestDiff = diff;
-        bestIdx = j;
-      }
-    }
+        if (!exactOrRandomMatch && !crossVariantFallback) continue;
 
-    if (bestIdx !== -1) {
-      const b = matchmakingQueue[bestIdx];
-      matchmakingQueue = matchmakingQueue.filter((_, idx) => idx !== i && idx !== bestIdx);
-
-      let chosenVariant: Variant | undefined;
-      const targetId = a.variantId || b.variantId;
-      if (targetId) {
-        chosenVariant =
-          db.variants.find((v) => v.id === targetId) ||
-          a.variantSnapshot ||
-          b.variantSnapshot;
-      }
-      if (!chosenVariant) {
-        const pubs = db.variants.filter((v) => v.visibility === 'public');
-        chosenVariant = pubs[crypto.randomInt(0, Math.max(1, pubs.length))] || db.variants[0];
+        const maxGap = waitSec >= 6.5 ? 99999 : waitSec >= 3 ? 750 : 260;
+        const diff = Math.abs(a.eol - b.eol);
+        if (diff <= maxGap && diff < bestDiff) {
+          bestDiff = diff;
+          bestIdx = j;
+        }
       }
 
-      if (!chosenVariant) continue;
+      if (bestIdx !== -1) {
+        const b = matchmakingQueue[bestIdx];
+        matchmakingQueue = matchmakingQueue.filter((_, idx) => idx !== i && idx !== bestIdx);
 
-      const roomId = crypto.randomUUID();
-      const code = generateRoomCode();
-      const targetPlayers = Math.max(2, Math.min(6, chosenVariant.players || 2));
+        const older = a.joinedAt <= b.joinedAt ? a : b;
+        const newer = older === a ? b : a;
+        let chosenVariant: Variant | undefined;
+        const targetId = older.variantId || newer.variantId;
+        if (targetId) {
+          chosenVariant =
+            db.variants.find((v) => v.id === targetId) ||
+            older.variantSnapshot ||
+            newer.variantSnapshot;
+        }
+        if (!chosenVariant) {
+          const pubs = db.variants.filter((v) => v.visibility === 'public' && (v.players || 2) === 2);
+          chosenVariant = pubs[crypto.randomInt(0, Math.max(1, pubs.length))] || db.variants[0];
+        }
 
-      const room: OnlineRoom = {
-        roomId,
-        code,
-        variant: chosenVariant,
-        competitive: a.competitive,
-        targetPlayers,
-        hostUserId: a.userId,
-        players: [
-          { ws: a.ws, userId: a.userId, nickname: a.nickname, eol: a.eol, side: 'white', card: a.card, theme: a.theme },
-          { ws: b.ws, userId: b.userId, nickname: b.nickname, eol: b.eol, side: 'black', card: b.card, theme: b.theme },
-        ],
-        aiSeats: [],
-        activeSides: [],
-        eliminatedSides: [],
-        turnSide: 'white',
-        clocks: buildInitialClocks(chosenVariant),
-        incrementSec: Math.max(0, chosenVariant.incrementSec || 0),
-        moves: [],
-        drawOfferFrom: null,
-        status: 'waiting',
-        winnerSide: null,
-        createdAt: Date.now(),
-      };
-      rooms.set(roomId, room);
-      roomByCode.set(code, roomId);
-      launchOnlineRoom(room);
-      return;
+        if (!chosenVariant) continue;
+
+        const roomId = crypto.randomUUID();
+        const code = generateRoomCode();
+        const targetPlayers = Math.max(2, Math.min(6, chosenVariant.players || 2));
+
+        const room: OnlineRoom = {
+          roomId,
+          code,
+          variant: chosenVariant,
+          competitive: a.competitive,
+          targetPlayers,
+          hostUserId: a.userId,
+          players: [
+            { ws: a.ws, userId: a.userId, nickname: a.nickname, eol: a.eol, side: 'white', card: a.card, theme: a.theme },
+            { ws: b.ws, userId: b.userId, nickname: b.nickname, eol: b.eol, side: 'black', card: b.card, theme: b.theme },
+          ],
+          aiSeats: [],
+          activeSides: [],
+          eliminatedSides: [],
+          turnSide: 'white',
+          clocks: buildInitialClocks(chosenVariant),
+          incrementSec: Math.max(0, chosenVariant.incrementSec || 0),
+          moves: [],
+          drawOfferFrom: null,
+          status: 'waiting',
+          winnerSide: null,
+          createdAt: Date.now(),
+        };
+        rooms.set(roomId, room);
+        roomByCode.set(code, roomId);
+        launchOnlineRoom(room);
+        return;
+      }
     }
   }
 }
@@ -922,7 +939,9 @@ async function startServer() {
         const s = String(rawNick || fallback).trim().slice(0, 32) || fallback;
         return isContentFamilyFriendly(s, true) ? s : fallback;
       };
-      if (type === 'presence:hello') {
+      if (type === 'ping') {
+        safeSend(ws, { type: 'pong' });
+      } else if (type === 'presence:hello') {
         const userId = String(msg.userId || '');
         if (userId) {
           if (boundUserId && boundUserId !== userId) {
@@ -964,11 +983,15 @@ async function startServer() {
         }
       } else if (type === 'matchmaking:join') {
         const userId = String(msg.userId || '').trim().slice(0, 128);
-        if (!userId) return;
+        if (!userId) {
+          safeSend(ws, { type: 'room:error', message: 'Profil utilisateur requis pour le matchmaking.' });
+          return;
+        }
         const nickname = sanitizeNick(msg.nickname, 'Joueur');
         const rawEol = Number(msg.eol);
         const eol = Number.isFinite(rawEol) ? Math.max(100, Math.min(5000, Math.round(rawEol))) : 400;
         const mode = msg.mode === 'random' ? 'random' : 'specific';
+        const allowAnyVariant = msg.allowAnyVariant !== false;
         const competitive = msg.competitive !== false;
         const variantId = typeof msg.variantId === 'string' ? msg.variantId : null;
         const variantSnapshot = msg.variantSnapshot as Variant | undefined;
@@ -984,6 +1007,7 @@ async function startServer() {
           nickname,
           eol,
           mode,
+          allowAnyVariant,
           competitive,
           variantId,
           variantSnapshot,
@@ -994,10 +1018,13 @@ async function startServer() {
         safeSend(ws, { type: 'matchmaking:queued' });
         tryMatchQueue();
       } else if (type === 'matchmaking:leave') {
-        matchmakingQueue = matchmakingQueue.filter((q) => q.ws !== ws);
+        matchmakingQueue = matchmakingQueue.filter((q) => q.ws !== ws && (!boundUserId || q.userId !== boundUserId));
       } else if (type === 'room:create') {
         const userId = String(msg.userId || '').trim().slice(0, 128);
-        if (!userId) return;
+        if (!userId) {
+          safeSend(ws, { type: 'room:error', message: 'Identifiant joueur manquant.' });
+          return;
+        }
         const nickname = sanitizeNick(msg.nickname, 'Hôte');
         const rawEol = Number(msg.eol);
         const eol = Number.isFinite(rawEol) ? Math.max(100, Math.min(5000, Math.round(rawEol))) : 400;
@@ -1005,9 +1032,24 @@ async function startServer() {
         const variant = msg.variant as Variant;
         const theme = msg.theme as PlayerConn['theme'];
         const card = (msg.card as CardMeta | undefined) || undefined;
-        if (!variant || !variant.board) return;
+        if (!variant || !variant.board) {
+          safeSend(ws, { type: 'room:error', message: 'Variante invalide pour créer une salle.' });
+          return;
+        }
         boundUserId = userId;
         registerOnlineSocket(userId, ws);
+
+        // Clean up any previous waiting room hosted solely by this user
+        for (const [prevId, prevRoom] of rooms.entries()) {
+          if (
+            prevRoom.status === 'waiting' &&
+            prevRoom.hostUserId === userId &&
+            prevRoom.players.length <= 1
+          ) {
+            rooms.delete(prevId);
+            roomByCode.delete(prevRoom.code);
+          }
+        }
 
         const roomId = crypto.randomUUID();
         const code = generateRoomCode();
@@ -1048,10 +1090,49 @@ async function startServer() {
             eol: p.eol,
           })),
         });
+      } else if (type === 'room:leave_waiting') {
+        const roomId = String(msg.roomId || boundRoomId || '');
+        const room = rooms.get(roomId);
+        if (room && room.status === 'waiting') {
+          room.players = room.players.filter((p) => p.ws !== ws && (!boundUserId || p.userId !== boundUserId));
+          if (room.players.length === 0) {
+            rooms.delete(room.roomId);
+            roomByCode.delete(room.code);
+          } else {
+            if (room.hostUserId === boundUserId) {
+              room.hostUserId = room.players[0].userId;
+            }
+            const lobbyPayload = {
+              type: 'room:lobby_update',
+              roomId: room.roomId,
+              code: room.code,
+              competitive: room.competitive,
+              targetPlayers: room.targetPlayers,
+              hostUserId: room.hostUserId,
+              variant: room.variant,
+              players: room.players.map((p) => ({
+                userId: p.userId,
+                nickname: p.nickname,
+                eol: p.eol,
+              })),
+            };
+            for (const p of room.players) {
+              safeSend(p.ws, lobbyPayload);
+            }
+          }
+        }
+        if (boundRoomId === roomId) boundRoomId = null;
       } else if (type === 'room:join') {
-        const code = String(msg.code || '').trim().toUpperCase();
+        const code = String(msg.code || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
         const userId = String(msg.userId || '').trim().slice(0, 128);
-        if (!userId) return;
+        if (!userId) {
+          safeSend(ws, { type: 'room:error', message: 'Identifiant joueur manquant.' });
+          return;
+        }
+        if (!code) {
+          safeSend(ws, { type: 'room:error', message: 'Code de salle invalide.' });
+          return;
+        }
         const nickname = sanitizeNick(msg.nickname, 'Invité');
         const rawEol = Number(msg.eol);
         const eol = Number.isFinite(rawEol) ? Math.max(100, Math.min(5000, Math.round(rawEol))) : 400;
@@ -1063,30 +1144,48 @@ async function startServer() {
         const roomId = roomByCode.get(code);
         const room = roomId ? rooms.get(roomId) : undefined;
         if (!room) {
-          safeSend(ws, { type: 'room:error', message: 'Code de salle introuvable.' });
+          safeSend(ws, { type: 'room:error', message: `Salle ${code} introuvable ou expirée.` });
           return;
         }
-        if (room.status !== 'waiting' || room.players.length >= room.targetPlayers) {
-          safeSend(ws, {
-            type: 'room:error',
-            message: 'Cette salle est déjà complète ou déjà lancée.',
-          });
+        if (room.status === 'active') {
+          const reconnectSlot = room.players.find((p) => p.userId === userId && !p.eliminated);
+          if (!reconnectSlot) {
+            safeSend(ws, {
+              type: 'room:error',
+              message: 'Cette partie est déjà lancée.',
+            });
+            return;
+          }
+        }
+        if (room.status === 'finished') {
+          safeSend(ws, { type: 'room:error', message: 'Cette salle est déjà terminée.' });
           return;
         }
 
         const existingPlayer = room.players.find((p) => p.userId === userId);
         if (existingPlayer) {
           existingPlayer.ws = ws;
+          existingPlayer.nickname = nickname;
+          existingPlayer.eol = eol;
           existingPlayer.card = card;
+          existingPlayer.theme = theme;
+          existingPlayer.disconnectedAt = null;
         } else {
+          if (room.players.length >= room.targetPlayers) {
+            safeSend(ws, {
+              type: 'room:error',
+              message: 'Cette salle est déjà complète.',
+            });
+            return;
+          }
           const guest: PlayerConn = { ws, userId, nickname, eol, side: 'black', card, theme };
           room.players.push(guest);
         }
         boundRoomId = room.roomId;
 
-        if (room.players.length >= room.targetPlayers) {
+        if (room.status === 'waiting' && room.players.length >= room.targetPlayers) {
           launchOnlineRoom(room);
-        } else {
+        } else if (room.status === 'waiting') {
           const lobbyPayload = {
             type: 'room:lobby_update',
             roomId: room.roomId,
@@ -1104,6 +1203,57 @@ async function startServer() {
           for (const p of room.players) {
             safeSend(p.ws, lobbyPayload);
           }
+        } else if (room.status === 'active' && existingPlayer) {
+          const participants: OnlineHumanSeat[] = room.players.map((p) => ({
+            userId: p.userId,
+            nickname: p.nickname,
+            eol: p.eol,
+            side: p.side,
+            avatarColor: p.card?.avatarColor,
+            avatarSymbol: p.card?.avatarSymbol,
+            title: p.card?.title,
+            streakPieceSymbol: p.card?.streakPieceSymbol,
+            streakPieceLabel: p.card?.streakPieceLabel,
+            battleCardStyle: p.card?.battleCardStyle,
+            theme: p.theme,
+          }));
+          const firstOther = room.players.find((other) => other.userId !== userId);
+          const oppFallback = firstOther
+            ? {
+                userId: firstOther.userId,
+                nickname: firstOther.nickname,
+                eol: firstOther.eol,
+                avatarColor: firstOther.card?.avatarColor,
+                avatarSymbol: firstOther.card?.avatarSymbol,
+                title: firstOther.card?.title,
+                streakPieceSymbol: firstOther.card?.streakPieceSymbol,
+                streakPieceLabel: firstOther.card?.streakPieceLabel,
+                battleCardStyle: firstOther.card?.battleCardStyle,
+                theme: firstOther.theme,
+              }
+            : {
+                userId: 'ai_companion',
+                nickname: room.aiSeats[0]?.nickname || 'IA Chess Lab',
+                eol: room.aiSeats[0]?.approxEol || 400,
+              };
+          const disconnected = getDisconnectedSummary(room);
+          safeSend(ws, {
+            type: 'room:state_sync',
+            roomId: room.roomId,
+            code: room.code,
+            yourSide: existingPlayer.side,
+            competitive: room.competitive,
+            variant: room.variant,
+            opponent: oppFallback,
+            participants,
+            aiSeats: room.aiSeats,
+            hostUserId: room.hostUserId,
+            moves: room.moves,
+            clocks: room.clocks,
+            turnSide: room.turnSide,
+            eliminatedSides: room.eliminatedSides,
+            disconnectedPlayers: disconnected,
+          });
         }
       } else if (type === 'room:start_with_ai') {
         const roomId = String(msg.roomId || boundRoomId || '');
@@ -1116,7 +1266,7 @@ async function startServer() {
         launchOnlineRoom(room, aiLevels);
       } else if (type === 'room:reconnect') {
         const reqRoomId = String(msg.roomId || '');
-        const reqCode = String(msg.code || '').trim().toUpperCase();
+        const reqCode = String(msg.code || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
         const userId = String(msg.userId || '');
         const resolvedId = reqRoomId || (reqCode ? roomByCode.get(reqCode) || '' : '');
         const room = resolvedId ? rooms.get(resolvedId) : undefined;
@@ -1330,6 +1480,11 @@ async function startServer() {
               type: 'room:disconnect_countdown',
               disconnectedPlayers: disconnected,
             });
+          }
+        } else if (room && room.status === 'waiting') {
+          const leaving = room.players.find((p) => p.ws === ws);
+          if (leaving) {
+            leaving.disconnectedAt = Date.now();
           }
         }
       }

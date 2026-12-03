@@ -236,6 +236,9 @@ export async function syncUserProfileToFirestore(
     equippedStreakPiece: streakPieceSymbol,
     battleCardStyle,
     showBattleIntro,
+    ultraRewardIds: Array.isArray(profile.ultraRewardIds)
+      ? Array.from(new Set(profile.ultraRewardIds.map((id) => clampStr(id, 64)))).slice(0, 64)
+      : [],
     updatedAt: serverTimestamp(),
   };
 
@@ -360,6 +363,9 @@ export async function loadUserProfileFromFirestore(
       battleCardStyle: normalizeBattleCardStyle(d.battleCardStyle),
       showBattleIntro:
         typeof d.showBattleIntro === 'boolean' ? d.showBattleIntro : undefined,
+      ultraRewardIds: Array.isArray(d.ultraRewardIds)
+        ? (d.ultraRewardIds as string[]).slice(0, 64)
+        : undefined,
       botChallenges:
         d.botChallenges && typeof d.botChallenges === 'object'
           ? (d.botChallenges as Record<string, number[]>)

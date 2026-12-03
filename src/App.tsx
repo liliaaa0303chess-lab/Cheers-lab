@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import {
   Compass,
   Hammer,
+  History,
   Home,
   Library,
   Play,
@@ -14,6 +15,7 @@ import { ChessPieceArtwork } from './components/ChessPieceArtwork';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GamePlay } from './components/GamePlay';
 import { GoldRewardModal } from './components/GoldRewardModal';
+import { UltraMysteryBoxModal } from './components/UltraMysteryBoxModal';
 import { DiscoverView } from './components/DiscoverView';
 import { HistoryView } from './components/HistoryView';
 import { HomeView, type ScreenId } from './components/HomeView';
@@ -33,9 +35,14 @@ import {
 } from './components/VariantCreator';
 import {
   auth,
+  createUserWithEmailAndPassword,
   getRedirectResult,
   googleProvider,
   onAuthStateChanged,
+  reload,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
   signOut,
@@ -129,23 +136,37 @@ import {
   ensureUnlockedGoldVariants,
   getNewlyUnlockedGoldRewards,
   getUnlockedTitlesForProfile,
+  getUnlockedUltraBoards,
+  getUnlockedUltraPieces,
+  GOLD_100K_BOX_THRESHOLD,
   GOLD_100_MYTHIC_PIECE,
+  rollUltraMysteryBoxReward,
   SMALL_GOLD_PIECES,
   STREAK_BONUS_PIECES,
   type NewlyUnlockedGoldRewardItem,
+  type UltraMysteryBoxReward,
 } from './utils/goldRewards';
 import { evaluateDailyStreak, getStreakRank } from './utils/streaks';
 import {
+  consumeUltraMysteryBox,
   createDefaultEngagementState,
+  ensureDailyQuestsForDate,
   evaluateDiscoveryQuests,
+  grantUltraMysteryBoxes,
   loadEngagementState,
+  recordDailyQuestGameOutcome,
+  recordDailyQuestVariantCreated,
+  revealDailyQuestById,
   saveEngagementState,
+  setDailyQuestsCardVisibility,
   setHomeWidgetVisibility,
   setQuestsCardVisibility,
+  type DailyQuestTargetAction,
   type DiscoveryQuestMeta,
   type EngagementState,
 } from './utils/dailyAndChaos';
 import { safeUuid } from './utils/safeId';
+import { extractRoomCodeInput } from './utils/appUrl';
 import { isBotChallengeValidWithUndos } from './utils/undoPolicy';
 
 const AVATAR_SYMBOLS = ['♔', '♕', '♖', '♗', '♘', '★', '⚡', '✦'];
@@ -178,12 +199,15 @@ export default function App() {
   const [challengeModalTab, setChallengeModalTab] = useState<'streak' | 'bots' | null>(null);
   const [botRebellionModalTier, setBotRebellionModalTier] = useState<BotChallengeTier | null>(null);
   const [pendingGoldRewards, setPendingGoldRewards] = useState<NewlyUnlockedGoldRewardItem[]>([]);
+  const [ultraBoxModalOpen, setUltraBoxModalOpen] = useState(false);
+  const [ultraBoxRewardResult, setUltraBoxRewardResult] = useState<UltraMysteryBoxReward | null>(null);
   const [openSettingsGoldNonce, setOpenSettingsGoldNonce] = useState(0);
   const lastKnownGoldCoinsRef = useRef<number>(
     Math.max(0, Math.trunc(state.profile.goldCoins || 0))
   );
   const suppressNextGoldCelebrationRef = useRef<boolean>(false);
   const cloudMergedUidRef = useRef<string | null>(null);
+  const cloudMergeInFlightRef = useRef<Promise<boolean> | null>(null);
   const lastSyncedProfileSigRef = useRef<string>('');
   const pendingStreakToastRef = useRef<{ key: string; message: string } | null>(null);
   const lastConsumedStreakToastKeyRef = useRef<string>('');
@@ -292,6 +316,19 @@ export default function App() {
   const [engagementState, setEngagementState] = useState<EngagementState>(() =>
     loadEngagementState()
   );
+  const engagementRef = useRef<EngagementState>(engagementState);
+  engagementRef.current = engagementState;
+
+  const updateEngagementState = (
+    nextOrFn: EngagementState | ((prev: EngagementState) => EngagementState)
+  ) => {
+    setEngagementState((prev) => {
+      const next =
+        typeof nextOrFn === 'function' ? nextOrFn(engagementRef.current || prev) : nextOrFn;
+      engagementRef.current = next;
+      return next;
+    });
+  };
   const [initialJoinRoomCode, setInitialJoinRoomCode] = useState<string>('');
   const [publicVariants, setPublicVariants] = useState<Variant[]>([]);
   const [matchedOnlineRoom, setMatchedOnlineRoom] = useState<{
@@ -314,6 +351,7 @@ export default function App() {
     participants?: OnlineHumanSeat[];
     aiSeats?: OnlineAiSeat[];
     hostUserId?: string;
+    variant?: Variant;
     ws: WebSocket;
   } | null>(null);
 
@@ -350,16 +388,59 @@ export default function App() {
   };
 
   const handleToggleHomeWidget = (visible: boolean) => {
-    setEngagementState((prev) => setHomeWidgetVisibility(prev, visible));
+    updateEngagementState((prev) => setHomeWidgetVisibility(prev, visible));
   };
 
   const handleToggleQuestsCard = (visible: boolean) => {
-    setEngagementState((prev) => setQuestsCardVisibility(prev, visible));
+    updateEngagementState((prev) => setQuestsCardVisibility(prev, visible));
   };
 
-  const handleQuestAction = (target: DiscoveryQuestMeta['targetAction']) => {
+  const handleToggleDailyQuestsCard = (visible: boolean) => {
+    updateEngagementState((prev) => setDailyQuestsCardVisibility(prev, visible));
+  };
+
+  const handleRevealDailyQuest = (questId: string) => {
+    updateEngagementState((prev) => revealDailyQuestById(prev, questId));
+  };
+
+  const handleOpenUltraBoxModal = () => {
+    setUltraBoxRewardResult(null);
+    setUltraBoxModalOpen(true);
+  };
+
+  const handleRollOpenUltraBox = () => {
+    const res = consumeUltraMysteryBox(engagementRef.current);
+    if (!res.consumed) return;
+    updateEngagementState(res.nextState);
+    const prize = rollUltraMysteryBoxReward(stateRef.current.profile);
+    setUltraBoxRewardResult(prize);
+    setState((prev) => {
+      const nextUltraIds = prize.rewardId
+        ? Array.from(new Set([...(prev.profile.ultraRewardIds || []), prize.rewardId]))
+        : prev.profile.ultraRewardIds;
+      const nextProfile: Profile = {
+        ...prev.profile,
+        goldCoins:
+          Math.max(0, Math.trunc(prev.profile.goldCoins || 0)) +
+          (prize.kind === 'gold' ? Math.max(0, Math.trunc(prize.goldAmount || 0)) : 0),
+        ...(nextUltraIds ? { ultraRewardIds: nextUltraIds } : {}),
+      };
+      return {
+        ...prev,
+        profile: nextProfile,
+        pieces: appendUnlockedBonusPieces(prev.pieces, nextProfile),
+        boards: appendUnlockedUltraBoards(prev.boards, nextProfile),
+      };
+    });
+  };
+
+  const handleQuestAction = (target: DiscoveryQuestMeta['targetAction'] | DailyQuestTargetAction) => {
     if (target === 'daily') {
       triggerQuickWidgetAction('daily');
+      return;
+    }
+    if (target === 'chaos') {
+      triggerQuickWidgetAction('chaos');
       return;
     }
     if (target === 'play') {
@@ -372,6 +453,26 @@ export default function App() {
     }
     navigateToScreen(target);
   };
+
+  // Automatic daily rollover check so 5 fresh random quests appear every new calendar day
+  useEffect(() => {
+    const syncDailyQuestsRollover = () => {
+      const check = ensureDailyQuestsForDate(engagementRef.current);
+      if (check.resetOccurred) {
+        updateEngagementState(check.nextState);
+      }
+    };
+    syncDailyQuestsRollover();
+    const timer = window.setInterval(syncDailyQuestsRollover, 60_000);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') syncDailyQuestsRollover();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, []);
 
   const questsInitializedRef = useRef(false);
   useEffect(() => {
@@ -443,6 +544,22 @@ export default function App() {
       }
     }
   }, [state.profile.goldCoins, state.profile.nickname, state.profile.gold1000Choice]);
+
+  useEffect(() => {
+    const currentCoins = Math.max(0, Math.trunc(state.profile.goldCoins || 0));
+    if (
+      state.profile.nickname &&
+      currentCoins >= GOLD_100K_BOX_THRESHOLD &&
+      !engagementState.ultra100kBoxAwarded
+    ) {
+      updateEngagementState((prev) =>
+        grantUltraMysteryBoxes(prev, 1, { mark100kAwarded: true })
+      );
+      setUltraBoxRewardResult(null);
+      setUltraBoxModalOpen(true);
+      notify('Palier 100 000 Éclats d’or atteint : vous avez débloqué une Boîte Mystère Ultra !');
+    }
+  }, [state.profile.goldCoins, state.profile.nickname, engagementState.ultra100kBoxAwarded]);
 
   useEffect(() => {
     scrollToPageTop();
@@ -569,6 +686,21 @@ export default function App() {
         }
       }
     }
+    for (const ultraPiece of getUnlockedUltraPieces(profile)) {
+      if (!next.some((p) => p.id === ultraPiece.id)) {
+        next = [ultraPiece, ...next];
+      }
+    }
+    return next;
+  };
+
+  const appendUnlockedUltraBoards = (boards: BoardConfig[], profile: Profile): BoardConfig[] => {
+    let next = boards;
+    for (const item of getUnlockedUltraBoards(profile)) {
+      if (!next.some((b) => b.id === item.board.id)) {
+        next = [item.board, ...next];
+      }
+    }
     return next;
   };
 
@@ -632,6 +764,8 @@ export default function App() {
 
         const withStreakBonusPieces = appendUnlockedBonusPieces(prev.pieces, finalProfile);
         const piecesMissingBonus = withStreakBonusPieces.length !== prev.pieces.length;
+        const withUltraBoards = appendUnlockedUltraBoards(prev.boards, finalProfile);
+        const boardsMissingUltra = withUltraBoards.length !== prev.boards.length;
         const existingRebellionVar = prev.variants.find(
           (v) => v.id === SECRET_REBELLION_VARIANT_ID
         );
@@ -654,6 +788,7 @@ export default function App() {
           unlock20 ||
           bonusRes.granted ||
           piecesMissingBonus ||
+          boardsMissingUltra ||
           variantNeedsUpgradeOrInsert ||
           variantsMissingGold ||
           JSON.stringify(finalProfile.botChallenges || {}) !==
@@ -679,6 +814,7 @@ export default function App() {
           ...prev,
           profile: finalProfile,
           pieces: withStreakBonusPieces,
+          boards: withUltraBoards,
           variants: withUnlockedVariants,
         };
       });
@@ -766,7 +902,186 @@ export default function App() {
       equippedStreakPiece: p.equippedStreakPiece ?? '♙',
       battleCardStyle: p.battleCardStyle ?? 'classic',
       showBattleIntro: p.showBattleIntro !== false,
+      ultraRewardIds: Array.isArray(p.ultraRewardIds) ? [...p.ultraRewardIds].sort() : [],
     });
+
+  const mergeRemoteProfileForUser = async (user: User): Promise<boolean> => {
+    if (!user.emailVerified) {
+      cloudMergedUidRef.current = null;
+      return false;
+    }
+    if (cloudMergedUidRef.current === user.uid) return true;
+    if (cloudMergeInFlightRef.current) {
+      return cloudMergeInFlightRef.current;
+    }
+
+    const task = (async () => {
+      try {
+        const remote = await loadUserProfileFromFirestore(user);
+        if (remote) {
+          skipNextBotModalRef.current = true;
+          setState((prev) => {
+            const hasLocalAccount = Boolean(prev.profile.nickname);
+            const isSameCloudUser = prev.profile.id === user.uid;
+            const mergedChallenges = mergeBotChallenges(
+              prev.profile.botChallenges,
+              remote.botChallenges
+            );
+            const mergedProg = getBotChallengeProgress({
+              ...prev.profile,
+              botChallenges: mergedChallenges,
+            });
+            const mergedUnlocked = Boolean(
+              prev.profile.botRebellionUnlocked ||
+                remote.botRebellionUnlocked ||
+                mergedProg.is8Complete
+            );
+            const merged16Unlocked = Boolean(
+              prev.profile.botRebellion16Unlocked ||
+                remote.botRebellion16Unlocked ||
+                mergedProg.is16Complete
+            );
+            const mergedRespectUnlocked = Boolean(
+              prev.profile.botRespectUnlocked ||
+                remote.botRespectUnlocked ||
+                mergedProg.is20Complete
+            );
+            const resolvedDisabledEffects =
+              isSameCloudUser && hasLocalAccount && Array.isArray(prev.profile.disabledGoldEffects)
+                ? prev.profile.disabledGoldEffects
+                : (remote.disabledGoldEffects ?? prev.profile.disabledGoldEffects);
+
+            const mergedProfile: Profile = {
+              ...prev.profile,
+              id: user.uid,
+              nickname: prev.profile.nickname || remote.nickname || user.displayName || 'Joueur',
+              avatarColor:
+                isSameCloudUser && hasLocalAccount
+                  ? prev.profile.avatarColor || remote.avatarColor || '#7ebcff'
+                  : remote.avatarColor || prev.profile.avatarColor,
+              avatarSymbol:
+                isSameCloudUser && hasLocalAccount
+                  ? prev.profile.avatarSymbol || remote.avatarSymbol || '♔'
+                  : remote.avatarSymbol || prev.profile.avatarSymbol,
+              eol: Math.max(prev.profile.eol, remote.eol ?? prev.profile.eol),
+              gamesPlayed: Math.max(prev.profile.gamesPlayed, remote.gamesPlayed ?? 0),
+              wins: Math.max(prev.profile.wins, remote.wins ?? 0),
+              draws: Math.max(prev.profile.draws, remote.draws ?? 0),
+              losses: Math.max(prev.profile.losses, remote.losses ?? 0),
+              loginStreak: Math.max(prev.profile.loginStreak || 0, remote.loginStreak || 0),
+              bestLoginStreak: Math.max(
+                prev.profile.bestLoginStreak || 0,
+                remote.bestLoginStreak || 0
+              ),
+              lastStreakDate:
+                (prev.profile.lastStreakDate || '') >= (remote.lastStreakDate || '')
+                  ? prev.profile.lastStreakDate
+                  : remote.lastStreakDate,
+              goldCoins: (() => {
+                const localCoins = prev.profile.goldCoins || 0;
+                const remoteCoins = remote.goldCoins || 0;
+                if (remoteCoins > localCoins) {
+                  suppressNextGoldCelebrationRef.current = true;
+                }
+                return Math.max(localCoins, remoteCoins);
+              })(),
+              goldEffectIds:
+                resolvedDisabledEffects !== undefined
+                  ? undefined
+                  : (prev.profile.goldEffectIds ?? remote.goldEffectIds),
+              disabledGoldEffects: resolvedDisabledEffects,
+              gold100Choice:
+                prev.profile.gold100Choice || remote.gold100Choice || null,
+              gold1000Choice:
+                prev.profile.gold1000Choice || remote.gold1000Choice,
+              customGoldTitle:
+                prev.profile.customGoldTitle?.trim()
+                  ? prev.profile.customGoldTitle
+                  : (remote.customGoldTitle || ''),
+              equippedTitle:
+                prev.profile.equippedTitle?.trim()
+                  ? prev.profile.equippedTitle
+                  : remote.equippedTitle,
+              equippedStreakPiece:
+                !hasLocalAccount ||
+                ((!prev.profile.equippedStreakPiece || prev.profile.equippedStreakPiece === '♙') &&
+                  remote.equippedStreakPiece &&
+                  remote.equippedStreakPiece !== '♙')
+                  ? (remote.equippedStreakPiece || '♙')
+                  : (prev.profile.equippedStreakPiece || remote.equippedStreakPiece || '♙'),
+              battleCardStyle:
+                !hasLocalAccount ||
+                ((!prev.profile.battleCardStyle || prev.profile.battleCardStyle === 'classic') &&
+                  remote.battleCardStyle &&
+                  remote.battleCardStyle !== 'classic')
+                  ? (remote.battleCardStyle || 'classic')
+                  : (prev.profile.battleCardStyle || remote.battleCardStyle || 'classic'),
+              showBattleIntro:
+                isSameCloudUser && hasLocalAccount
+                  ? (prev.profile.showBattleIntro ?? remote.showBattleIntro ?? true)
+                  : (remote.showBattleIntro ?? prev.profile.showBattleIntro ?? true),
+              botChallenges: mergedChallenges,
+              botRebellionUnlocked: mergedUnlocked,
+              botRebellion16Unlocked: merged16Unlocked,
+              botRespectUnlocked: mergedRespectUnlocked,
+              discoveredVariants: Array.from(
+                new Set([
+                  ...(prev.profile.discoveredVariants || []),
+                  ...(remote.discoveredVariants || []),
+                ])
+              ),
+              ultraRewardIds: Array.from(
+                new Set([
+                  ...(prev.profile.ultraRewardIds || []),
+                  ...(remote.ultraRewardIds || []),
+                ])
+              ),
+            };
+            const finalMergedProfile = applyAllBotChallengeBonuses({
+              ...mergedProfile,
+              botRebellionGoldAwarded: Boolean(
+                prev.profile.botRebellionGoldAwarded || remote.botRebellionUnlocked
+              ),
+              botRebellion16GoldAwarded: Boolean(
+                prev.profile.botRebellion16GoldAwarded || remote.botRebellion16Unlocked
+              ),
+              botRespectGoldAwarded: Boolean(
+                prev.profile.botRespectGoldAwarded || remote.botRespectUnlocked
+              ),
+            }).profile;
+            const nextPieces = appendUnlockedBonusPieces(prev.pieces, finalMergedProfile);
+            const nextBoards = appendUnlockedUltraBoards(prev.boards, finalMergedProfile);
+            const nextVariants = ensureSecretRebellionVariant(prev.variants, finalMergedProfile);
+            return {
+              ...prev,
+              profile: finalMergedProfile,
+              pieces: nextPieces,
+              boards: nextBoards,
+              variants: nextVariants,
+            };
+          });
+          lastSyncedProfileSigRef.current = '';
+          cloudMergedUidRef.current = user.uid;
+        } else {
+          setState((prev) => ({
+            ...prev,
+            profile: { ...prev.profile, id: user.uid },
+          }));
+          lastSyncedProfileSigRef.current = '';
+          cloudMergedUidRef.current = user.uid;
+        }
+        return true;
+      } catch (err) {
+        console.warn('Firestore profile sync skipped:', err);
+        return false;
+      } finally {
+        cloudMergeInFlightRef.current = null;
+      }
+    })();
+
+    cloudMergeInFlightRef.current = task;
+    return task;
+  };
 
   // Firebase Auth listener + redirect completion + cloud profile merge
   useEffect(() => {
@@ -774,13 +1089,19 @@ export default function App() {
       .then((cred) => {
         if (cred?.user) {
           setCloudAuthError(null);
-          notify(`Cloud Firebase connecté (${cred.user.displayName || 'Google'}).`);
+          notify(`Cloud Firebase connecté (${cred.user.displayName || cred.user.email || 'Google'}).`);
         }
       })
       .catch((err: unknown) => {
         const code = (err as { code?: string })?.code;
         if (code && code !== 'auth/no-current-user') {
           console.warn('Redirect auth result warning:', code, err);
+          if (code === 'auth/unauthorized-domain') {
+            const host = typeof window !== 'undefined' ? window.location.hostname : '';
+            setCloudAuthError(
+              `Domaine (${host}) non autorisé dans Firebase Auth. Utilisez la connexion par e-mail ci-dessous ou ouvrez le domaine principal.`
+            );
+          }
         }
       });
 
@@ -793,155 +1114,7 @@ export default function App() {
         lastSyncedProfileSigRef.current = '';
       }
       if (user && user.emailVerified) {
-        try {
-          const remote = await loadUserProfileFromFirestore(user);
-          if (remote) {
-            skipNextBotModalRef.current = true;
-            setState((prev) => {
-              const hasLocalAccount = Boolean(prev.profile.nickname);
-              const isSameCloudUser = prev.profile.id === user.uid;
-              const mergedChallenges = mergeBotChallenges(
-                prev.profile.botChallenges,
-                remote.botChallenges
-              );
-              const mergedProg = getBotChallengeProgress({
-                ...prev.profile,
-                botChallenges: mergedChallenges,
-              });
-              const mergedUnlocked = Boolean(
-                prev.profile.botRebellionUnlocked ||
-                  remote.botRebellionUnlocked ||
-                  mergedProg.is8Complete
-              );
-              const merged16Unlocked = Boolean(
-                prev.profile.botRebellion16Unlocked ||
-                  remote.botRebellion16Unlocked ||
-                  mergedProg.is16Complete
-              );
-              const mergedRespectUnlocked = Boolean(
-                prev.profile.botRespectUnlocked ||
-                  remote.botRespectUnlocked ||
-                  mergedProg.is20Complete
-              );
-              const resolvedDisabledEffects =
-                isSameCloudUser && hasLocalAccount && Array.isArray(prev.profile.disabledGoldEffects)
-                  ? prev.profile.disabledGoldEffects
-                  : (remote.disabledGoldEffects ?? prev.profile.disabledGoldEffects);
-
-              const mergedProfile: Profile = {
-                ...prev.profile,
-                id: user.uid,
-                nickname: prev.profile.nickname || remote.nickname || user.displayName || 'Joueur',
-                avatarColor:
-                  isSameCloudUser && hasLocalAccount
-                    ? prev.profile.avatarColor || remote.avatarColor || '#7ebcff'
-                    : remote.avatarColor || prev.profile.avatarColor,
-                avatarSymbol:
-                  isSameCloudUser && hasLocalAccount
-                    ? prev.profile.avatarSymbol || remote.avatarSymbol || '♔'
-                    : remote.avatarSymbol || prev.profile.avatarSymbol,
-                eol: Math.max(prev.profile.eol, remote.eol ?? prev.profile.eol),
-                gamesPlayed: Math.max(prev.profile.gamesPlayed, remote.gamesPlayed ?? 0),
-                wins: Math.max(prev.profile.wins, remote.wins ?? 0),
-                draws: Math.max(prev.profile.draws, remote.draws ?? 0),
-                losses: Math.max(prev.profile.losses, remote.losses ?? 0),
-                loginStreak: Math.max(prev.profile.loginStreak || 0, remote.loginStreak || 0),
-                bestLoginStreak: Math.max(
-                  prev.profile.bestLoginStreak || 0,
-                  remote.bestLoginStreak || 0
-                ),
-                lastStreakDate:
-                  (prev.profile.lastStreakDate || '') >= (remote.lastStreakDate || '')
-                    ? prev.profile.lastStreakDate
-                    : remote.lastStreakDate,
-                goldCoins: (() => {
-                  const localCoins = prev.profile.goldCoins || 0;
-                  const remoteCoins = remote.goldCoins || 0;
-                  if (remoteCoins > localCoins) {
-                    suppressNextGoldCelebrationRef.current = true;
-                  }
-                  return Math.max(localCoins, remoteCoins);
-                })(),
-                goldEffectIds:
-                  resolvedDisabledEffects !== undefined
-                    ? undefined
-                    : (prev.profile.goldEffectIds ?? remote.goldEffectIds),
-                disabledGoldEffects: resolvedDisabledEffects,
-                gold100Choice:
-                  prev.profile.gold100Choice || remote.gold100Choice || null,
-                gold1000Choice:
-                  prev.profile.gold1000Choice || remote.gold1000Choice,
-                customGoldTitle:
-                  prev.profile.customGoldTitle?.trim()
-                    ? prev.profile.customGoldTitle
-                    : (remote.customGoldTitle || ''),
-                equippedTitle:
-                  prev.profile.equippedTitle?.trim()
-                    ? prev.profile.equippedTitle
-                    : remote.equippedTitle,
-                equippedStreakPiece:
-                  !hasLocalAccount ||
-                  ((!prev.profile.equippedStreakPiece || prev.profile.equippedStreakPiece === '♙') &&
-                    remote.equippedStreakPiece &&
-                    remote.equippedStreakPiece !== '♙')
-                    ? (remote.equippedStreakPiece || '♙')
-                    : (prev.profile.equippedStreakPiece || remote.equippedStreakPiece || '♙'),
-                battleCardStyle:
-                  !hasLocalAccount ||
-                  ((!prev.profile.battleCardStyle || prev.profile.battleCardStyle === 'classic') &&
-                    remote.battleCardStyle &&
-                    remote.battleCardStyle !== 'classic')
-                    ? (remote.battleCardStyle || 'classic')
-                    : (prev.profile.battleCardStyle || remote.battleCardStyle || 'classic'),
-                showBattleIntro:
-                  isSameCloudUser && hasLocalAccount
-                    ? (prev.profile.showBattleIntro ?? remote.showBattleIntro ?? true)
-                    : (remote.showBattleIntro ?? prev.profile.showBattleIntro ?? true),
-                botChallenges: mergedChallenges,
-                botRebellionUnlocked: mergedUnlocked,
-                botRebellion16Unlocked: merged16Unlocked,
-                botRespectUnlocked: mergedRespectUnlocked,
-                discoveredVariants: Array.from(
-                  new Set([
-                    ...(prev.profile.discoveredVariants || []),
-                    ...(remote.discoveredVariants || []),
-                  ])
-                ),
-              };
-              const finalMergedProfile = applyAllBotChallengeBonuses({
-                ...mergedProfile,
-                botRebellionGoldAwarded: Boolean(
-                  prev.profile.botRebellionGoldAwarded || remote.botRebellionUnlocked
-                ),
-                botRebellion16GoldAwarded: Boolean(
-                  prev.profile.botRebellion16GoldAwarded || remote.botRebellion16Unlocked
-                ),
-                botRespectGoldAwarded: Boolean(
-                  prev.profile.botRespectGoldAwarded || remote.botRespectUnlocked
-                ),
-              }).profile;
-              const nextPieces = appendUnlockedBonusPieces(prev.pieces, finalMergedProfile);
-              const nextVariants = ensureSecretRebellionVariant(prev.variants, finalMergedProfile);
-              return {
-                ...prev,
-                profile: finalMergedProfile,
-                pieces: nextPieces,
-                variants: nextVariants,
-              };
-            });
-            lastSyncedProfileSigRef.current = '';
-            cloudMergedUidRef.current = user.uid;
-          } else {
-            setState((prev) => ({
-              ...prev,
-              profile: { ...prev.profile, id: user.uid },
-            }));
-            lastSyncedProfileSigRef.current = '';
-            cloudMergedUidRef.current = user.uid;
-          }
-        } catch (err) {
-          console.warn('Firestore profile sync skipped:', err);
-        }
+        await mergeRemoteProfileForUser(user);
       } else {
         cloudMergedUidRef.current = null;
       }
@@ -1103,7 +1276,15 @@ export default function App() {
 
     connect();
     queryTimer = window.setInterval(() => {
-      queryFriendsPresence(presenceWsRef.current);
+      const ws = presenceWsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(JSON.stringify({ type: 'ping' }));
+        } catch {
+          // ignore
+        }
+        queryFriendsPresence(ws);
+      }
     }, 15_000);
 
     return () => {
@@ -1188,11 +1369,20 @@ export default function App() {
     const sharedFriend = params.get('friend');
     if (sharedRoom && sharedRoom.trim()) {
       clearActiveGameSession();
-      const cleanCode = sharedRoom.trim().toUpperCase().slice(0, 10);
-      setInitialJoinRoomCode(cleanCode);
-      setPlayInitialMode('online');
-      setScreen('play');
-      notify(`Code d’invitation détecté : ${cleanCode}`);
+      const cleanCode = extractRoomCodeInput(sharedRoom).slice(0, 10);
+      if (cleanCode) {
+        setInitialJoinRoomCode(cleanCode);
+        setPlayInitialMode('online');
+        setScreen('play');
+        notify(`Code d’invitation détecté : ${cleanCode}`);
+      }
+      try {
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete('room');
+        window.history.replaceState({}, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
+      } catch {
+        // ignore history errors
+      }
     }
     const goTarget = params.get('go');
     if (goTarget === 'create') {
@@ -1304,7 +1494,7 @@ export default function App() {
       // ignore storage quota
     }
     setShowTutorial(true);
-    navigateToScreen('home');
+    navigateToScreen(initialJoinRoomCode ? 'play' : 'home');
   };
 
   const handleCompleteOnboarding = (e: React.FormEvent) => {
@@ -1428,6 +1618,8 @@ export default function App() {
     const updatedBoardsToSync: BoardConfig[] = [];
     const updatedPiecesToSync: PieceDef[] = [];
 
+    const alreadyExisted = stateRef.current.variants.some((v) => v.id === variant.id);
+
     setState((prev) => {
       const exists = prev.variants.some((v) => v.id === variant.id);
       const nextVariants = exists
@@ -1482,6 +1674,27 @@ export default function App() {
         history: nextHistory,
       };
     });
+
+    if (!alreadyExisted) {
+      const dqRes = recordDailyQuestVariantCreated(engagementRef.current);
+      updateEngagementState(dqRes.nextState);
+      if (dqRes.awardedUltraBoxes > 0) {
+        setUltraBoxRewardResult(null);
+        setUltraBoxModalOpen(true);
+      }
+      if (dqRes.awardedGold > 0) {
+        setState((prev) => ({
+          ...prev,
+          profile: {
+            ...prev.profile,
+            goldCoins: Math.max(0, Math.trunc(prev.profile.goldCoins || 0)) + dqRes.awardedGold,
+          },
+        }));
+        notify(
+          `Quête du jour validée (+${dqRes.awardedGold} éclat${dqRes.awardedGold > 1 ? 's' : ''} d’or) !`
+        );
+      }
+    }
 
     setSelectedPlayVariantId(variant.id);
     if (variant.visibility === 'public') {
@@ -2030,8 +2243,43 @@ export default function App() {
     const isCountedRanked =
       (record.mode === 'ai' || record.mode === 'online' || record.mode === 'local') &&
       record.competitive !== false;
-    const bonusGold =
+    const baseBonusGold =
       typeof extraGoldBonus === 'number' && extraGoldBonus > 0 ? Math.trunc(extraGoldBonus) : 0;
+
+    const dqRes = recordDailyQuestGameOutcome(engagementRef.current, record, {
+      playerId: stateRef.current.profile.id,
+      playerNickname: stateRef.current.profile.nickname,
+      variants: stateRef.current.variants,
+    });
+    updateEngagementState(dqRes.nextState);
+    const bonusGold = baseBonusGold + dqRes.awardedGold;
+
+    if (dqRes.awardedUltraBoxes > 0) {
+      setUltraBoxRewardResult(null);
+      setUltraBoxModalOpen(true);
+    }
+
+    if (dqRes.newlyCompleted.length === 1) {
+      const done = dqRes.newlyCompleted[0];
+      const prizeLabel =
+        done.rewardKind === 'ultra_box'
+          ? '1 Boîte Mystère Ultra'
+          : `+${dqRes.awardedGold} éclat${dqRes.awardedGold > 1 ? 's' : ''} d’or`;
+      notify(`Quête du jour accomplie : « ${done.title} » (${prizeLabel}) !`);
+    } else if (dqRes.newlyCompleted.length > 1) {
+      const parts: string[] = [];
+      if (dqRes.awardedGold > 0) {
+        parts.push(`+${dqRes.awardedGold} éclats d’or`);
+      }
+      if (dqRes.awardedUltraBoxes > 0) {
+        parts.push(
+          `${dqRes.awardedUltraBoxes} Boîte${dqRes.awardedUltraBoxes > 1 ? 's' : ''} Mystère Ultra`
+        );
+      }
+      notify(
+        `${dqRes.newlyCompleted.length} quêtes du jour accomplies${parts.length ? ` (${parts.join(' + ')})` : ''} !`
+      );
+    }
 
     setState((prev) => {
       let nextProfile: Profile = evaluateDailyStreak({ ...prev.profile }).nextProfile;
@@ -2079,7 +2327,8 @@ export default function App() {
 
       nextProfile = applyAllBotChallengeBonuses(nextProfile).profile;
 
-      let nextPieces = prev.pieces;
+      const nextPieces = appendUnlockedBonusPieces(prev.pieces, nextProfile);
+      const nextBoards = appendUnlockedUltraBoards(prev.boards, nextProfile);
       let nextVariants = prev.variants.map((v) =>
         v.id === record.variantId && record.mode !== 'analysis'
           ? { ...v, games: (v.games || 0) + 1 }
@@ -2092,7 +2341,6 @@ export default function App() {
         nextProfile.botRespectUnlocked ||
         (nextProfile.goldCoins || 0) >= 280
       ) {
-        nextPieces = appendUnlockedBonusPieces(nextPieces, nextProfile);
         nextVariants = ensureSecretRebellionVariant(nextVariants, nextProfile);
       }
 
@@ -2100,6 +2348,7 @@ export default function App() {
         ...prev,
         profile: nextProfile,
         pieces: nextPieces,
+        boards: nextBoards,
         variants: nextVariants,
         history: [record, ...prev.history],
       };
@@ -2146,6 +2395,78 @@ export default function App() {
     notify(`Note de ${stars}/5 enregistrée.`);
   };
 
+  const publishUserPublicVariants = async (user: User) => {
+    for (const v of stateRef.current.variants.filter(
+      (x) =>
+        !x.id.startsWith('var_classic') &&
+        !x.id.startsWith('var_chaos') &&
+        !x.id.startsWith('var_mini') &&
+        !x.id.startsWith('var_fortress') &&
+        !x.id.startsWith('var_forteresse') &&
+        !x.id.startsWith('var_gold_') &&
+        !x.id.startsWith('gold_var_') &&
+        x.id !== SECRET_REBELLION_VARIANT_ID &&
+        x.id !== SECRET_REBELLION_16_VARIANT_ID &&
+        x.id !== BOT_RESPECT_VARIANT_ID
+    )) {
+      await publishVariantToFirestore(user, v).catch(() => {});
+    }
+  };
+
+  const formatFirebaseAuthError = (err: unknown, context: 'google' | 'email'): string => {
+    const code = (err as { code?: string })?.code || '';
+    const host = typeof window !== 'undefined' ? window.location.hostname : '';
+    const inIframe = typeof window !== 'undefined' && window.self !== window.top;
+
+    if (code === 'auth/unauthorized-domain') {
+      return `Domaine (${host}) non autorisé pour la connexion Google dans Firebase Auth → Domaines autorisés. Utilisez la connexion par e-mail ci-dessous ou ouvrez le site principal.`;
+    }
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment' ||
+      code === 'auth/web-storage-unsupported'
+    ) {
+      return inIframe
+        ? 'Votre navigateur bloque la fenêtre Google dans cet aperçu : utilisez la connexion par e-mail ci-dessous ou ouvrez Chess Lab dans un onglet dédié.'
+        : 'La fenêtre Google ou le stockage tiers est bloqué par ce navigateur (navigation privée / bloqueur). Utilisez la connexion par e-mail ci-dessous.';
+    }
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      return 'Fenêtre Google fermée avant la fin de la connexion.';
+    }
+    if (code === 'auth/account-exists-with-different-credential') {
+      return 'Un compte existe déjà avec cet e-mail via une autre méthode de connexion (E-mail ou Google).';
+    }
+    if (code === 'auth/invalid-email') {
+      return 'Adresse e-mail invalide.';
+    }
+    if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+      return 'E-mail ou mot de passe incorrect.';
+    }
+    if (code === 'auth/email-already-in-use') {
+      return 'Un compte existe déjà avec cet e-mail — passez sur « Se connecter ».';
+    }
+    if (code === 'auth/weak-password') {
+      return 'Mot de passe trop faible (minimum 6 caractères).';
+    }
+    if (code === 'auth/operation-not-allowed') {
+      return 'La connexion par e-mail/mot de passe doit être activée dans Firebase Console → Authentication → Sign-in method.';
+    }
+    if (code === 'auth/too-many-requests') {
+      return 'Trop de tentatives. Patientez quelques instants avant de réessayer.';
+    }
+    if (code === 'auth/network-request-failed') {
+      return 'Connexion impossible : vérifiez votre connexion internet ou votre bloqueur de contenu.';
+    }
+    if (code) {
+      return context === 'google'
+        ? `Connexion Google impossible (${code}). Essayez par e-mail ci-dessous.`
+        : `Connexion impossible (${code}).`;
+    }
+    return context === 'google'
+      ? 'Connexion Google annulée ou bloquée par le navigateur.'
+      : 'Impossible de se connecter pour le moment.';
+  };
+
   const handleConnectGoogleCloud = async () => {
     if (cloudConnecting) return;
     setCloudConnecting(true);
@@ -2157,7 +2478,6 @@ export default function App() {
       signedInUser = cred.user;
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
-      const host = typeof window !== 'undefined' ? window.location.hostname : '';
       const inIframe = typeof window !== 'undefined' && window.self !== window.top;
 
       if (
@@ -2173,21 +2493,7 @@ export default function App() {
         }
       }
 
-      let msg = 'Connexion Google annulée ou bloquée par le navigateur.';
-      if (code === 'auth/unauthorized-domain') {
-        msg = `Ce domaine (${host}) n’est pas encore autorisé dans Firebase Authentication → Domaines autorisés.`;
-      } else if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
-        msg = inIframe
-          ? 'La fenêtre Google est bloquée dans l’aperçu intégré : ouvrez Chess Lab dans son propre onglet pour vous connecter.'
-          : 'La fenêtre Google a été bloquée par votre navigateur. Autorisez les pop-ups pour ce site puis réessayez.';
-      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        msg = 'Fenêtre Google fermée avant la fin de la connexion.';
-      } else if (code === 'auth/network-request-failed') {
-        msg = 'Connexion impossible : vérifiez votre connexion internet ou votre bloqueur de contenu.';
-      } else if (code) {
-        msg = `Connexion Google impossible (${code}).`;
-      }
-
+      const msg = formatFirebaseAuthError(err, 'google');
       console.error('Firebase auth error:', code, err);
       setCloudAuthError(msg);
       notify(msg);
@@ -2198,23 +2504,11 @@ export default function App() {
     if (signedInUser) {
       setFirebaseUser(signedInUser);
       try {
-        await syncUserProfileToFirestore(signedInUser, stateRef.current.profile);
-        for (const v of stateRef.current.variants.filter(
-          (x) =>
-            !x.id.startsWith('var_classic') &&
-            !x.id.startsWith('var_chaos') &&
-            !x.id.startsWith('var_mini') &&
-            !x.id.startsWith('var_fortress') &&
-            !x.id.startsWith('var_forteresse') &&
-            !x.id.startsWith('var_gold_') &&
-            !x.id.startsWith('gold_var_') &&
-            x.id !== SECRET_REBELLION_VARIANT_ID &&
-            x.id !== SECRET_REBELLION_16_VARIANT_ID &&
-            x.id !== BOT_RESPECT_VARIANT_ID
-        )) {
-          await publishVariantToFirestore(signedInUser, v).catch(() => {});
+        await mergeRemoteProfileForUser(signedInUser);
+        if (signedInUser.emailVerified) {
+          await publishUserPublicVariants(signedInUser);
         }
-        notify(`Cloud Firebase connecté (${signedInUser.displayName || 'Google'}).`);
+        notify(`Cloud Firebase connecté (${signedInUser.displayName || signedInUser.email || 'Google'}).`);
       } catch (syncErr) {
         console.warn('Post-login Firestore sync warning:', syncErr);
         notify(`Google connecté (${signedInUser.displayName || 'OK'}), synchro Cloud en attente — cliquez sur Synchroniser.`);
@@ -2223,8 +2517,112 @@ export default function App() {
     setCloudConnecting(false);
   };
 
+  const handleConnectEmailCloud = async (
+    rawEmail: string,
+    password: string,
+    mode: 'login' | 'signup'
+  ): Promise<boolean> => {
+    if (cloudConnecting) return false;
+    const email = rawEmail.trim();
+    if (!email || !password) {
+      const msg = 'Renseignez un e-mail et un mot de passe (6+ caractères).';
+      setCloudAuthError(msg);
+      notify(msg);
+      return false;
+    }
+    setCloudConnecting(true);
+    setCloudAuthError(null);
+
+    try {
+      const cred =
+        mode === 'signup'
+          ? await createUserWithEmailAndPassword(auth, email, password)
+          : await signInWithEmailAndPassword(auth, email, password);
+      const user = cred.user;
+      setFirebaseUser(user);
+
+      if (!user.emailVerified) {
+        try {
+          await sendEmailVerification(user);
+          notify('Compte connecté ! Vérifiez votre boîte e-mail (et spams) puis cliquez sur Actualiser.');
+        } catch {
+          notify('Compte connecté — validez votre adresse e-mail pour activer la synchro Cloud.');
+        }
+        setCloudConnecting(false);
+        return true;
+      }
+
+      await mergeRemoteProfileForUser(user);
+      await publishUserPublicVariants(user);
+      notify(`Cloud Firebase connecté (${user.email || 'E-mail'}).`);
+      setCloudConnecting(false);
+      return true;
+    } catch (err) {
+      const msg = formatFirebaseAuthError(err, 'email');
+      console.error('Firebase email auth error:', err);
+      setCloudAuthError(msg);
+      notify(msg);
+      setCloudConnecting(false);
+      return false;
+    }
+  };
+
+  const handleResendVerificationEmail = async () => {
+    if (!auth.currentUser) return;
+    try {
+      await sendEmailVerification(auth.currentUser);
+      notify('E-mail de vérification envoyé ! Pensez à vérifier vos courriers indésirables.');
+    } catch (err) {
+      const msg = formatFirebaseAuthError(err, 'email');
+      setCloudAuthError(msg);
+      notify(msg);
+    }
+  };
+
+  const handleReloadFirebaseUser = async () => {
+    if (!auth.currentUser) return;
+    setCloudConnecting(true);
+    try {
+      await reload(auth.currentUser);
+      const refreshed = auth.currentUser;
+      setFirebaseUser(refreshed ? ({ ...refreshed } as User) : null);
+      if (refreshed?.emailVerified) {
+        setCloudAuthError(null);
+        await mergeRemoteProfileForUser(refreshed);
+        await publishUserPublicVariants(refreshed);
+        notify('Adresse vérifiée ! Synchronisation Firebase activée.');
+      } else {
+        notify('E-mail pas encore validé — cliquez d’abord sur le lien reçu par e-mail.');
+      }
+    } catch (err) {
+      const msg = formatFirebaseAuthError(err, 'email');
+      setCloudAuthError(msg);
+      notify(msg);
+    } finally {
+      setCloudConnecting(false);
+    }
+  };
+
+  const handleSendPasswordReset = async (rawEmail: string) => {
+    const email = rawEmail.trim();
+    if (!email) {
+      notify('Entrez d’abord votre adresse e-mail ci-dessus.');
+      return;
+    }
+    try {
+      await sendPasswordResetEmail(auth, email);
+      notify(`E-mail de réinitialisation envoyé à ${email}.`);
+    } catch (err) {
+      const msg = formatFirebaseAuthError(err, 'email');
+      setCloudAuthError(msg);
+      notify(msg);
+    }
+  };
+
   const handleDisconnectGoogleCloud = async () => {
     await signOut(auth);
+    cloudMergedUidRef.current = null;
+    lastSyncedProfileSigRef.current = '';
     setCloudAuthError(null);
     notify('Cloud Firebase déconnecté (jeu local conservé).');
   };
@@ -2358,16 +2756,16 @@ export default function App() {
   ];
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#0d1118] text-slate-900 dark:text-slate-100 transition-colors">
+    <div className="min-h-screen bg-[#f4f6fa] dark:bg-[#0b0f17] text-slate-900 dark:text-slate-100 transition-colors">
       {/* Top Bar Contract : 3 zones (Marque — 5 liens nav — 1 action Paramètres/Profil) */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800/90 bg-white/95 dark:bg-[#0d1118]/95">
+      <header className="sticky top-0 z-30 border-b border-slate-200/85 dark:border-slate-800/80 bg-white/90 dark:bg-[#0b0f17]/90 backdrop-blur-md">
         <div className="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between gap-8">
           <button
             type="button"
             onClick={() => navigateToScreen('home')}
             className="text-lg font-extrabold font-display tracking-tight text-slate-900 dark:text-slate-50 whitespace-nowrap shrink-0"
           >
-            Chess <span className="text-sky-400">Lab</span>
+            Chess <span className="text-sky-600 dark:text-sky-400">Lab</span>
           </button>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-300">
@@ -2375,8 +2773,10 @@ export default function App() {
               type="button"
               data-tutorial="nav-create"
               onClick={() => navigateToScreen('create')}
-              className={`whitespace-nowrap shrink-0 hover:text-sky-400 transition-colors ${
-                screen === 'create' || screen === 'pieces' ? 'text-sky-400 font-semibold' : ''
+              className={`whitespace-nowrap shrink-0 py-1 hover:text-sky-600 dark:hover:text-sky-400 transition-colors ${
+                screen === 'create' || screen === 'pieces'
+                  ? 'text-sky-600 dark:text-sky-400 font-semibold border-b-2 border-sky-500'
+                  : 'border-b-2 border-transparent'
               }`}
             >
               Créer
@@ -2385,8 +2785,10 @@ export default function App() {
               type="button"
               data-tutorial="nav-discover"
               onClick={() => navigateToScreen('discover')}
-              className={`whitespace-nowrap shrink-0 hover:text-sky-400 transition-colors ${
-                screen === 'discover' ? 'text-sky-400 font-semibold' : ''
+              className={`whitespace-nowrap shrink-0 py-1 hover:text-sky-600 dark:hover:text-sky-400 transition-colors ${
+                screen === 'discover'
+                  ? 'text-sky-600 dark:text-sky-400 font-semibold border-b-2 border-sky-500'
+                  : 'border-b-2 border-transparent'
               }`}
             >
               Découvrir
@@ -2395,8 +2797,10 @@ export default function App() {
               type="button"
               data-tutorial="nav-play"
               onClick={() => navigateToScreen('play')}
-              className={`whitespace-nowrap shrink-0 hover:text-sky-400 transition-colors ${
-                screen === 'play' ? 'text-sky-400 font-semibold' : ''
+              className={`whitespace-nowrap shrink-0 py-1 hover:text-sky-600 dark:hover:text-sky-400 transition-colors ${
+                screen === 'play'
+                  ? 'text-sky-600 dark:text-sky-400 font-semibold border-b-2 border-sky-500'
+                  : 'border-b-2 border-transparent'
               }`}
             >
               Jouer
@@ -2405,8 +2809,10 @@ export default function App() {
               type="button"
               data-tutorial="nav-history"
               onClick={() => navigateToScreen('history')}
-              className={`whitespace-nowrap shrink-0 hover:text-sky-400 transition-colors ${
-                screen === 'history' ? 'text-sky-400 font-semibold' : ''
+              className={`whitespace-nowrap shrink-0 py-1 hover:text-sky-600 dark:hover:text-sky-400 transition-colors ${
+                screen === 'history'
+                  ? 'text-sky-600 dark:text-sky-400 font-semibold border-b-2 border-sky-500'
+                  : 'border-b-2 border-transparent'
               }`}
             >
               Historique
@@ -2415,8 +2821,10 @@ export default function App() {
               type="button"
               data-tutorial="nav-library"
               onClick={() => navigateToScreen('library')}
-              className={`whitespace-nowrap shrink-0 hover:text-sky-400 transition-colors ${
-                screen === 'library' ? 'text-sky-400 font-semibold' : ''
+              className={`whitespace-nowrap shrink-0 py-1 hover:text-sky-600 dark:hover:text-sky-400 transition-colors ${
+                screen === 'library'
+                  ? 'text-sky-600 dark:text-sky-400 font-semibold border-b-2 border-sky-500'
+                  : 'border-b-2 border-transparent'
               }`}
             >
               Bibliothèque
@@ -2424,14 +2832,27 @@ export default function App() {
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => navigateToScreen('history')}
+              aria-label="Historique"
+              title="Historique"
+              className={`md:hidden inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-colors ${
+                screen === 'history'
+                  ? 'border-sky-500 bg-sky-500/15 text-sky-600 dark:text-sky-400'
+                  : 'border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-[#141b26] text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              <History className="w-4 h-4" />
+            </button>
             <PWAInstallButton compact showInfoCorner />
             <button
               type="button"
               data-tutorial="nav-settings"
               onClick={() => navigateToScreen('settings')}
-              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-[#151c27] hover:border-sky-400 text-xs font-semibold whitespace-nowrap shrink-0 min-h-[38px]"
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-[#141b26] hover:border-sky-400 text-xs font-semibold whitespace-nowrap shrink-0 min-h-[38px] transition-colors"
             >
-              <Settings className="w-3.5 h-3.5 text-sky-400" />
+              <Settings className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
               <span className="font-mono-num">{state.profile.eol} ÉOL</span>
             </button>
           </div>
@@ -2442,7 +2863,7 @@ export default function App() {
       <main className="max-w-6xl mx-auto px-4 pt-5 pb-24 md:pb-12">
         {pwaInstallable && !pwaInstalled && !pwaInIframe && !dismissedInstallBanner && (
           <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3">
-            <div className="text-xs sm:text-sm text-emerald-200 font-medium">
+            <div className="text-xs sm:text-sm text-emerald-800 dark:text-emerald-200 font-medium">
               Chess Lab est prêt à être installé sur votre appareil (gratuit, hors-ligne).
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -2450,7 +2871,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setDismissedInstallBanner(true)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+                className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-emerald-500/15 transition-colors"
                 aria-label="Masquer"
               >
                 <X className="w-4 h-4" />
@@ -2465,12 +2886,18 @@ export default function App() {
             variantsCount={allPlayableVariants.length}
             recentVariants={allPlayableVariants}
             engagementState={engagementState}
+            soundEnabled={state.settings.sound}
+            soundVolume={state.settings.volume}
             onNavigate={navigateToScreen}
             onOpenChallenges={(tab = 'streak') => setChallengeModalTab(tab)}
             onQuickWidgetAction={triggerQuickWidgetAction}
             onToggleHomeWidget={handleToggleHomeWidget}
             onQuestAction={handleQuestAction}
             onToggleQuestsCard={handleToggleQuestsCard}
+            onDailyQuestAction={handleQuestAction}
+            onRevealDailyQuest={handleRevealDailyQuest}
+            onOpenUltraBox={handleOpenUltraBoxModal}
+            onToggleDailyQuestsCard={handleToggleDailyQuestsCard}
             onPlayVariant={(v) => {
               clearActiveGameSession();
               setSelectedPlayVariantId(v.id);
@@ -2573,6 +3000,7 @@ export default function App() {
                 participants: payload.participants,
                 aiSeats: payload.aiSeats,
                 hostUserId: payload.hostUserId,
+                variant: payload.variant,
                 ws: payload.ws,
               });
               setPlayInitialMode('online');
@@ -2602,7 +3030,7 @@ export default function App() {
             quickLaunchIntent={quickLaunchIntent}
             onConsumeQuickLaunch={() => setQuickLaunchIntent(null)}
             engagementState={engagementState}
-            onUpdateEngagement={setEngagementState}
+            onUpdateEngagement={updateEngagementState}
             initialJoinRoomCode={initialJoinRoomCode}
             autoMatchedRoom={matchedOnlineRoom}
             profile={state.profile}
@@ -2805,6 +3233,9 @@ export default function App() {
             showHomeWidget={engagementState.showHomeWidget}
             onToggleHomeWidget={handleToggleHomeWidget}
             openGoldNonce={openSettingsGoldNonce}
+            pendingUltraBoxes={engagementState.pendingUltraBoxes || 0}
+            ultraBoxesOpened={engagementState.ultraBoxesOpened || 0}
+            onOpenUltraBox={handleOpenUltraBoxModal}
             onOpenTutorial={() => {
               navigateToScreen('home');
               setShowTutorial(true);
@@ -2825,25 +3256,20 @@ export default function App() {
               })
             }
             onConnectCloud={handleConnectGoogleCloud}
+            onConnectEmailCloud={handleConnectEmailCloud}
+            onResendVerificationEmail={handleResendVerificationEmail}
+            onReloadCloudUser={handleReloadFirebaseUser}
+            onSendPasswordReset={handleSendPasswordReset}
             onDisconnectCloud={handleDisconnectGoogleCloud}
             onSyncAllNow={async () => {
               if (!firebaseUser) return;
-              await syncUserProfileToFirestore(firebaseUser, state.profile);
-              for (const v of state.variants.filter(
-                (x) =>
-                  !x.id.startsWith('var_classic') &&
-                  !x.id.startsWith('var_chaos') &&
-                  !x.id.startsWith('var_mini') &&
-                  !x.id.startsWith('var_fortress') &&
-                  !x.id.startsWith('var_forteresse') &&
-                  !x.id.startsWith('var_gold_') &&
-                  !x.id.startsWith('gold_var_') &&
-                  x.id !== SECRET_REBELLION_VARIANT_ID &&
-                  x.id !== SECRET_REBELLION_16_VARIANT_ID &&
-                  x.id !== BOT_RESPECT_VARIANT_ID
-              )) {
-                await publishVariantToFirestore(firebaseUser, v).catch(() => {});
+              if (!firebaseUser.emailVerified) {
+                notify('Validez d’abord votre adresse e-mail puis cliquez sur Actualiser.');
+                return;
               }
+              await mergeRemoteProfileForUser(firebaseUser);
+              await syncUserProfileToFirestore(firebaseUser, stateRef.current.profile);
+              await publishUserPublicVariants(firebaseUser);
               notify('Profil et variantes synchronisés avec Firebase.');
             }}
             onUpdateProfile={(nextProfile) => {
@@ -2860,6 +3286,7 @@ export default function App() {
                   ...prev,
                   profile: safeProfile,
                   pieces: appendUnlockedBonusPieces(prev.pieces, safeProfile),
+                  boards: appendUnlockedUltraBoards(prev.boards, safeProfile),
                   variants: ensureSecretRebellionVariant(prev.variants, safeProfile),
                 };
               });
@@ -2911,7 +3338,7 @@ export default function App() {
       </main>
 
       {/* Mobile Bottom Tab Bar (Thumb zone, compact height) */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 grid grid-cols-5 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#111722]/95 px-1 py-1">
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 grid grid-cols-5 border-t border-slate-200/85 dark:border-slate-800/90 bg-white/95 dark:bg-[#0e141e]/95 backdrop-blur-md px-1 py-1">
         {navItems.map((item) => {
           const isActive =
             screen === item.id || (item.id === 'create' && screen === 'pieces');
@@ -2921,9 +3348,9 @@ export default function App() {
               type="button"
               data-tutorial={`bottom-${item.id}`}
               onClick={() => navigateToScreen(item.id)}
-              className={`flex flex-col items-center justify-center py-1 rounded-lg min-h-[44px] ${
+              className={`flex flex-col items-center justify-center py-1 rounded-lg min-h-[44px] transition-colors ${
                 isActive
-                  ? 'text-sky-400 bg-sky-500/10 font-semibold'
+                  ? 'text-sky-600 dark:text-sky-400 bg-sky-500/12 font-semibold'
                   : 'text-slate-500 dark:text-slate-400'
               }`}
             >
@@ -3148,10 +3575,42 @@ export default function App() {
         onClose={() => setPendingGoldRewards([])}
       />
 
+      <UltraMysteryBoxModal
+        open={ultraBoxModalOpen}
+        pendingCount={Math.max(0, engagementState.pendingUltraBoxes || 0)}
+        rewardResult={ultraBoxRewardResult}
+        soundEnabled={state.settings.sound}
+        soundVolume={state.settings.volume}
+        onRollOpenBox={handleRollOpenUltraBox}
+        onEquipTitle={(title) => {
+          setState((prev) => ({
+            ...prev,
+            profile: { ...prev.profile, equippedTitle: title },
+          }));
+          notify(`Titre équipé : « ${title} »`);
+        }}
+        onApplyBoard={(board) => {
+          setState((prev) => ({
+            ...prev,
+            settings: {
+              ...prev.settings,
+              boardTexture: board.texture,
+              boardLight: board.light,
+              boardDark: board.dark,
+            },
+          }));
+          notify(`Plateau « ${board.name} » appliqué !`);
+        }}
+        onClose={() => {
+          setUltraBoxModalOpen(false);
+          setUltraBoxRewardResult(null);
+        }}
+      />
+
       {toastMsg && (
         <div
           role="status"
-          className="fixed bottom-16 md:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white shadow-xl max-w-[90vw] text-center"
+          className="fixed bottom-16 md:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-slate-900/95 dark:bg-[#141b26]/95 backdrop-blur-md border border-slate-700/80 text-sm text-white shadow-xl max-w-[90vw] text-center"
         >
           {toastMsg}
         </div>

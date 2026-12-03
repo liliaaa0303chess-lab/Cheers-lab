@@ -119,7 +119,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onRemoveFriend,
   onNotify,
 }) => {
-  const [openSections, setOpenSections] = useState<Partial<Record<LibrarySectionId, boolean>>>({});
+  const [openSections, setOpenSections] = useState<Partial<Record<LibrarySectionId, boolean>>>({
+    variants: true,
+  });
   const [challengeVariantByFriend, setChallengeVariantByFriend] = useState<Record<string, string>>(
     {}
   );
@@ -131,6 +133,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
   const toggleSection = (id: LibrarySectionId) => {
     setOpenSections((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const openAndJumpTo = (id: LibrarySectionId) => {
+    setOpenSections((prev) => ({ ...prev, [id]: true }));
+    requestAnimationFrame(() => {
+      document.getElementById(`lib-sec-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
   };
 
   // Compute piece IDs & board IDs used in any PUBLIC variant (auto-public lock rule)
@@ -191,18 +200,47 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
   return (
     <div className="space-y-4">
-      <div className="pb-1">
-        <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-50">
-          Bibliothèque personnelle
-        </h1>
-        <p className="text-sm text-slate-600 dark:text-slate-400">
-          Touchez une rubrique pour la déplier : gérez vos variantes, plateaux, pièces, amis et thèmes.
-        </p>
+      <div className="pb-1 space-y-2.5">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-50">
+            Bibliothèque personnelle
+          </h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400">
+            Accédez rapidement à vos variantes, plateaux, pièces, amis et thèmes sauvegardés.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {(
+            [
+              ['variants', `Variantes (${variants.length})`],
+              ['boards', `Plateaux (${boards.length})`],
+              ['pieces', `Pièces (${pieces.length})`],
+              ['friends', `Amis (${friends.length})`],
+              ['themes', `Thèmes (${savedThemes.length})`],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => openAndJumpTo(id)}
+              className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+                openSections[id]
+                  ? 'border-sky-400 bg-sky-500/15 text-sky-600 dark:text-sky-300'
+                  : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] text-slate-600 dark:text-slate-400 hover:border-slate-400'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="space-y-3">
         {/* 1. Dépliant Variantes */}
-        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] overflow-hidden">
+        <section
+          id="lib-sec-variants"
+          className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] overflow-hidden"
+        >
           <button
             type="button"
             onClick={() => toggleSection('variants')}

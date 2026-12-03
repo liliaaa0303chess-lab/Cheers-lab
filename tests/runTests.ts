@@ -29,27 +29,48 @@ import {
 } from '../src/utils/botChallenge';
 import { STARTER_PIECES, getStarterVariants } from '../src/utils/defaultVariants';
 import {
+  GOLD_100K_BOX_THRESHOLD,
+  ULTRA_MYSTERY_BOARDS,
+  ULTRA_MYSTERY_PIECES,
+  ULTRA_MYSTERY_TITLES,
   getBattleCardGoldDecorations,
   getNewlyUnlockedGoldRewards,
   getNextThousandTitleInfo,
   getUnlockedBigGoldRewards,
   getUnlockedGoldEffects,
+  getUnlockedTitlesForProfile,
+  getUnlockedUltraBoards,
+  getUnlockedUltraPieces,
   isGoldEffectActive,
+  rollUltraMysteryBoxReward,
 } from '../src/utils/goldRewards';
 import {
   CHAOS_FINAL_REWARD_GOLD,
   CHAOS_STAGE2_REWARD_GOLD,
+  DAILY_QUEST_COUNT,
+  DAILY_QUEST_REWARD_BY_TIER,
+  DAILY_QUEST_TIER_WEIGHTS,
   DAILY_REWARD_GOLD,
   advanceChaosRun,
   buildDailyChallenge,
   completeDailyChallenge,
+  consumeUltraMysteryBox,
   createDefaultEngagementState,
+  ensureDailyQuestsForDate,
   evaluateDiscoveryQuests,
+  generateDailyQuestsForDate,
   getActiveChaosWinStreakDays,
   getChaosStageMeta,
+  grantUltraMysteryBoxes,
+  recordDailyQuestGameOutcome,
+  recordDailyQuestVariantCreated,
   recordVariantMatchOutcome,
+  revealDailyQuestById,
+  revealDailyQuests,
+  rollDailyQuestTier,
   startNewChaosRun,
 } from '../src/utils/dailyAndChaos';
+import { extractRoomCodeInput } from '../src/utils/appUrl';
 import {
   applyExpressBaseToDraft,
   getActiveExpressTwists,
@@ -1139,6 +1160,312 @@ async function run() {
     const aiPtsGs = createInitialGameState(aiPtsVariant);
     const aiBest = await computeVariantAiMove(aiPtsGs, 8, false);
     assert.ok(aiBest && aiBest.to === uciToSquare('d8'));
+  }
+
+  // Test 19: Room code & invite link extractor
+  {
+    assert.equal(extractRoomCodeInput('ab12cd'), 'AB12CD');
+    assert.equal(extractRoomCodeInput('  ab-12 cd '), 'AB12CD');
+    assert.equal(extractRoomCodeInput('https://chesslab.app/?room=xy98zk&foo=1'), 'XY98ZK');
+    assert.equal(extractRoomCodeInput('http://localhost:3000/?room=q7m2np'), 'Q7M2NP');
+  }
+
+  // Test 20: 5 Random Daily Quests (4 Tiers: 93%->1, 5%->18, 1.5%->62, 0.5%->186/UltraBox, hidden reveal, non-repeating rotation & Ultra Mystery Box)
+  {
+    assert.equal(DAILY_QUEST_TIER_WEIGHTS.simple, 0.93);
+    assert.equal(DAILY_QUEST_TIER_WEIGHTS.medium, 0.05);
+    assert.equal(DAILY_QUEST_TIER_WEIGHTS.extreme, 0.015);
+    assert.equal(DAILY_QUEST_TIER_WEIGHTS.ultra, 0.005);
+    assert.equal(DAILY_QUEST_REWARD_BY_TIER.simple, 1);
+    assert.equal(DAILY_QUEST_REWARD_BY_TIER.medium, 18);
+    assert.equal(DAILY_QUEST_REWARD_BY_TIER.extreme, 62);
+    assert.equal(DAILY_QUEST_REWARD_BY_TIER.ultra, 186);
+
+    assert.equal(rollDailyQuestTier(() => 0), 'simple');
+    assert.equal(rollDailyQuestTier(() => 0.92999), 'simple');
+    assert.equal(rollDailyQuestTier(() => 0.93), 'medium');
+    assert.equal(rollDailyQuestTier(() => 0.97999), 'medium');
+    assert.equal(rollDailyQuestTier(() => 0.98), 'extreme');
+    assert.equal(rollDailyQuestTier(() => 0.99499), 'extreme');
+    assert.equal(rollDailyQuestTier(() => 0.995), 'ultra');
+    assert.equal(rollDailyQuestTier(() => 0.99999), 'ultra');
+
+    // Monte Carlo check over 40,000 draws
+    let sCount = 0;
+    let mCount = 0;
+    let eCount = 0;
+    let uCount = 0;
+    for (let i = 0; i < 40_000; i++) {
+      const t = rollDailyQuestTier();
+      if (t === 'simple') sCount++;
+      else if (t === 'medium') mCount++;
+      else if (t === 'extreme') eCount++;
+      else uCount++;
+    }
+    assert.ok(sCount / 40_000 > 0.915 && sCount / 40_000 < 0.945);
+    assert.ok(mCount / 40_000 > 0.04 && mCount / 40_000 < 0.06);
+    assert.ok(eCount / 40_000 > 0.01 && eCount / 40_000 < 0.022);
+    assert.ok(uCount / 40_000 > 0.002 && uCount / 40_000 < 0.009);
+
+    // Exactly 5 distinct quests generated per day, initially unrevealed, exact rewards by tier
+    const day1 = generateDailyQuestsForDate('2026-12-03');
+    assert.equal(day1.dateKey, '2026-12-03');
+    assert.equal(day1.revealed, false);
+    assert.deepEqual(day1.revealedQuestIds, []);
+    assert.equal(day1.quests.length, DAILY_QUEST_COUNT);
+    assert.equal(new Set(day1.quests.map((q) => q.id)).size, 5);
+    for (const q of day1.quests) {
+      if (q.tier === 'simple') {
+        assert.equal(q.rewardKind, 'gold');
+        assert.equal(q.rewardGold, 1);
+      } else if (q.tier === 'medium') {
+        assert.equal(q.rewardKind, 'gold');
+        assert.equal(q.rewardGold, 18);
+      } else if (q.tier === 'extreme') {
+        assert.equal(q.rewardKind, 'gold');
+        assert.equal(q.rewardGold, 62);
+      } else {
+        assert.ok(
+          (q.rewardKind === 'ultra_box' && q.rewardGold === 0) ||
+            (q.rewardKind === 'gold' && q.rewardGold === 186)
+        );
+      }
+      assert.equal(q.completed, false);
+      assert.equal(q.progress, 0);
+    }
+
+    // Controlled daily quests progress: individual per-quest veil discovery + revealDailyQuests compatibility
+    let eng = createDefaultEngagementState('2026-12-03', () => 0.0);
+    assert.equal(eng.dailyQuests!.revealed, false);
+    assert.deepEqual(eng.dailyQuests!.revealedQuestIds, []);
+
+    const qIds = eng.dailyQuests!.quests.map((q) => q.id);
+    eng = revealDailyQuestById(eng, qIds[0], '2026-12-03', { persist: false });
+    assert.deepEqual(eng.dailyQuests!.revealedQuestIds, [qIds[0]]);
+    assert.equal(eng.dailyQuests!.revealed, false);
+
+    // Repeating same quest ID is idempotent
+    eng = revealDailyQuestById(eng, qIds[0], '2026-12-03', { persist: false });
+    assert.deepEqual(eng.dailyQuests!.revealedQuestIds, [qIds[0]]);
+
+    // Revealing remaining quests one by one flips `revealed` to true once all 5 are uncovered
+    for (let i = 1; i < qIds.length; i++) {
+      eng = revealDailyQuestById(eng, qIds[i], '2026-12-03', { persist: false });
+      assert.equal(eng.dailyQuests!.revealedQuestIds?.length, i + 1);
+      assert.equal(eng.dailyQuests!.revealed, i === qIds.length - 1);
+    }
+
+    eng = revealDailyQuests(eng, '2026-12-03', { persist: false });
+    assert.equal(eng.dailyQuests!.revealed, true);
+    assert.equal(eng.dailyQuests!.revealedQuestIds?.length, DAILY_QUEST_COUNT);
+
+    eng = {
+      ...eng,
+      dailyQuests: {
+        dateKey: '2026-12-03',
+        revealed: true,
+        stats: eng.dailyQuests!.stats,
+        quests: [
+          {
+            id: 'dq_s_win_1',
+            tier: 'simple',
+            title: 'Remporter 1 victoire',
+            hint: '',
+            metric: 'wins',
+            target: 1,
+            progress: 0,
+            rewardGold: 1,
+            rewardKind: 'gold',
+            completed: false,
+            actionLabel: 'Jouer',
+            targetAction: 'play',
+          },
+          {
+            id: 'dq_m_ai10_noundo_2',
+            tier: 'medium',
+            title: '2× Bot Niv. 10+ sans annuler',
+            hint: '',
+            metric: 'aiWinsLevel10NoUndo',
+            target: 2,
+            progress: 0,
+            rewardGold: 18,
+            rewardKind: 'gold',
+            completed: false,
+            actionLabel: 'Jouer',
+            targetAction: 'play',
+          },
+          {
+            id: 'dq_e_ai15_noundo',
+            tier: 'extreme',
+            title: 'Bot 15+ sans annuler',
+            hint: '',
+            metric: 'aiWinsLevel15NoUndo',
+            target: 1,
+            progress: 0,
+            rewardGold: 62,
+            rewardKind: 'gold',
+            completed: false,
+            actionLabel: 'Jouer',
+            targetAction: 'play',
+          },
+          {
+            id: 'dq_u_ai17_noundo',
+            tier: 'ultra',
+            title: 'Prodige : battre le Bot Niv. 17+ sans annuler',
+            hint: '',
+            metric: 'aiWinsLevel17NoUndo',
+            target: 1,
+            progress: 0,
+            rewardGold: 0,
+            rewardKind: 'ultra_box',
+            completed: false,
+            actionLabel: 'Défier IA',
+            targetAction: 'play',
+          },
+          {
+            id: 'dq_s_variant_1',
+            tier: 'simple',
+            title: 'Créer 1 variante',
+            hint: '',
+            metric: 'variantsCreated',
+            target: 1,
+            progress: 0,
+            rewardGold: 1,
+            rewardKind: 'gold',
+            completed: false,
+            actionLabel: 'Créer',
+            targetAction: 'create',
+          },
+        ],
+      },
+    };
+
+    const g1 = recordDailyQuestGameOutcome(
+      eng,
+      {
+        id: 'g_dq_1',
+        type: 'Partie contre IA',
+        mode: 'ai',
+        competitive: true,
+        variantId: 'var_classic_8x8',
+        variantName: 'Échecs Classiques',
+        opponentName: 'Bot 17',
+        aiLevel: 17,
+        result: 'win',
+        undosUsed: 0,
+        capturesByPlayer: 12,
+        checksByPlayer: 3,
+        movesCount: 22,
+        date: new Date().toISOString(),
+      },
+      { dateKey: '2026-12-03', persist: false }
+    );
+    eng = g1.nextState;
+    // Should complete win_1 (+1), ai15_noundo (+62) = 63 gold, AND ultra_box quest (+1 pendingUltraBoxes)
+    assert.equal(g1.awardedGold, 63);
+    assert.equal(g1.awardedUltraBoxes, 1);
+    assert.equal(eng.pendingUltraBoxes, 1);
+    assert.equal(g1.newlyCompleted.length, 3);
+
+    // Playing a second game completes medium quest (+18) and does NOT double-pay completed quests
+    const g2 = recordDailyQuestGameOutcome(
+      eng,
+      {
+        id: 'g_dq_2',
+        type: 'Partie contre IA',
+        mode: 'ai',
+        competitive: true,
+        variantId: 'var_classic_8x8',
+        variantName: 'Échecs Classiques',
+        opponentName: 'Bot 10',
+        aiLevel: 10,
+        result: 'win',
+        undosUsed: 0,
+        capturesByPlayer: 15,
+        movesCount: 20,
+        date: new Date().toISOString(),
+      },
+      { dateKey: '2026-12-03', persist: false }
+    );
+    eng = g2.nextState;
+    assert.equal(g2.awardedGold, 18);
+    assert.equal(g2.awardedUltraBoxes, 0);
+    assert.equal(g2.newlyCompleted.length, 1);
+
+    // Creating a variant completes the remaining simple quest (+1)
+    const v1 = recordDailyQuestVariantCreated(eng, '2026-12-03', { persist: false });
+    eng = v1.nextState;
+    assert.equal(v1.awardedGold, 1);
+    assert.ok(eng.dailyQuests!.quests.every((q) => q.completed));
+
+    // Rollover on next day resets all 5 quests, stats, revealed=false & avoids yesterday's IDs when fresh templates exist
+    const yesterdayIds = new Set(eng.dailyQuests!.quests.map((q) => q.id));
+    // Restrict simple rng (< 0.93) on rollover; there are 11 simple templates and yesterday used only 2 simple IDs
+    const rolled = ensureDailyQuestsForDate(eng, '2026-12-04', () => 0.1, { persist: false });
+    assert.equal(rolled.resetOccurred, true);
+    assert.equal(rolled.nextState.dailyQuests!.dateKey, '2026-12-04');
+    assert.equal(rolled.nextState.dailyQuests!.revealed, false);
+    assert.deepEqual(rolled.nextState.dailyQuests!.revealedQuestIds, []);
+    assert.equal(rolled.nextState.dailyQuests!.quests.length, 5);
+    assert.equal(rolled.nextState.dailyQuests!.stats.wins, 0);
+    assert.ok(rolled.nextState.dailyQuests!.quests.every((q) => !q.completed && q.progress === 0));
+    assert.ok(
+      rolled.nextState.dailyQuests!.quests.every((q) => !yesterdayIds.has(q.id)),
+      'Non-repeating cooldown should avoid yesterday simple templates when fresh ones remain'
+    );
+    assert.ok((rolled.nextState.recentDailyQuestIds?.length || 0) >= 5);
+
+    // Ultra Mystery Box milestone + consume + reward rolls (100-186 gold or unique piece/title/board)
+    assert.equal(GOLD_100K_BOX_THRESHOLD, 100_000);
+    eng = grantUltraMysteryBoxes(eng, 1, { mark100kAwarded: true, persist: false });
+    assert.equal(eng.ultra100kBoxAwarded, true);
+    assert.equal(eng.pendingUltraBoxes, 2);
+
+    const consumed1 = consumeUltraMysteryBox(eng, { persist: false });
+    assert.equal(consumed1.consumed, true);
+    assert.equal(consumed1.nextState.pendingUltraBoxes, 1);
+    assert.equal(consumed1.nextState.ultraBoxesOpened, 1);
+
+    let testProf = makeTestProfile({ goldCoins: 100_000, ultraRewardIds: [] });
+    const rolledReward = rollUltraMysteryBoxReward(testProf, () => 0.05);
+    assert.equal(rolledReward.kind, 'gold');
+    assert.ok(
+      typeof rolledReward.goldAmount === 'number' &&
+        rolledReward.goldAmount >= 100 &&
+        rolledReward.goldAmount <= 186
+    );
+
+    // Collect every unique Ultra piece/title/board without duplicates
+    const seenRewardIds = new Set<string>();
+    const totalUniqueUltra =
+      ULTRA_MYSTERY_PIECES.length + ULTRA_MYSTERY_TITLES.length + ULTRA_MYSTERY_BOARDS.length;
+    for (let i = 0; i < 200 && seenRewardIds.size < totalUniqueUltra; i++) {
+      // Vary rng across categories while picking index >= 1 so piece/title/board get selected
+      const stepRng = (() => {
+        const vals = [(i % 4) * 0.25 + 0.1, (i % 7) / 7, 0.75, 0.99];
+        let idx = 0;
+        return () => vals[idx++ % vals.length];
+      })();
+      const r = rollUltraMysteryBoxReward(testProf, stepRng);
+      if (r.rewardId) {
+        assert.ok(!seenRewardIds.has(r.rewardId), 'Ultra reward must never repeat once owned');
+        seenRewardIds.add(r.rewardId);
+        testProf = {
+          ...testProf,
+          ultraRewardIds: [...(testProf.ultraRewardIds || []), r.rewardId],
+        };
+      }
+    }
+    assert.equal(getUnlockedUltraPieces(testProf).length, ULTRA_MYSTERY_PIECES.length);
+    assert.equal(getUnlockedUltraBoards(testProf).length, ULTRA_MYSTERY_BOARDS.length);
+    const unlockedTitles = getUnlockedTitlesForProfile(testProf);
+    for (const t of ULTRA_MYSTERY_TITLES) {
+      assert.ok(unlockedTitles.includes(t.title));
+    }
+    // Once all unique items are owned, rolling always awards 100..186 gold
+    const goldFallback = rollUltraMysteryBoxReward(testProf, () => 0.99);
+    assert.equal(goldFallback.kind, 'gold');
+    assert.ok(goldFallback.goldAmount! >= 100 && goldFallback.goldAmount! <= 186);
   }
 
   console.log('All Chess Lab engine & progression tests passed!');

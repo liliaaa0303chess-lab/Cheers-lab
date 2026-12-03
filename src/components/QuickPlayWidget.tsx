@@ -36,7 +36,7 @@ export const QuickPlayWidget: React.FC<QuickPlayWidgetProps> = ({
   return (
     <section
       aria-label="Widget accès direct"
-      className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] p-4 sm:p-5 space-y-3"
+      className="rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#141b26] p-4 sm:p-5 space-y-3 shadow-sm"
     >
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
@@ -62,10 +62,10 @@ export const QuickPlayWidget: React.FC<QuickPlayWidgetProps> = ({
         <button
           type="button"
           onClick={onLaunchQuickPlay}
-          className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-[#0f151f] hover:border-sky-400 text-left transition-colors min-h-[56px]"
+          className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-slate-200/90 dark:border-slate-700/80 bg-slate-50/80 dark:bg-[#0f151f] hover:border-sky-400 hover:-translate-y-0.5 hover:shadow-sm text-left transition-all duration-150 min-h-[56px]"
         >
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-sky-500 dark:text-sky-400">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-sky-600 dark:text-sky-400">
               <Zap className="w-3.5 h-3.5 shrink-0" />
               <span>Partie éclair</span>
             </div>
@@ -73,22 +73,24 @@ export const QuickPlayWidget: React.FC<QuickPlayWidgetProps> = ({
               {quickVariant ? quickVariant.name : 'Échecs Classiques'}
             </div>
           </div>
-          <Play className="w-4 h-4 text-sky-400 shrink-0" />
+          <Play className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
         </button>
 
         <button
           type="button"
           onClick={onLaunchDaily}
-          className={`flex items-center justify-between gap-3 p-3.5 rounded-xl border text-left transition-colors min-h-[56px] ${
+          className={`flex items-center justify-between gap-3 p-3.5 rounded-xl border text-left hover:-translate-y-0.5 hover:shadow-sm transition-all duration-150 min-h-[56px] ${
             doneToday
               ? 'border-emerald-500/35 bg-emerald-500/10 hover:border-emerald-400'
-              : 'border-amber-400/45 bg-amber-500/10 hover:border-amber-300'
+              : 'border-amber-400/50 bg-amber-500/10 hover:border-amber-300'
           }`}
         >
           <div className="min-w-0">
             <div
               className={`flex items-center gap-1.5 text-xs font-bold ${
-                doneToday ? 'text-emerald-400' : 'text-amber-500 dark:text-amber-300'
+                doneToday
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : 'text-amber-700 dark:text-amber-300'
               }`}
             >
               <Calendar className="w-3.5 h-3.5 shrink-0" />
@@ -100,7 +102,7 @@ export const QuickPlayWidget: React.FC<QuickPlayWidgetProps> = ({
               ) : (
                 <>
                   <span className="truncate">{dailySpec.title}</span>
-                  <span className="inline-flex items-center gap-0.5 text-amber-500 dark:text-amber-300 font-mono-num shrink-0">
+                  <span className="inline-flex items-center gap-0.5 text-amber-700 dark:text-amber-300 font-mono-num shrink-0">
                     (+{DAILY_REWARD_GOLD}
                     <GoldShardIcon className="w-3 h-3 shrink-0" />)
                   </span>
@@ -109,19 +111,19 @@ export const QuickPlayWidget: React.FC<QuickPlayWidgetProps> = ({
             </div>
           </div>
           {doneToday ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
           ) : (
-            <Play className="w-4 h-4 text-amber-400 shrink-0" />
+            <Play className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
           )}
         </button>
 
         <button
           type="button"
           onClick={onLaunchChaos}
-          className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-[#0f151f] hover:border-emerald-400 text-left transition-colors min-h-[56px]"
+          className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-slate-200/90 dark:border-slate-700/80 bg-slate-50/80 dark:bg-[#0f151f] hover:border-emerald-400 hover:-translate-y-0.5 hover:shadow-sm text-left transition-all duration-150 min-h-[56px]"
         >
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-500 dark:text-emerald-400">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-400">
               <Flame className="w-3.5 h-3.5 shrink-0" />
               <span>Tour du Chaos</span>
             </div>
@@ -131,7 +133,7 @@ export const QuickPlayWidget: React.FC<QuickPlayWidgetProps> = ({
               ) : (
                 <>
                   <span>Série 3 manches</span>
-                  <span className="inline-flex items-center gap-0.5 text-amber-500 dark:text-amber-300 font-mono-num shrink-0">
+                  <span className="inline-flex items-center gap-0.5 text-amber-700 dark:text-amber-300 font-mono-num shrink-0">
                     (+{CHAOS_TOTAL_REWARD_GOLD}
                     <GoldShardIcon className="w-3 h-3 shrink-0" />)
                   </span>
@@ -139,7 +141,7 @@ export const QuickPlayWidget: React.FC<QuickPlayWidgetProps> = ({
               )}
             </div>
           </div>
-          <Play className="w-4 h-4 text-emerald-400 shrink-0" />
+          <Play className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
         </button>
       </div>
     </section>

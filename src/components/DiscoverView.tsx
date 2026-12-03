@@ -86,6 +86,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   onNotify,
 }) => {
   const [query, setQuery] = useState('');
+  const [discoverFilter, setDiscoverFilter] = useState<'all' | '2p' | 'multi' | 'undiscovered'>('all');
   const [serverVariants, setServerVariants] = useState<Variant[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedVariant, setSelectedVariant] = useState<Variant | null>(null);
@@ -218,18 +219,28 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
       if (v.visibility === 'public') map.set(v.id, v);
     }
     const q = query.trim().toLowerCase();
-    return Array.from(map.values()).filter(
-      (v) =>
-        !hiddenContent.variants.includes(v.id) &&
-        isContentFamilyFriendly(v.name, true) &&
-        isContentFamilyFriendly(v.creator, true) &&
-        isContentFamilyFriendly(v.description || '', true) &&
-        (!q ||
-          v.name.toLowerCase().includes(q) ||
-          v.creator.toLowerCase().includes(q) ||
-          (v.description || '').toLowerCase().includes(q))
-    );
-  }, [externalPublicVariants, serverVariants, localVariants, query, hiddenContent.variants]);
+    return Array.from(map.values()).filter((v) => {
+      if (
+        hiddenContent.variants.includes(v.id) ||
+        !isContentFamilyFriendly(v.name, true) ||
+        !isContentFamilyFriendly(v.creator, true) ||
+        !isContentFamilyFriendly(v.description || '', true)
+      ) {
+        return false;
+      }
+      if (discoverFilter === '2p' && (v.players || 2) > 2) return false;
+      if (discoverFilter === 'multi' && (v.players || 2) < 3) return false;
+      if (discoverFilter === 'undiscovered' && (profile.variantPlayCounts?.[v.id] || 0) > 0) {
+        return false;
+      }
+      return (
+        !q ||
+        v.name.toLowerCase().includes(q) ||
+        v.creator.toLowerCase().includes(q) ||
+        (v.description || '').toLowerCase().includes(q)
+      );
+    });
+  }, [externalPublicVariants, serverVariants, localVariants, query, discoverFilter, profile.variantPlayCounts, hiddenContent.variants]);
 
   const handleRandomPublic = () => {
     if (publicVariants.length === 0) {
@@ -258,30 +269,22 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
     setSelectedVariant(v);
     setSearchingOnline(true);
     setCountdown(10);
+    matchedHandedOffRef.current = false;
 
     try {
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        ws.send(
-          JSON.stringify({
-            type: 'matchmaking:join',
-            userId: profile.id,
-            nickname: profile.nickname || 'Joueur',
-            eol: profile.eol,
-            mode: randomMode ? 'random' : 'specific',
-            competitive,
-            variantId: randomMode ? null : v.id,
-            variantSnapshot: v,
-            card: getBattleCardFromProfile(profile, true),
-          })
-        );
+      const ws = new WebSocket(`${proto}//${window.location.host}/ws`) as WebSocket & {
+        __pendingMsgs?: string[];
       };
+      wsRef.current = ws;
 
       ws.onmessage = (ev) => {
         try {
+          if (matchedHandedOffRef.current) {
+            ws.__pendingMsgs = ws.__pendingMsgs || [];
+            ws.__pendingMsgs.push(String(ev.data));
+            return;
+          }
           const msg = JSON.parse(ev.data) as Record<string, unknown>;
           if (msg.type === 'match:found') {
             matchedHandedOffRef.current = true;
@@ -318,8 +321,41 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
           // ignore
         }
       };
+
+      ws.onerror = () => {
+        if (!matchedHandedOffRef.current) {
+          setSearchingOnline(false);
+          onNotify('Serveur multijoueur indisponible — lancement contre l’IA.');
+          onPlayAiVariant(v, competitive);
+        }
+      };
+
+      ws.onclose = () => {
+        if (!matchedHandedOffRef.current && wsRef.current === ws) {
+          wsRef.current = null;
+        }
+      };
+
+      ws.onopen = () => {
+        ws.send(
+          JSON.stringify({
+            type: 'matchmaking:join',
+            userId: profile.id,
+            nickname: profile.nickname || 'Joueur',
+            eol: profile.eol,
+            mode: randomMode ? 'random' : 'specific',
+            allowAnyVariant: true,
+            competitive,
+            variantId: randomMode ? null : v.id,
+            variantSnapshot: v,
+            card: getBattleCardFromProfile(profile, true),
+          })
+        );
+      };
     } catch {
-      // Fallback handled by countdown
+      setSearchingOnline(false);
+      onNotify('Serveur multijoueur indisponible — lancement contre l’IA.');
+      onPlayAiVariant(v, competitive);
     }
   };
 
@@ -423,16 +459,41 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
         </button>
       </div>
 
-      {/* Barre de recherche */}
-      <div className="relative">
-        <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-        <input
-          type="text"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Rechercher une variante publique par nom ou créateur..."
-          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#151c27] pl-10 pr-4 py-3 text-sm"
-        />
+      {/* Barre de recherche & filtres */}
+      <div className="space-y-2.5">
+        <div className="relative">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Rechercher une variante publique par nom ou créateur..."
+            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#151c27] pl-10 pr-4 py-3 text-sm"
+          />
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {(
+            [
+              ['all', 'Toutes'],
+              ['2p', 'Duels 2 joueurs'],
+              ['multi', 'Multijoueur (3–6J)'],
+              ['undiscovered', 'À découvrir (+35% ÉOL)'],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setDiscoverFilter(id)}
+              className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+                discoverFilter === id
+                  ? 'border-sky-400 bg-sky-500/15 text-sky-600 dark:text-sky-300'
+                  : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] text-slate-600 dark:text-slate-400 hover:border-slate-400'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Liste des variantes publiques en dépliants */}

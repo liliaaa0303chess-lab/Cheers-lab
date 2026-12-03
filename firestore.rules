@@ -60,7 +60,7 @@ service cloud.firestore {
           'goldCoins', 'goldEffectIds', 'disabledGoldEffects',
           'gold100Choice', 'gold1000Choice',
           'customGoldTitle', 'equippedTitle', 'equippedStreakPiece',
-          'battleCardStyle', 'showBattleIntro',
+          'battleCardStyle', 'showBattleIntro', 'ultraRewardIds',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
@@ -92,6 +92,7 @@ service cloud.firestore {
         && (!('equippedStreakPiece' in data) || (data.equippedStreakPiece is string && data.equippedStreakPiece.size() <= 8))
         && (!('battleCardStyle' in data) || data.battleCardStyle in ['classic', 'emerald', 'crimson', 'imperial', 'cosmic'])
         && (!('showBattleIntro' in data) || data.showBattleIntro is bool)
+        && (!('ultraRewardIds' in data) || (data.ultraRewardIds is list && data.ultraRewardIds.size() <= 64 && (data.ultraRewardIds.size() == 0 || (data.ultraRewardIds[0] is string && data.ultraRewardIds[0].size() <= 64))))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -426,7 +427,7 @@ service cloud.firestore {
           'goldCoins', 'goldEffectIds', 'disabledGoldEffects',
           'gold100Choice', 'gold1000Choice',
           'customGoldTitle', 'equippedTitle', 'equippedStreakPiece',
-          'battleCardStyle', 'showBattleIntro', 'updatedAt'
+          'battleCardStyle', 'showBattleIntro', 'ultraRewardIds', 'updatedAt'
         ]);
       allow delete: if isOwner(userId) && isValidId(userId);
 

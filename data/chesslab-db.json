@@ -1252,7 +1252,7 @@
       "createdAt": "2026-11-30T23:16:37.089Z",
       "creatorId": "cFFhwsLbC3R7y5baYLihl3C4pm92",
       "creator": "Meil4. 0",
-      "games": 3,
+      "games": 4,
       "commentsEnabled": true,
       "versions": [
         {
@@ -1920,19 +1920,19 @@
       "losses": 0,
       "avatarColor": "#7ebcff",
       "avatarSymbol": "⚡",
-      "updatedAt": "2026-12-02T11:48:47.110Z"
+      "updatedAt": "2026-12-03T12:00:42.494Z"
     },
     "cFFhwsLbC3R7y5baYLihl3C4pm92": {
       "id": "cFFhwsLbC3R7y5baYLihl3C4pm92",
-      "nickname": "Meil4. 0",
-      "eol": 1044,
-      "gamesPlayed": 68,
+      "nickname": "Meil4. 00",
+      "eol": 1020,
+      "gamesPlayed": 70,
       "wins": 58,
       "draws": 4,
-      "losses": 6,
+      "losses": 8,
       "avatarColor": "#79089c",
-      "avatarSymbol": "🤖",
-      "updatedAt": "2026-12-02T11:51:03.508Z"
+      "avatarSymbol": "🔥",
+      "updatedAt": "2026-12-03T12:03:45.730Z"
     }
   }
 }

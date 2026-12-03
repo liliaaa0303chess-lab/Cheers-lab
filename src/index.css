@@ -177,3 +177,169 @@ h1, h2, h3, .font-display {
   will-change: transform, opacity;
 }
 
+@keyframes quest-card-reveal {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.95);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.015);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-quest-reveal {
+  animation: quest-card-reveal 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+@keyframes nacree-sheen {
+  0%,
+  100% {
+    filter: brightness(1) saturate(1);
+  }
+  50% {
+    filter: brightness(1.06) saturate(1.12);
+  }
+}
+
+.quest-bg-nacree {
+  background: linear-gradient(
+    130deg,
+    #fdf4ff 0%,
+    #e0f2fe 26%,
+    #fef3c7 52%,
+    #ede9fe 78%,
+    #fce7f3 100%
+  );
+  animation: nacree-sheen 4.5s ease-in-out infinite;
+}
+
+.quest-gold-cover {
+  background: linear-gradient(
+    135deg,
+    #fef3c7 0%,
+    #fcd34d 24%,
+    #f59e0b 62%,
+    #d97706 100%
+  );
+}
+
+.quest-screen-simple {
+  background: linear-gradient(155deg, #dcfce7 0%, #6ee7b7 48%, #34d399 100%);
+}
+
+.quest-screen-medium {
+  background: linear-gradient(155deg, #f3e8ff 0%, #d8b4fe 48%, #a78bfa 100%);
+}
+
+.quest-screen-extreme {
+  background: linear-gradient(155deg, #fff7ed 0%, #fed7aa 48%, #fdba74 100%);
+}
+
+.quest-screen-ultra {
+  background: linear-gradient(
+    135deg,
+    #fdf4ff 0%,
+    #e0f2fe 26%,
+    #fef3c7 52%,
+    #ede9fe 76%,
+    #fce7f3 100%
+  );
+}
+
+@keyframes screen-pop-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-screen-pop {
+  animation: screen-pop-in 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes angel-float {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-7px);
+  }
+}
+
+.ultra-angel-float {
+  animation: angel-float 3.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.ultra-3d-stage {
+  perspective: 1100px;
+}
+
+.ultra-3d-cube {
+  --box-half: 56px;
+  transform-style: preserve-3d;
+  transform: rotateX(-14deg) rotateY(-22deg);
+  transition: transform 620ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (min-width: 640px) {
+  .ultra-3d-cube {
+    --box-half: 72px;
+  }
+}
+
+.ultra-3d-cube.is-opened {
+  transform: rotateX(-18deg) rotateY(-12deg) translateY(8px);
+}
+
+.ultra-3d-lid {
+  transform-style: preserve-3d;
+  transform-origin: center top;
+  transition: transform 580ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ultra-3d-lid.is-opened {
+  transform: translateY(-2px) translateZ(-48px) rotateX(118deg);
+}
+
+.ultra-wing-left {
+  transform-origin: right center;
+  transition: transform 550ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ultra-wing-right {
+  transform-origin: left center;
+  transition: transform 550ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ultra-wings-open .ultra-wing-left {
+  transform: rotate(-14deg) translateX(-8px) scale(1.06);
+}
+
+.ultra-wings-open .ultra-wing-right {
+  transform: rotate(14deg) translateX(8px) scale(1.06);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-confetti-fall,
+  .animate-fade-in,
+  .animate-firework-burst,
+  .animate-quest-reveal,
+  .animate-screen-pop,
+  .ultra-angel-float,
+  .quest-bg-nacree {
+    animation: none !important;
+  }
+}
+

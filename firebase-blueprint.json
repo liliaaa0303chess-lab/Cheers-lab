@@ -105,6 +105,10 @@
         "showBattleIntro": {
           "type": "boolean"
         },
+        "ultraRewardIds": {
+          "type": "array",
+          "maxItems": 64
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

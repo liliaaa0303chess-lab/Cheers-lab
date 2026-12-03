@@ -401,6 +401,15 @@ export const PieceCreator: React.FC<PieceCreatorProps> = ({
         </div>
       </div>
 
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] px-4 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
+        <span className="font-semibold text-sky-500 dark:text-sky-400">Étapes :</span>
+        <span>1. Identité & symbole</span>
+        <span className="text-slate-400">·</span>
+        <span>2. Déplacements & pouvoirs</span>
+        <span className="text-slate-400">·</span>
+        <span>3. Tester à droite puis enregistrer</span>
+      </div>
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Formulaire de création */}
         <form

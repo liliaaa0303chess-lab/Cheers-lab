@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Bot,
@@ -81,7 +81,7 @@ import {
   saveActiveOnlineSession,
   type StoredActiveGameSession,
 } from '../utils/storage';
-import { getPublicAppUrl } from '../utils/appUrl';
+import { extractRoomCodeInput, getPublicAppUrl } from '../utils/appUrl';
 import {
   getGoldSoundPacks,
   getUnlockedConfettiColors,
@@ -161,6 +161,7 @@ interface GamePlayProps {
     code: string;
     yourSide: PlayerSide;
     competitive?: boolean;
+    variant?: Variant;
     opponent: {
       userId: string;
       nickname: string;
@@ -308,13 +309,13 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     return () => cancelAnimationFrame(raf);
   }, [phase]);
 
-  const [gameState, setGameState] = useState<GameState | null>(() =>
-    restoredLocalGame?.gameState
-      ? restoredLocalGame.gameState
-      : activeVariant
-        ? createInitialGameState(activeVariant, customPieces)
-        : null
-  );
+  const [gameState, setGameState] = useState<GameState | null>(() => {
+    if (restoredLocalGame?.gameState) return restoredLocalGame.gameState;
+    const initVar = autoMatchedRoom?.variant || activeVariant;
+    return initVar
+      ? createInitialGameState(initVar, [...customPieces, ...(initVar.customPieceDefs || [])])
+      : null;
+  });
   const [undoStack, setUndoStack] = useState<GameState[]>(
     () => restoredLocalGame?.undoStack || []
   );
@@ -474,6 +475,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
 
   const [matchmakingActive, setMatchmakingActive] = useState(false);
   const [matchmakingCountdown, setMatchmakingCountdown] = useState(10);
+  const [allowAnyVariantMatch, setAllowAnyVariantMatch] = useState(true);
 
   const gameRecordedRef = useRef(false);
   const onlineWsRef = useRef<WebSocket | null>(onlineWs);
@@ -649,8 +651,9 @@ export const GamePlay: React.FC<GamePlayProps> = ({
   }, [onlineTargetPlayers, onlineWaitingPlayers.length, recommendedAiLevel]);
 
   // Sync external autoMatchedRoom (from Discover)
-  useEffect(() => {
-    if (autoMatchedRoom && activeVariant) {
+  useLayoutEffect(() => {
+    const v = autoMatchedRoom?.variant || activeVariant;
+    if (autoMatchedRoom && v) {
       const comp = autoMatchedRoom.competitive !== false;
       const incomingAi = autoMatchedRoom.aiSeats || [];
       const lvlMap: Partial<Record<PlayerSide, AiDifficultyLevel>> = {};
@@ -662,6 +665,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
       setWaitingRoomCode(null);
       setActiveCompetitive(comp);
       setLobbyCompetitive(comp);
+      onlineWsRef.current = autoMatchedRoom.ws;
       setOnlineWs(autoMatchedRoom.ws);
       setOnlineRoomId(autoMatchedRoom.roomId);
       setOnlineCode(autoMatchedRoom.code);
@@ -674,7 +678,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
       setDisconnectedOpponents([]);
       setAiSides(incomingAi.map((a) => a.side));
       setAiLevelsBySide(lvlMap);
-      const fresh = createInitialGameState(activeVariant, customPieces);
+      const fresh = createInitialGameState(v, [...customPieces, ...(v.customPieceDefs || [])]);
       setGameState(fresh);
       setUndoStack([]);
       setUndoMovesLenStack([]);
@@ -707,7 +711,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
         roomId: autoMatchedRoom.roomId,
         code: autoMatchedRoom.code,
         userId: profile.id,
-        variantId: activeVariant.id,
+        variantId: v.id,
         savedAt: Date.now(),
       });
     }
@@ -980,8 +984,9 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     const turnSide = getCurrentTurnSide(gameState);
     if (clocks[turnSide] > 0) return;
 
-    if (mode === 'online' && onlineWs && onlineRoomId) {
-      onlineWs.send(
+    const ws = onlineWsRef.current;
+    if (mode === 'online' && ws && ws.readyState === WebSocket.OPEN && onlineRoomId) {
+      ws.send(
         JSON.stringify({
           type: 'game:timeout',
           roomId: onlineRoomId,
@@ -1236,6 +1241,9 @@ export const GamePlay: React.FC<GamePlayProps> = ({
         reason: gameState.endReason || undefined,
         movesCount: gameState.moveHistory.length,
         undosUsed,
+        capturesByPlayer: gameState.capturesCount?.[mySide] || 0,
+        checksByPlayer: gameState.checksDelivered?.[mySide] || 0,
+        challengeKind: ctx.kind,
         replayMoves: recordedMoves,
         date: new Date().toISOString(),
         eolBreakdown: breakdown,
@@ -1275,6 +1283,9 @@ export const GamePlay: React.FC<GamePlayProps> = ({
         reason: gameState.endReason || undefined,
         movesCount: gameState.moveHistory.length,
         undosUsed,
+        capturesByPlayer: gameState.capturesCount?.[mySide] || 0,
+        checksByPlayer: gameState.checksDelivered?.[mySide] || 0,
+        challengeKind: ctx.kind,
         replayMoves: recordedMoves,
         date: new Date().toISOString(),
         userRating: userRatings[gameState.variant.id],
@@ -1442,8 +1453,9 @@ export const GamePlay: React.FC<GamePlayProps> = ({
       setRecordedMoves((prev) => [...prev, toReplayMove(move)]);
       setGameState(next);
 
-      if (mode === 'online' && onlineWs && onlineRoomId) {
-        onlineWs.send(
+      const activeWs = onlineWsRef.current;
+      if (mode === 'online' && activeWs && activeWs.readyState === WebSocket.OPEN && onlineRoomId) {
+        activeWs.send(
           JSON.stringify({
             type: 'game:move',
             roomId: onlineRoomId,
@@ -1476,365 +1488,411 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     onlineRoomId,
   ]);
 
-  // WebSocket listener for Online rooms, matchmaking, clock sync & 5-min reconnect grace
-  useEffect(() => {
-    if (!onlineWs) return;
-    const onMessage = (ev: MessageEvent<string>) => {
-      let msg: Record<string, unknown>;
-      try {
-        msg = JSON.parse(ev.data) as Record<string, unknown>;
-      } catch {
-        return;
-      }
+  const handleIncomingWsData = (rawData: string) => {
+    let msg: Record<string, unknown>;
+    try {
+      msg = JSON.parse(rawData) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    if (msg.type === 'pong') return;
 
-      if (msg.type === 'room:created') {
-        const roomCode = String(msg.code);
-        setOnlineRoomId(String(msg.roomId));
-        setWaitingRoomCode(roomCode);
-        setOnlineTargetPlayers(Number(msg.targetPlayers || 2));
-        setOnlineHostUserId(String(msg.hostUserId || profile.id));
-        setOnlineWaitingPlayers(
-          Array.isArray(msg.players)
-            ? (msg.players as WaitingPlayerInfo[])
-            : [{ userId: profile.id, nickname: profile.nickname || 'Hôte', eol: profile.eol }]
-        );
-        const pending = pendingFriendInviteRef.current;
-        if (
-          pending &&
-          handledFriendInviteNonceRef.current === pending.nonce &&
-          dispatchedInviteNonceRef.current !== pending.nonce &&
+    if (msg.type === 'room:created') {
+      const roomCode = String(msg.code);
+      setOnlineRoomId(String(msg.roomId));
+      setWaitingRoomCode(roomCode);
+      setOnlineTargetPlayers(Number(msg.targetPlayers || 2));
+      setOnlineHostUserId(String(msg.hostUserId || profile.id));
+      setOnlineWaitingPlayers(
+        Array.isArray(msg.players)
+          ? (msg.players as WaitingPlayerInfo[])
+          : [{ userId: profile.id, nickname: profile.nickname || 'Hôte', eol: profile.eol }]
+      );
+      const pending = pendingFriendInviteRef.current;
+      if (
+        pending &&
+        handledFriendInviteNonceRef.current === pending.nonce &&
+        dispatchedInviteNonceRef.current !== pending.nonce &&
+        activeVariantRef.current
+      ) {
+        dispatchedInviteNonceRef.current = pending.nonce;
+        onRoomCreatedForFriendRef.current?.(
+          { toUid: pending.toUid, toNickname: pending.toNickname },
+          roomCode,
           activeVariantRef.current
-        ) {
-          dispatchedInviteNonceRef.current = pending.nonce;
-          onRoomCreatedForFriendRef.current?.(
-            { toUid: pending.toUid, toNickname: pending.toNickname },
-            roomCode,
-            activeVariantRef.current
-          );
-        } else {
-          onNotify(`Salle créée ! Partagez le code ${roomCode} ou le lien d’invitation.`);
-        }
-      } else if (msg.type === 'room:lobby_update') {
-        setOnlineRoomId(String(msg.roomId));
-        setWaitingRoomCode(String(msg.code));
-        setOnlineTargetPlayers(Number(msg.targetPlayers || 2));
-        setOnlineHostUserId(String(msg.hostUserId || ''));
-        if (Array.isArray(msg.players)) {
-          setOnlineWaitingPlayers(msg.players as WaitingPlayerInfo[]);
-        }
-      } else if (msg.type === 'room:host_changed') {
-        setOnlineHostUserId(String(msg.hostUserId || ''));
-      } else if (msg.type === 'room:error') {
-        onNotify(String(msg.message || 'Erreur de salle.'));
-      } else if (msg.type === 'room:reconnect_expired') {
-        clearActiveOnlineSession();
-      } else if (msg.type === 'room:state_sync') {
-        const v = msg.variant as Variant;
-        const assignedSide = parsePlayerSide(msg.yourSide, 'white');
-        const comp = msg.competitive !== false;
-        const incomingAi = Array.isArray(msg.aiSeats) ? (msg.aiSeats as OnlineAiSeat[]) : [];
-        const incomingHumans = Array.isArray(msg.participants)
-          ? (msg.participants as OnlineHumanSeat[])
-          : [];
-        const aiLvlMap: Partial<Record<PlayerSide, AiDifficultyLevel>> = {};
-        for (const a of incomingAi) {
-          aiLvlMap[a.side] = a.level;
-        }
-        const serverMoves = Array.isArray(msg.moves) ? (msg.moves as LegalMove[]) : [];
-        const combinedPieces = [...customPieces, ...(v.customPieceDefs || [])];
-        let rebuilt = createInitialGameState(v, combinedPieces);
-        for (const mv of serverMoves) {
-          rebuilt = applyMove(rebuilt, mv);
-        }
-
-        setMatchmakingActive(false);
-        setOnlineRoomId(String(msg.roomId));
-        setOnlineCode(String(msg.code));
-        setWaitingRoomCode(null);
-        setMode('online');
-        setActiveCompetitive(comp);
-        setLobbyCompetitive(comp);
-        setMyOnlineSide(assignedSide);
-        setMyPlayerSide(assignedSide);
-        setOnlineOpponent(msg.opponent as typeof onlineOpponent);
-        setOnlineParticipants(incomingHumans);
-        setOnlineAiSeats(incomingAi);
-        setOnlineHostUserId(msg.hostUserId ? String(msg.hostUserId) : null);
-        setAiSides(incomingAi.map((a) => a.side));
-        setAiLevelsBySide(aiLvlMap);
-        if (msg.clocks) {
-          setClocks(msg.clocks as Record<PlayerSide, number>);
-        } else {
-          resetClocks(v);
-        }
-        if (Array.isArray(msg.disconnectedPlayers)) {
-          setDisconnectedOpponents(
-            (msg.disconnectedPlayers as DisconnectedPlayerBanner[]).filter(
-              (d) => d.userId !== profile.id
-            )
-          );
-        } else {
-          setDisconnectedOpponents([]);
-        }
-        setRecordedMoves(serverMoves.map(toReplayMove));
-        setGameState(rebuilt);
-        setUndoStack([]);
-        setUndoMovesLenStack([]);
-        setSelectedSquare(null);
-        setSelectedDropPieceId(null);
-        setPremoveSelectedSquare(null);
-        setQueuedPremove(null);
-        gameRecordedRef.current = Boolean(rebuilt.winner);
-        setPhase(rebuilt.winner ? 'ended' : 'playing');
-        saveActiveOnlineSession({
-          roomId: String(msg.roomId),
-          code: String(msg.code),
-          userId: profile.id,
-          variantId: v.id,
-          savedAt: Date.now(),
-        });
-        onNotify('Reconnecté à votre partie en ligne !');
-      } else if (msg.type === 'match:found') {
-        const v = msg.variant as Variant;
-        const assignedSide = parsePlayerSide(msg.yourSide, 'white');
-        const comp = msg.competitive !== false;
-        const incomingAi = Array.isArray(msg.aiSeats) ? (msg.aiSeats as OnlineAiSeat[]) : [];
-        const incomingHumans = Array.isArray(msg.participants)
-          ? (msg.participants as OnlineHumanSeat[])
-          : [];
-        const aiLvlMap: Partial<Record<PlayerSide, AiDifficultyLevel>> = {};
-        for (const a of incomingAi) {
-          aiLvlMap[a.side] = a.level;
-        }
-
-        setMatchmakingActive(false);
-        setOnlineRoomId(String(msg.roomId));
-        setOnlineCode(String(msg.code));
-        setWaitingRoomCode(null);
-        setMode('online');
-        setActiveCompetitive(comp);
-        setLobbyCompetitive(comp);
-        setMyOnlineSide(assignedSide);
-        setMyPlayerSide(assignedSide);
-        setOnlineOpponent(msg.opponent as typeof onlineOpponent);
-        setOnlineParticipants(incomingHumans);
-        setOnlineAiSeats(incomingAi);
-        setOnlineHostUserId(msg.hostUserId ? String(msg.hostUserId) : null);
-        setDisconnectedOpponents([]);
-        setAiSides(incomingAi.map((a) => a.side));
-        setAiLevelsBySide(aiLvlMap);
-
-        const fresh = createInitialGameState(v, customPieces);
-        setGameState(fresh);
-        setUndoStack([]);
-        setUndoMovesLenStack([]);
-        setRecordedMoves([]);
-        setSelectedSquare(null);
-        setSelectedDropPieceId(null);
-        setPremoveSelectedSquare(null);
-        setQueuedPremove(null);
-        if (msg.clocks) {
-          setClocks(msg.clocks as Record<PlayerSide, number>);
-        } else {
-          resetClocks(v);
-        }
-        gameRecordedRef.current = false;
-        setLastEolBreakdown(null);
-        setPhase('playing');
-        if (profile.showBattleIntro !== false) {
-          const opp = msg.opponent as NonNullable<typeof onlineOpponent> | undefined;
-          if (opp) {
-            setBattleIntroOpponent({
-              uid: opp.userId,
-              nickname: opp.nickname,
-              eol: opp.eol,
-              avatarColor: opp.avatarColor || '#f59e0b',
-              avatarSymbol: opp.avatarSymbol || '♚',
-              title: opp.title,
-              streakPieceSymbol: opp.streakPieceSymbol || '♙',
-              streakPieceLabel: opp.streakPieceLabel,
-              battleCardStyle: opp.battleCardStyle || 'classic',
-              isOnline: !String(opp.userId || '').startsWith('ai_'),
-            });
-          }
-        }
-        clearActiveGameSession();
-        saveActiveOnlineSession({
-          roomId: String(msg.roomId),
-          code: String(msg.code),
-          userId: profile.id,
-          variantId: v.id,
-          savedAt: Date.now(),
-        });
-        onNotify(
-          incomingAi.length > 0
-            ? `Partie lancée avec ${incomingHumans.length} joueur(s) et ${incomingAi.length} IA ! Vous jouez les ${SIDE_LABELS[assignedSide]}.`
-            : `Adversaire connecté ! Vous jouez les ${SIDE_LABELS[assignedSide]} (${comp ? 'Compétitif' : 'Amical'}).`
         );
-      } else if (msg.type === 'game:move') {
-        const move = msg.move as LegalMove;
-        if (msg.clocks) {
-          setClocks(msg.clocks as Record<PlayerSide, number>);
-        }
-        setRecordedMoves((prev) => [...prev, toReplayMove(move)]);
-        setGameState((prev) => {
-          if (!prev || prev.winner) return prev;
-          const next = applyMove(prev, move);
-          if (next.inCheckSides.length > 0) {
-            playChessSound('check', settings.sound, settings.volume, goldSoundPacks);
-          } else if (move.captureIndex !== undefined) {
-            playChessSound('capture', settings.sound, settings.volume, goldSoundPacks);
-          } else {
-            playChessSound('move', settings.sound, settings.volume, goldSoundPacks);
-          }
-          return next;
-        });
-      } else if (msg.type === 'room:clocks_sync') {
-        if (msg.clocks) {
-          setClocks(msg.clocks as Record<PlayerSide, number>);
-        }
-      } else if (msg.type === 'room:disconnect_countdown') {
-        const list = Array.isArray(msg.disconnectedPlayers)
-          ? (msg.disconnectedPlayers as DisconnectedPlayerBanner[]).filter(
-              (d) => d.userId !== profile.id
-            )
-          : [];
-        setDisconnectedOpponents(list);
-      } else if (msg.type === 'room:player_reconnected') {
-        const list = Array.isArray(msg.disconnectedPlayers)
-          ? (msg.disconnectedPlayers as DisconnectedPlayerBanner[]).filter(
-              (d) => d.userId !== profile.id
-            )
-          : [];
-        setDisconnectedOpponents(list);
-        if (msg.nickname) {
-          onNotify(`${msg.nickname} s’est reconnecté à la partie.`);
-        }
-      } else if (msg.type === 'game:draw_offered') {
-        setPendingDrawOffer('incoming');
-        onNotify('Votre adversaire propose la nulle.');
-      } else if (msg.type === 'game:draw_response') {
-        if (msg.accepted) {
-          setGameState((prev) =>
-            prev
-              ? { ...prev, winner: 'draw', endReason: 'Match nul accepté par les joueurs.' }
-              : prev
-          );
-        } else {
-          onNotify('Proposition de nulle refusée. La partie continue.');
-        }
-      } else if (msg.type === 'game:opponent_resigned') {
-        const resignedSide = parsePlayerSide(msg.resignedSide, 'black');
-        const reasonText =
-          typeof msg.reason === 'string' && msg.reason
-            ? msg.reason
-            : `Abandon des ${SIDE_LABELS[resignedSide]}.`;
-        setDisconnectedOpponents((prev) => prev.filter((d) => d.side !== resignedSide));
-        setGameState((prev) => {
-          if (!prev || prev.winner) return prev;
-          const next = cloneGameState(prev);
-          const rules = next.compiledRules;
-          if (!next.eliminatedSides.includes(resignedSide)) {
-            next.eliminatedSides.push(resignedSide);
-          }
-          if (rules?.teamSharedElimination) {
-            for (const ally of getTeamSides(rules, resignedSide)) {
-              if (next.activeSides.includes(ally) && !next.eliminatedSides.includes(ally)) {
-                next.eliminatedSides.push(ally);
-              }
-            }
-          }
-          const remainingGroups = getRemainingTeamGroups(rules, next.activeSides, next.eliminatedSides);
-          if (remainingGroups.length <= 1) {
-            const winGroup = remainingGroups[0];
-            next.winner = winGroup ? winGroup[0] : 'draw';
-            next.winningTeam = winGroup && winGroup.length > 1 ? winGroup : null;
-            next.endReason = reasonText;
-            return next;
-          }
-          if (next.eliminatedSides.includes(getCurrentTurnSide(next))) {
-            let nxt = (next.turnIndex + 1) % next.activeSides.length;
-            let guard = 0;
-            while (
-              next.eliminatedSides.includes(next.activeSides[nxt]) &&
-              guard < next.activeSides.length
-            ) {
-              nxt = (nxt + 1) % next.activeSides.length;
-              guard++;
-            }
-            next.turnIndex = nxt;
-          }
-          return next;
-        });
-      } else if (msg.type === 'game:timeout') {
-        const timedOutSide = parsePlayerSide(msg.timedOutSide, 'white');
-        setGameState((prev) => {
-          if (!prev || prev.winner) return prev;
-          const next = cloneGameState(prev);
-          const rules = next.compiledRules;
-          if (!next.eliminatedSides.includes(timedOutSide)) {
-            next.eliminatedSides.push(timedOutSide);
-          }
-          if (rules?.teamSharedElimination) {
-            for (const ally of getTeamSides(rules, timedOutSide)) {
-              if (next.activeSides.includes(ally) && !next.eliminatedSides.includes(ally)) {
-                next.eliminatedSides.push(ally);
-              }
-            }
-          }
-          const remainingGroups = getRemainingTeamGroups(rules, next.activeSides, next.eliminatedSides);
-          if (remainingGroups.length <= 1) {
-            const winGroup = remainingGroups[0];
-            next.winner = winGroup ? winGroup[0] : 'draw';
-            next.winningTeam = winGroup && winGroup.length > 1 ? winGroup : null;
-            next.endReason = `Temps écoulé pour les ${SIDE_LABELS[timedOutSide]}.`;
-            return next;
-          }
-          if (next.eliminatedSides.includes(getCurrentTurnSide(next))) {
-            let nxt = (next.turnIndex + 1) % next.activeSides.length;
-            let guard = 0;
-            while (
-              next.eliminatedSides.includes(next.activeSides[nxt]) &&
-              guard < next.activeSides.length
-            ) {
-              nxt = (nxt + 1) % next.activeSides.length;
-              guard++;
-            }
-            next.turnIndex = nxt;
-          }
-          return next;
-        });
-      } else if (msg.type === 'game:opponent_disconnected') {
-        onNotify('Un joueur s’est déconnecté de la salle.');
+      } else {
+        onNotify(`Salle créée ! Partagez le code ${roomCode} ou le lien d’invitation.`);
       }
-    };
+    } else if (msg.type === 'room:lobby_update') {
+      setOnlineRoomId(String(msg.roomId));
+      setWaitingRoomCode(String(msg.code));
+      setOnlineTargetPlayers(Number(msg.targetPlayers || 2));
+      setOnlineHostUserId(String(msg.hostUserId || ''));
+      if (Array.isArray(msg.players)) {
+        setOnlineWaitingPlayers(msg.players as WaitingPlayerInfo[]);
+      }
+    } else if (msg.type === 'room:host_changed') {
+      setOnlineHostUserId(String(msg.hostUserId || ''));
+    } else if (msg.type === 'room:error') {
+      setMatchmakingActive(false);
+      onNotify(String(msg.message || 'Erreur de salle.'));
+    } else if (msg.type === 'room:reconnect_expired') {
+      clearActiveOnlineSession();
+    } else if (msg.type === 'room:state_sync') {
+      const v = msg.variant as Variant;
+      const assignedSide = parsePlayerSide(msg.yourSide, 'white');
+      const comp = msg.competitive !== false;
+      const incomingAi = Array.isArray(msg.aiSeats) ? (msg.aiSeats as OnlineAiSeat[]) : [];
+      const incomingHumans = Array.isArray(msg.participants)
+        ? (msg.participants as OnlineHumanSeat[])
+        : [];
+      const aiLvlMap: Partial<Record<PlayerSide, AiDifficultyLevel>> = {};
+      for (const a of incomingAi) {
+        aiLvlMap[a.side] = a.level;
+      }
+      const serverMoves = Array.isArray(msg.moves) ? (msg.moves as LegalMove[]) : [];
+      const combinedPieces = [...customPieces, ...(v.customPieceDefs || [])];
+      let rebuilt = createInitialGameState(v, combinedPieces);
+      for (const mv of serverMoves) {
+        rebuilt = applyMove(rebuilt, mv);
+      }
 
-    onlineWs.addEventListener('message', onMessage);
+      setMatchmakingActive(false);
+      setOnlineRoomId(String(msg.roomId));
+      setOnlineCode(String(msg.code));
+      setWaitingRoomCode(null);
+      setMode('online');
+      setActiveCompetitive(comp);
+      setLobbyCompetitive(comp);
+      setMyOnlineSide(assignedSide);
+      setMyPlayerSide(assignedSide);
+      setOnlineOpponent(msg.opponent as typeof onlineOpponent);
+      setOnlineParticipants(incomingHumans);
+      setOnlineAiSeats(incomingAi);
+      setOnlineHostUserId(msg.hostUserId ? String(msg.hostUserId) : null);
+      setAiSides(incomingAi.map((a) => a.side));
+      setAiLevelsBySide(aiLvlMap);
+      if (msg.clocks) {
+        setClocks(msg.clocks as Record<PlayerSide, number>);
+      } else {
+        resetClocks(v);
+      }
+      if (Array.isArray(msg.disconnectedPlayers)) {
+        setDisconnectedOpponents(
+          (msg.disconnectedPlayers as DisconnectedPlayerBanner[]).filter(
+            (d) => d.userId !== profile.id
+          )
+        );
+      } else {
+        setDisconnectedOpponents([]);
+      }
+      setRecordedMoves(serverMoves.map(toReplayMove));
+      setGameState(rebuilt);
+      setUndoStack([]);
+      setUndoMovesLenStack([]);
+      setSelectedSquare(null);
+      setSelectedDropPieceId(null);
+      setPremoveSelectedSquare(null);
+      setQueuedPremove(null);
+      gameRecordedRef.current = Boolean(rebuilt.winner);
+      setPhase(rebuilt.winner ? 'ended' : 'playing');
+      saveActiveOnlineSession({
+        roomId: String(msg.roomId),
+        code: String(msg.code),
+        userId: profile.id,
+        variantId: v.id,
+        savedAt: Date.now(),
+      });
+      onNotify('Reconnecté à votre partie en ligne !');
+    } else if (msg.type === 'match:found') {
+      const v = msg.variant as Variant;
+      const assignedSide = parsePlayerSide(msg.yourSide, 'white');
+      const comp = msg.competitive !== false;
+      const incomingAi = Array.isArray(msg.aiSeats) ? (msg.aiSeats as OnlineAiSeat[]) : [];
+      const incomingHumans = Array.isArray(msg.participants)
+        ? (msg.participants as OnlineHumanSeat[])
+        : [];
+      const aiLvlMap: Partial<Record<PlayerSide, AiDifficultyLevel>> = {};
+      for (const a of incomingAi) {
+        aiLvlMap[a.side] = a.level;
+      }
+
+      setMatchmakingActive(false);
+      setOnlineRoomId(String(msg.roomId));
+      setOnlineCode(String(msg.code));
+      setWaitingRoomCode(null);
+      setMode('online');
+      setActiveCompetitive(comp);
+      setLobbyCompetitive(comp);
+      setMyOnlineSide(assignedSide);
+      setMyPlayerSide(assignedSide);
+      setOnlineOpponent(msg.opponent as typeof onlineOpponent);
+      setOnlineParticipants(incomingHumans);
+      setOnlineAiSeats(incomingAi);
+      setOnlineHostUserId(msg.hostUserId ? String(msg.hostUserId) : null);
+      setDisconnectedOpponents([]);
+      setAiSides(incomingAi.map((a) => a.side));
+      setAiLevelsBySide(aiLvlMap);
+
+      const fresh = createInitialGameState(v, [...customPieces, ...(v.customPieceDefs || [])]);
+      setGameState(fresh);
+      setUndoStack([]);
+      setUndoMovesLenStack([]);
+      setRecordedMoves([]);
+      setSelectedSquare(null);
+      setSelectedDropPieceId(null);
+      setPremoveSelectedSquare(null);
+      setQueuedPremove(null);
+      if (msg.clocks) {
+        setClocks(msg.clocks as Record<PlayerSide, number>);
+      } else {
+        resetClocks(v);
+      }
+      gameRecordedRef.current = false;
+      setLastEolBreakdown(null);
+      setPhase('playing');
+      if (profile.showBattleIntro !== false) {
+        const opp = msg.opponent as NonNullable<typeof onlineOpponent> | undefined;
+        if (opp) {
+          setBattleIntroOpponent({
+            uid: opp.userId,
+            nickname: opp.nickname,
+            eol: opp.eol,
+            avatarColor: opp.avatarColor || '#f59e0b',
+            avatarSymbol: opp.avatarSymbol || '♚',
+            title: opp.title,
+            streakPieceSymbol: opp.streakPieceSymbol || '♙',
+            streakPieceLabel: opp.streakPieceLabel,
+            battleCardStyle: opp.battleCardStyle || 'classic',
+            isOnline: !String(opp.userId || '').startsWith('ai_'),
+          });
+        }
+      }
+      clearActiveGameSession();
+      saveActiveOnlineSession({
+        roomId: String(msg.roomId),
+        code: String(msg.code),
+        userId: profile.id,
+        variantId: v.id,
+        savedAt: Date.now(),
+      });
+      onNotify(
+        incomingAi.length > 0
+          ? `Partie lancée avec ${incomingHumans.length} joueur(s) et ${incomingAi.length} IA ! Vous jouez les ${SIDE_LABELS[assignedSide]}.`
+          : `Adversaire connecté ! Vous jouez les ${SIDE_LABELS[assignedSide]} (${comp ? 'Compétitif' : 'Amical'}).`
+      );
+    } else if (msg.type === 'game:move') {
+      const move = msg.move as LegalMove;
+      if (msg.clocks) {
+        setClocks(msg.clocks as Record<PlayerSide, number>);
+      }
+      setRecordedMoves((prev) => [...prev, toReplayMove(move)]);
+      setGameState((prev) => {
+        if (!prev || prev.winner) return prev;
+        const next = applyMove(prev, move);
+        if (next.inCheckSides.length > 0) {
+          playChessSound('check', settings.sound, settings.volume, goldSoundPacks);
+        } else if (move.captureIndex !== undefined) {
+          playChessSound('capture', settings.sound, settings.volume, goldSoundPacks);
+        } else {
+          playChessSound('move', settings.sound, settings.volume, goldSoundPacks);
+        }
+        return next;
+      });
+    } else if (msg.type === 'room:clocks_sync') {
+      if (msg.clocks) {
+        setClocks(msg.clocks as Record<PlayerSide, number>);
+      }
+    } else if (msg.type === 'room:disconnect_countdown') {
+      const list = Array.isArray(msg.disconnectedPlayers)
+        ? (msg.disconnectedPlayers as DisconnectedPlayerBanner[]).filter(
+            (d) => d.userId !== profile.id
+          )
+        : [];
+      setDisconnectedOpponents(list);
+    } else if (msg.type === 'room:player_reconnected') {
+      const list = Array.isArray(msg.disconnectedPlayers)
+        ? (msg.disconnectedPlayers as DisconnectedPlayerBanner[]).filter(
+            (d) => d.userId !== profile.id
+          )
+        : [];
+      setDisconnectedOpponents(list);
+      if (msg.nickname) {
+        onNotify(`${msg.nickname} s’est reconnecté à la partie.`);
+      }
+    } else if (msg.type === 'game:draw_offered') {
+      setPendingDrawOffer('incoming');
+      onNotify('Votre adversaire propose la nulle.');
+    } else if (msg.type === 'game:draw_response') {
+      if (msg.accepted) {
+        setGameState((prev) =>
+          prev
+            ? { ...prev, winner: 'draw', endReason: 'Match nul accepté par les joueurs.' }
+            : prev
+        );
+      } else {
+        onNotify('Proposition de nulle refusée. La partie continue.');
+      }
+    } else if (msg.type === 'game:opponent_resigned') {
+      const resignedSide = parsePlayerSide(msg.resignedSide, 'black');
+      const reasonText =
+        typeof msg.reason === 'string' && msg.reason
+          ? msg.reason
+          : `Abandon des ${SIDE_LABELS[resignedSide]}.`;
+      setDisconnectedOpponents((prev) => prev.filter((d) => d.side !== resignedSide));
+      setGameState((prev) => {
+        if (!prev || prev.winner) return prev;
+        const next = cloneGameState(prev);
+        const rules = next.compiledRules;
+        if (!next.eliminatedSides.includes(resignedSide)) {
+          next.eliminatedSides.push(resignedSide);
+        }
+        if (rules?.teamSharedElimination) {
+          for (const ally of getTeamSides(rules, resignedSide)) {
+            if (next.activeSides.includes(ally) && !next.eliminatedSides.includes(ally)) {
+              next.eliminatedSides.push(ally);
+            }
+          }
+        }
+        const remainingGroups = getRemainingTeamGroups(rules, next.activeSides, next.eliminatedSides);
+        if (remainingGroups.length <= 1) {
+          const winGroup = remainingGroups[0];
+          next.winner = winGroup ? winGroup[0] : 'draw';
+          next.winningTeam = winGroup && winGroup.length > 1 ? winGroup : null;
+          next.endReason = reasonText;
+          return next;
+        }
+        if (next.eliminatedSides.includes(getCurrentTurnSide(next))) {
+          let nxt = (next.turnIndex + 1) % next.activeSides.length;
+          let guard = 0;
+          while (
+            next.eliminatedSides.includes(next.activeSides[nxt]) &&
+            guard < next.activeSides.length
+          ) {
+            nxt = (nxt + 1) % next.activeSides.length;
+            guard++;
+          }
+          next.turnIndex = nxt;
+        }
+        return next;
+      });
+    } else if (msg.type === 'game:timeout') {
+      const timedOutSide = parsePlayerSide(msg.timedOutSide, 'white');
+      setGameState((prev) => {
+        if (!prev || prev.winner) return prev;
+        const next = cloneGameState(prev);
+        const rules = next.compiledRules;
+        if (!next.eliminatedSides.includes(timedOutSide)) {
+          next.eliminatedSides.push(timedOutSide);
+        }
+        if (rules?.teamSharedElimination) {
+          for (const ally of getTeamSides(rules, timedOutSide)) {
+            if (next.activeSides.includes(ally) && !next.eliminatedSides.includes(ally)) {
+              next.eliminatedSides.push(ally);
+            }
+          }
+        }
+        const remainingGroups = getRemainingTeamGroups(rules, next.activeSides, next.eliminatedSides);
+        if (remainingGroups.length <= 1) {
+          const winGroup = remainingGroups[0];
+          next.winner = winGroup ? winGroup[0] : 'draw';
+          next.winningTeam = winGroup && winGroup.length > 1 ? winGroup : null;
+          next.endReason = `Temps écoulé pour les ${SIDE_LABELS[timedOutSide]}.`;
+          return next;
+        }
+        if (next.eliminatedSides.includes(getCurrentTurnSide(next))) {
+          let nxt = (next.turnIndex + 1) % next.activeSides.length;
+          let guard = 0;
+          while (
+            next.eliminatedSides.includes(next.activeSides[nxt]) &&
+            guard < next.activeSides.length
+          ) {
+            nxt = (nxt + 1) % next.activeSides.length;
+            guard++;
+          }
+          next.turnIndex = nxt;
+        }
+        return next;
+      });
+    } else if (msg.type === 'game:opponent_disconnected') {
+      onNotify('Un joueur s’est déconnecté de la salle.');
+    }
+  };
+
+  const wsMessageHandlerRef = useRef(handleIncomingWsData);
+  wsMessageHandlerRef.current = handleIncomingWsData;
+
+  const attachedWsSetRef = useRef<WeakSet<WebSocket>>(new WeakSet());
+  const attachSocketListeners = useCallback((ws: WebSocket) => {
+    if (attachedWsSetRef.current.has(ws)) return;
+    attachedWsSetRef.current.add(ws);
+    ws.addEventListener('message', (ev: MessageEvent<string>) => {
+      wsMessageHandlerRef.current(ev.data);
+    });
+    const buffered = (ws as WebSocket & { __pendingMsgs?: string[] }).__pendingMsgs;
+    if (Array.isArray(buffered) && buffered.length > 0) {
+      delete (ws as WebSocket & { __pendingMsgs?: string[] }).__pendingMsgs;
+      for (const raw of buffered) {
+        wsMessageHandlerRef.current(raw);
+      }
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!onlineWs) return;
+    attachSocketListeners(onlineWs);
+    const keepalive = window.setInterval(() => {
+      if (onlineWs.readyState === WebSocket.OPEN) {
+        onlineWs.send(JSON.stringify({ type: 'ping' }));
+      }
+    }, 20000);
     return () => {
-      onlineWs.removeEventListener('message', onMessage);
+      window.clearInterval(keepalive);
     };
-  }, [onlineWs, customPieces, profile.id, profile.nickname, profile.eol, settings.sound, settings.volume]);
+  }, [onlineWs, attachSocketListeners]);
 
   const wsConnectingPromiseRef = useRef<Promise<WebSocket> | null>(null);
 
   const openWsConnection = (): Promise<WebSocket> => {
     if (onlineWsRef.current && onlineWsRef.current.readyState === WebSocket.OPEN) {
+      attachSocketListeners(onlineWsRef.current);
       return Promise.resolve(onlineWsRef.current);
     }
     if (wsConnectingPromiseRef.current) {
       return wsConnectingPromiseRef.current;
     }
     const pending = new Promise<WebSocket>((resolve, reject) => {
+      let settled = false;
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+      // Bind message handler immediately BEFORE open so fast replies (<1ms) are never lost
+      attachSocketListeners(ws);
       ws.onopen = () => {
+        settled = true;
         wsConnectingPromiseRef.current = null;
+        onlineWsRef.current = ws;
         setOnlineWs(ws);
         resolve(ws);
       };
       ws.onerror = () => {
-        wsConnectingPromiseRef.current = null;
-        reject(new Error('Connexion temps réel impossible'));
+        if (!settled) {
+          settled = true;
+          wsConnectingPromiseRef.current = null;
+          reject(new Error('Connexion temps réel impossible'));
+        }
+      };
+      ws.onclose = () => {
+        if (!settled) {
+          settled = true;
+          wsConnectingPromiseRef.current = null;
+          reject(new Error('Connexion fermée avant ouverture'));
+          return;
+        }
+        if (onlineWsRef.current === ws) {
+          onlineWsRef.current = null;
+          setOnlineWs(null);
+        }
       };
     });
     wsConnectingPromiseRef.current = pending;
@@ -1913,6 +1971,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
           nickname: profile.nickname || 'Joueur',
           eol: profile.eol,
           mode: 'specific',
+          allowAnyVariant: allowAnyVariantMatch,
           competitive: lobbyCompetitive,
           variantId: activeVariant.id,
           variantSnapshot: activeVariant,
@@ -1933,9 +1992,20 @@ export const GamePlay: React.FC<GamePlayProps> = ({
 
   const handleCancelMatchmaking = () => {
     setMatchmakingActive(false);
-    if (onlineWs && onlineWs.readyState === WebSocket.OPEN) {
-      onlineWs.send(JSON.stringify({ type: 'matchmaking:leave' }));
+    const ws = onlineWsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'matchmaking:leave' }));
     }
+  };
+
+  const handleCancelWaitingRoom = () => {
+    const ws = onlineWsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN && onlineRoomId) {
+      ws.send(JSON.stringify({ type: 'room:leave_waiting', roomId: onlineRoomId }));
+    }
+    setWaitingRoomCode(null);
+    setOnlineRoomId(null);
+    setOnlineWaitingPlayers([]);
   };
 
   const handleCreateOnlineRoom = async () => {
@@ -1965,11 +2035,12 @@ export const GamePlay: React.FC<GamePlayProps> = ({
   };
 
   const joinRoomByCode = async (rawCode: string) => {
-    const clean = rawCode.trim().toUpperCase();
+    const clean = extractRoomCodeInput(rawCode);
     if (!clean) {
-      onNotify('Entrez un code de salle.');
+      onNotify('Entrez un code de salle ou collez un lien d’invitation.');
       return;
     }
+    setJoinCodeInput(clean);
     setMatchmakingActive(false);
     try {
       const ws = await openWsConnection();
@@ -1998,8 +2069,9 @@ export const GamePlay: React.FC<GamePlayProps> = ({
   };
 
   const handleLaunchRoomWithAi = () => {
-    if (!onlineWs || onlineWs.readyState !== WebSocket.OPEN || !onlineRoomId) return;
-    onlineWs.send(
+    const ws = onlineWsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN || !onlineRoomId) return;
+    ws.send(
       JSON.stringify({
         type: 'room:start_with_ai',
         roomId: onlineRoomId,
@@ -2131,8 +2203,9 @@ export const GamePlay: React.FC<GamePlayProps> = ({
       playChessSound('move', settings.sound, settings.volume, goldSoundPacks);
     }
 
-    if (mode === 'online' && onlineWs && onlineRoomId) {
-      onlineWs.send(
+    const activeWs = onlineWsRef.current;
+    if (mode === 'online' && activeWs && activeWs.readyState === WebSocket.OPEN && onlineRoomId) {
+      activeWs.send(
         JSON.stringify({
           type: 'game:move',
           roomId: onlineRoomId,
@@ -2524,8 +2597,9 @@ export const GamePlay: React.FC<GamePlayProps> = ({
           ? myPlayerSide
           : getCurrentTurnSide(gameState);
 
-    if (mode === 'online' && onlineWs && onlineRoomId) {
-      onlineWs.send(JSON.stringify({ type: 'game:resign', roomId: onlineRoomId }));
+    const activeWs = onlineWsRef.current;
+    if (mode === 'online' && activeWs && activeWs.readyState === WebSocket.OPEN && onlineRoomId) {
+      activeWs.send(JSON.stringify({ type: 'game:resign', roomId: onlineRoomId }));
       clearActiveOnlineSession();
     }
 
@@ -2573,8 +2647,9 @@ export const GamePlay: React.FC<GamePlayProps> = ({
 
   const handleOfferDraw = () => {
     if (!gameState || gameState.winner) return;
-    if (mode === 'online' && onlineWs && onlineRoomId) {
-      onlineWs.send(JSON.stringify({ type: 'game:offer_draw', roomId: onlineRoomId }));
+    const activeWs = onlineWsRef.current;
+    if (mode === 'online' && activeWs && activeWs.readyState === WebSocket.OPEN && onlineRoomId) {
+      activeWs.send(JSON.stringify({ type: 'game:offer_draw', roomId: onlineRoomId }));
       onNotify('Proposition de nulle envoyée à l’adversaire.');
     } else if (mode === 'local') {
       setPendingDrawOffer('local_prompt');
@@ -2593,8 +2668,9 @@ export const GamePlay: React.FC<GamePlayProps> = ({
 
   const handleRespondDraw = (accepted: boolean) => {
     setPendingDrawOffer(null);
-    if (mode === 'online' && onlineWs && onlineRoomId) {
-      onlineWs.send(
+    const activeWs = onlineWsRef.current;
+    if (mode === 'online' && activeWs && activeWs.readyState === WebSocket.OPEN && onlineRoomId) {
+      activeWs.send(
         JSON.stringify({ type: 'game:respond_draw', roomId: onlineRoomId, accepted })
       );
       return;
@@ -3354,96 +3430,104 @@ export const GamePlay: React.FC<GamePlayProps> = ({
                 />
               )}
 
-              <CollapsibleSection
-                title="Plateau, couleur & règles"
-                subtitle={`${activeVariant.name} · ${lobbyCompetitive ? 'Compétitif (ÉOL)' : 'Amical'}`}
-                badge={`${activeVariant.board.rows}×${activeVariant.board.cols} · ${activeVariant.players}J`}
-                icon={<Info size={18} className="text-sky-400" />}
-                open={lobbyOpenSections.variant ?? true}
-                onToggle={() =>
-                  setLobbyOpenSections((prev) => ({
-                    ...prev,
-                    variant: !(prev.variant ?? true),
-                  }))
-                }
-                bodyClassName="p-5 border-t border-slate-200 dark:border-slate-800 space-y-4"
-              >
-                <label className="block space-y-1.5">
-                  <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                    Variante choisie
-                  </span>
-                  <select
-                    value={activeVariant.id}
-                    onChange={(e) => {
-                      onSelectVariantId(e.target.value);
-                      const found = variants.find((v) => v.id === e.target.value);
-                      if (found) setGameState(createInitialGameState(found, customPieces));
-                    }}
-                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0f151f] px-3.5 py-2.5 text-sm font-medium"
-                  >
-                    {variants.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.name} ({v.board.rows}×{v.board.cols} · {v.players} joueurs · {v.controlledDifficulty || v.difficulty})
-                      </option>
-                    ))}
-                  </select>
-                </label>
+              <div className="space-y-2">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 px-0.5">
+                  1. Variante, couleur & enjeu ÉOL
+                </h2>
+                <CollapsibleSection
+                  title="Variante & réglages de partie"
+                  subtitle={`${activeVariant.name} · ${lobbyCompetitive ? 'Compétitif (ÉOL)' : 'Amical'} — Touchez pour modifier`}
+                  badge={`${activeVariant.board.rows}×${activeVariant.board.cols} · ${activeVariant.players}J`}
+                  icon={<Info size={18} className="text-sky-400" />}
+                  open={Boolean(lobbyOpenSections.variant)}
+                  onToggle={() =>
+                    setLobbyOpenSections((prev) => ({
+                      ...prev,
+                      variant: !prev.variant,
+                    }))
+                  }
+                  bodyClassName="p-5 border-t border-slate-200 dark:border-slate-800 space-y-4"
+                >
+                  <label className="block space-y-1.5">
+                    <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                      Variante choisie
+                    </span>
+                    <select
+                      value={activeVariant.id}
+                      onChange={(e) => {
+                        onSelectVariantId(e.target.value);
+                        const found = variants.find((v) => v.id === e.target.value);
+                        if (found) setGameState(createInitialGameState(found, customPieces));
+                      }}
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0f151f] px-3.5 py-2.5 text-sm font-medium"
+                    >
+                      {variants.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.name} ({v.board.rows}×{v.board.cols} · {v.players} joueurs · {v.controlledDifficulty || v.difficulty})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
 
-                {/* Choix Compétitif vs Amical */}
-                <div className="space-y-1.5">
-                  <span className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
-                    Points ÉOL
-                  </span>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLobbyCompetitive(true);
-                        onChangeLobbyCompetitive?.(true);
-                      }}
-                      className={`p-3 rounded-xl border text-left transition-all ${
-                        lobbyCompetitive
-                          ? 'border-sky-500 bg-sky-500/15 text-slate-900 dark:text-white'
-                          : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0f151f] text-slate-600 dark:text-slate-400'
-                      }`}
-                    >
-                      <div className="text-sm font-semibold">Classée (ÉOL en jeu)</div>
-                      <div className="text-xs opacity-80 mt-0.5">
-                        En ligne : 100 % des points · Contre l’ordi ou en local : 50 %
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLobbyCompetitive(false);
-                        onChangeLobbyCompetitive?.(false);
-                      }}
-                      className={`p-3 rounded-xl border text-left transition-all ${
-                        !lobbyCompetitive
-                          ? 'border-emerald-500 bg-emerald-500/15 text-slate-900 dark:text-white'
-                          : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0f151f] text-slate-600 dark:text-slate-400'
-                      }`}
-                    >
-                      <div className="text-sm font-semibold">Pour le plaisir (sans ÉOL)</div>
-                      <div className="text-xs opacity-80 mt-0.5">
-                        Votre classement ne bouge pas, même en cas de défaite
-                      </div>
-                    </button>
+                  {/* Choix Compétitif vs Amical */}
+                  <div className="space-y-1.5">
+                    <span className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
+                      Points ÉOL
+                    </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLobbyCompetitive(true);
+                          onChangeLobbyCompetitive?.(true);
+                        }}
+                        className={`p-3 rounded-xl border text-left transition-all ${
+                          lobbyCompetitive
+                            ? 'border-sky-500 bg-sky-500/15 text-slate-900 dark:text-white'
+                            : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0f151f] text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        <div className="text-sm font-semibold">Classée (ÉOL en jeu)</div>
+                        <div className="text-xs opacity-80 mt-0.5">
+                          En ligne : 100 % des points · Contre l’ordi ou en local : 50 %
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLobbyCompetitive(false);
+                          onChangeLobbyCompetitive?.(false);
+                        }}
+                        className={`p-3 rounded-xl border text-left transition-all ${
+                          !lobbyCompetitive
+                            ? 'border-emerald-500 bg-emerald-500/15 text-slate-900 dark:text-white'
+                            : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0f151f] text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        <div className="text-sm font-semibold">Pour le plaisir (sans ÉOL)</div>
+                        <div className="text-xs opacity-80 mt-0.5">
+                          Votre classement ne bouge pas, même en cas de défaite
+                        </div>
+                      </button>
+                    </div>
                   </div>
-                </div>
 
-                {renderSidePicker()}
+                  {renderSidePicker()}
 
-                <VariantRulesSummary
-                  variant={activeVariant}
-                  profile={profile}
-                  customPieces={customPieces}
-                  showEolPreview
-                />
-              </CollapsibleSection>
+                  <VariantRulesSummary
+                    variant={activeVariant}
+                    profile={profile}
+                    customPieces={customPieces}
+                    showEolPreview
+                  />
+                </CollapsibleSection>
+              </div>
 
               {/* 4 modes de jeu sous Partie libre & Amis */}
               <div className="space-y-3">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 px-0.5">
+                  2. Choisissez votre adversaire (IA, Local ou En ligne)
+                </h2>
                 {/* 1. Contre IA */}
                 <CollapsibleSection
                   title="Jouer contre l’ordi"
@@ -3714,13 +3798,28 @@ export const GamePlay: React.FC<GamePlayProps> = ({
                 </div>
               ) : (
                 !waitingRoomCode && (
-                  <button
-                    type="button"
-                    onClick={handleStartOnlineMatchmaking}
-                    className="w-full py-2.5 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm min-h-[44px]"
-                  >
-                    Matchmaking en ligne · délai max 10 s ({lobbyCompetitive ? '100 % ÉOL' : 'Amical'})
-                  </button>
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      onClick={handleStartOnlineMatchmaking}
+                      className="w-full py-2.5 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm min-h-[44px]"
+                    >
+                      Matchmaking en ligne · délai max 10 s ({lobbyCompetitive ? '100 % ÉOL' : 'Amical'})
+                    </button>
+                    {(activeVariant.players || 2) === 2 && (
+                      <label className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={allowAnyVariantMatch}
+                          onChange={(e) => setAllowAnyVariantMatch(e.target.checked)}
+                          className="rounded border-slate-600 bg-slate-900 text-sky-500"
+                        />
+                        <span>
+                          Élargir aux autres variantes 2J après 3,5 s si aucun joueur n’attend sur celle-ci
+                        </span>
+                      </label>
+                    )}
+                  </div>
                 )
               )}
 
@@ -3823,6 +3922,16 @@ export const GamePlay: React.FC<GamePlayProps> = ({
                           </button>
                         </div>
                       )}
+
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={handleCancelWaitingRoom}
+                        className="px-3 py-1.5 rounded-lg border border-slate-700 hover:border-rose-400/60 text-xs text-slate-300 hover:text-rose-200"
+                      >
+                        Fermer la salle
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <div className="space-y-2">
@@ -3837,9 +3946,15 @@ export const GamePlay: React.FC<GamePlayProps> = ({
                       <input
                         type="text"
                         value={joinCodeInput}
-                        onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
-                        placeholder="Collez le code reçu (ex. AB12CD)"
-                        className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0f151f] px-3 py-2 text-sm font-mono-num uppercase"
+                        onChange={(e) => setJoinCodeInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void handleJoinOnlineRoom();
+                          }
+                        }}
+                        placeholder="Code (ex. AB12CD) ou lien d’invitation"
+                        className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0f151f] px-3 py-2 text-sm font-mono-num"
                       />
                       <button
                         type="button"

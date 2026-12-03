@@ -292,6 +292,7 @@ export interface Profile {
   botRebellion16GoldAwarded?: boolean;
   botRespectUnlocked?: boolean;
   botRespectGoldAwarded?: boolean;
+  ultraRewardIds?: string[];
   createdAt: string;
 }
 
@@ -358,6 +359,9 @@ export interface GameRecord {
   reason?: string;
   movesCount?: number;
   undosUsed?: number;
+  capturesByPlayer?: number;
+  checksByPlayer?: number;
+  challengeKind?: 'standard' | 'daily' | 'chaos';
   replayMoves?: ReplayMove[];
   date: string;
   eolBreakdown?: EolBreakdown;
