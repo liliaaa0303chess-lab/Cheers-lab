@@ -100,6 +100,7 @@ import {
   createBlankState,
   fetchPublicVariants,
   fetchVariantById,
+  loadActiveGameSession,
   loadActiveOnlineSession,
   loadLocalState,
   loadSessionNav,
@@ -151,14 +152,18 @@ import {
 } from './utils/goldRewards';
 import { evaluateDailyStreak, getStreakRank } from './utils/streaks';
 import {
+  advanceChaosRun,
   consumeSmallUltraMysteryBox,
   consumeUltraMysteryBox,
   createDefaultEngagementState,
   ensureDailyQuestsForDate,
   ensureWeeklyQuestForDate,
   evaluateDiscoveryQuests,
+  getLocalDateKey,
   grantSmallInstallUltraBox,
   grantUltraMysteryBoxes,
+  isChaosRunLockedToday,
+  isDailyChallengePlayedToday,
   loadEngagementState,
   recordCompetitiveWinStreakOutcome,
   recordDailyQuestGameOutcome,
@@ -396,6 +401,39 @@ export default function App() {
   };
 
   const triggerQuickWidgetAction = (action: 'quick' | 'daily' | 'chaos') => {
+    const today = getLocalDateKey();
+    const savedActive = loadActiveGameSession(stateRef.current.profile.id);
+    if (action === 'daily') {
+      if (savedActive?.challengeCtx?.kind === 'daily') {
+        setPlayInitialRubric('daily');
+        setPlayInitialMode('ai');
+        setPlayInitialCompetitive(false);
+        setQuickLaunchIntent(null);
+        navigateToScreen('play');
+        return;
+      }
+      if (isDailyChallengePlayedToday(engagementRef.current, today)) {
+        notify('Défi du jour déjà effectué aujourd’hui — revenez demain !');
+        return;
+      }
+    }
+    if (action === 'chaos') {
+      if (isChaosRunLockedToday(engagementRef.current, today)) {
+        notify('Tour du Chaos déjà terminé pour aujourd’hui — revenez demain !');
+        return;
+      }
+      if (savedActive?.challengeCtx?.kind === 'chaos') {
+        setPlayInitialRubric('chaos');
+        setPlayInitialMode('ai');
+        setPlayInitialCompetitive(false);
+        setQuickLaunchIntent(null);
+        navigateToScreen('play');
+        return;
+      }
+    }
+    if (action === 'quick' && savedActive?.challengeCtx?.kind === 'chaos') {
+      updateEngagementState((prev) => advanceChaosRun(prev, false, today).nextState);
+    }
     clearActiveGameSession();
     setPlayInitialRubric(action === 'quick' ? 'classic' : action);
     setPlayInitialMode('ai');

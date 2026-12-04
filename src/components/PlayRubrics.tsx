@@ -37,6 +37,7 @@ interface PlayRubricTabsProps {
   dailyDoneToday: boolean;
   chaosActive: boolean;
   chaosStage: number;
+  chaosLockedToday?: boolean;
 }
 
 export const PlayRubricTabs: React.FC<PlayRubricTabsProps> = ({
@@ -45,6 +46,7 @@ export const PlayRubricTabs: React.FC<PlayRubricTabsProps> = ({
   dailyDoneToday,
   chaosActive,
   chaosStage,
+  chaosLockedToday = false,
 }) => {
   const tabs: {
     id: PlayRubricId;
@@ -67,7 +69,11 @@ export const PlayRubricTabs: React.FC<PlayRubricTabsProps> = ({
     {
       id: 'chaos',
       label: 'Tour du Chaos',
-      hint: chaosActive ? `Manche ${chaosStage + 1}/3` : 'Série 3 manches',
+      hint: chaosLockedToday
+        ? 'Fait aujourd’hui'
+        : chaosActive
+          ? `Manche ${chaosStage + 1}/3`
+          : 'Série 3 manches',
       icon: <Flame className="w-4 h-4 shrink-0" />,
     },
   ];

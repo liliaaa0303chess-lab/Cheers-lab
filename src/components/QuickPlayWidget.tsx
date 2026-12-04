@@ -82,10 +82,12 @@ export const QuickPlayWidget: React.FC<QuickPlayWidgetProps> = ({
         <button
           type="button"
           onClick={onLaunchDaily}
-          className={`flex items-center justify-between gap-3 p-3.5 rounded-xl border text-left hover:-translate-y-0.5 hover:shadow-sm transition-all duration-150 min-h-[56px] ${
+          disabled={doneToday}
+          aria-disabled={doneToday}
+          className={`flex items-center justify-between gap-3 p-3.5 rounded-xl border text-left transition-all duration-150 min-h-[56px] ${
             doneToday
-              ? 'border-emerald-500/35 bg-emerald-500/10 hover:border-emerald-400'
-              : 'border-amber-400/50 bg-amber-500/10 hover:border-amber-300'
+              ? 'border-emerald-500/35 bg-emerald-500/10 cursor-not-allowed opacity-75'
+              : 'border-amber-400/50 bg-amber-500/10 hover:border-amber-300 hover:-translate-y-0.5 hover:shadow-sm'
           }`}
         >
           <div className="min-w-0">
@@ -101,7 +103,7 @@ export const QuickPlayWidget: React.FC<QuickPlayWidgetProps> = ({
             </div>
             <div className="text-xs text-slate-700 dark:text-slate-200 truncate mt-0.5 font-medium flex items-center gap-1">
               {doneToday ? (
-                <span>Fait aujourd’hui · Revenez demain</span>
+                <span>Fait aujourd’hui · 1/jour</span>
               ) : (
                 <>
                   <span className="truncate">{dailySpec.title}</span>
@@ -123,10 +125,12 @@ export const QuickPlayWidget: React.FC<QuickPlayWidgetProps> = ({
         <button
           type="button"
           onClick={onLaunchChaos}
-          className={`flex items-center justify-between gap-3 p-3.5 rounded-xl border text-left hover:-translate-y-0.5 hover:shadow-sm transition-all duration-150 min-h-[56px] ${
+          disabled={chaosLockedToday}
+          aria-disabled={chaosLockedToday}
+          className={`flex items-center justify-between gap-3 p-3.5 rounded-xl border text-left transition-all duration-150 min-h-[56px] ${
             chaosLockedToday
-              ? 'border-emerald-500/35 bg-emerald-500/10 hover:border-emerald-400'
-              : 'border-slate-200/90 dark:border-slate-700/80 bg-slate-50/80 dark:bg-[#0f151f] hover:border-emerald-400'
+              ? 'border-emerald-500/35 bg-emerald-500/10 cursor-not-allowed opacity-75'
+              : 'border-slate-200/90 dark:border-slate-700/80 bg-slate-50/80 dark:bg-[#0f151f] hover:border-emerald-400 hover:-translate-y-0.5 hover:shadow-sm'
           }`}
         >
           <div className="min-w-0">
@@ -136,7 +140,7 @@ export const QuickPlayWidget: React.FC<QuickPlayWidgetProps> = ({
             </div>
             <div className="text-xs text-slate-700 dark:text-slate-200 truncate mt-0.5 font-medium flex items-center gap-1">
               {chaosLockedToday ? (
-                <span>Fait aujourd’hui · Revenez demain</span>
+                <span>Fait aujourd’hui · 1/jour</span>
               ) : engagement.chaos.active ? (
                 <span>Reprendre manche {engagement.chaos.stage + 1}/3</span>
               ) : (

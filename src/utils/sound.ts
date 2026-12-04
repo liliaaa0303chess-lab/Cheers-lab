@@ -391,11 +391,12 @@ export function playChessSound(
       warmPluck({ freq: 392, duration: 0.26, volume: volume * 0.5, cutoff: 1180 });
     }
   } else if (kind === 'ultraBoxOpen') {
-    warmPluck({ freq: 261.63, duration: 0.42, volume: volume * 0.55, cutoff: 1350 });
-    warmPluck({ freq: 392, duration: 0.42, volume: volume * 0.52, delay: 0.09, cutoff: 1500 });
-    warmPluck({ freq: 523.25, duration: 0.46, volume: volume * 0.55, delay: 0.18, cutoff: 1650 });
-    warmPluck({ freq: 659.25, duration: 0.55, volume: volume * 0.52, delay: 0.27, cutoff: 1750 });
-    warmPluck({ freq: 783.99, duration: 0.65, volume: volume * 0.44, delay: 0.36, cutoff: 1900 });
+    warmPluck({ freq: 261.63, duration: 0.42, volume: volume * 0.45, cutoff: 1200 });
+    warmPluck({ freq: 329.63, duration: 0.42, volume: volume * 0.48, delay: 0.24, cutoff: 1350 });
+    warmPluck({ freq: 392, duration: 0.42, volume: volume * 0.52, delay: 0.48, cutoff: 1500 });
+    warmPluck({ freq: 523.25, duration: 0.45, volume: volume * 0.54, delay: 0.72, cutoff: 1650 });
+    warmPluck({ freq: 659.25, duration: 0.52, volume: volume * 0.56, delay: 0.96, cutoff: 1800 });
+    warmPluck({ freq: 783.99, duration: 0.7, volume: volume * 0.58, delay: 1.22, cutoff: 2000 });
   }
 }
 

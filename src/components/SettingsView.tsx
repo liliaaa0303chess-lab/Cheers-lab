@@ -1408,39 +1408,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
 
               {/* Boîte Mystère Ultra */}
-              <div className="quest-bg-nacree rounded-2xl border p-4 space-y-3">
+              <div className="quest-bg-nacree rounded-2xl border border-fuchsia-300/80 p-4 space-y-3 text-slate-950">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0 space-y-1">
-                    <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-slate-50">
-                      <Gift className="w-4 h-4 text-fuchsia-600 dark:text-fuchsia-300 shrink-0" />
+                    <div className="flex items-center gap-2 text-sm font-extrabold text-slate-950">
+                      <Gift className="w-4 h-4 text-fuchsia-700 shrink-0" />
                       <span>Boîte Mystère Ultra</span>
                     </div>
-                    <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
+                    <p className="text-xs text-slate-900 leading-relaxed font-medium">
                       Débloquée uniquement via une quête Prodigieuse (0,5 %) ou au palier des 100 000 éclats d’or. Contient au hasard entre 100 et 186 éclats, une pièce spéciale, un titre exclusif ou un plateau spécial.
                     </p>
                   </div>
                   <div className="text-right shrink-0">
-                    <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                    <div className="text-[11px] font-bold text-slate-800">
                       Coffres ouverts
                     </div>
-                    <div className="text-base font-extrabold font-mono-num text-fuchsia-700 dark:text-fuchsia-200">
+                    <div className="text-base font-extrabold font-mono-num text-slate-950">
                       {ultraBoxesOpened}
                     </div>
                   </div>
                 </div>
 
                 <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[11px] text-slate-700 dark:text-slate-200">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-slate-900">
                     <span>Palier 100 000 éclats d’or</span>
-                    <span className="font-mono-num font-semibold">
+                    <span className="font-mono-num font-bold text-slate-950">
                       {goldCoins >= GOLD_100K_BOX_THRESHOLD
                         ? 'Atteint ✓'
                         : `${goldCoins.toLocaleString('fr-FR')} / 100 000 (${gold100kProgressPct}%)`}
                     </span>
                   </div>
-                  <div className="h-2 rounded-full bg-white/70 dark:bg-slate-950/60 border border-fuchsia-400/30 overflow-hidden">
+                  <div className="h-2 rounded-full bg-white/80 border border-slate-950/15 overflow-hidden">
                     <div
-                      className="h-full bg-gradient-to-r from-amber-400 via-fuchsia-400 to-sky-400 transition-all"
+                      className="h-full bg-gradient-to-r from-amber-500 via-fuchsia-500 to-sky-500 transition-all"
                       style={{ width: `${Math.max(goldCoins > 0 ? 2 : 0, gold100kProgressPct)}%` }}
                     />
                   </div>
@@ -1477,17 +1477,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 {(unlockedUltraPieces.length > 0 ||
                   unlockedUltraBoards.length > 0 ||
                   unlockedUltraTitles.length > 0) && (
-                  <div className="pt-2 border-t border-slate-900/10 dark:border-white/15 space-y-2.5">
+                  <div className="pt-2 border-t border-slate-950/15 space-y-2.5">
                     {unlockedUltraPieces.length > 0 && (
                       <div className="space-y-1.5">
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                        <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-950">
                           Pièces spéciales débloquées ({unlockedUltraPieces.length})
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                           {unlockedUltraPieces.map((piece) => (
                             <div
                               key={piece.id}
-                              className="rounded-xl border border-slate-900/15 dark:border-white/20 bg-white/80 dark:bg-slate-950/60 p-2.5 flex items-center gap-2.5 text-xs"
+                              className="rounded-xl border border-slate-950/15 bg-white/85 p-2.5 flex items-center gap-2.5 text-xs"
                             >
                               <ChessPieceArtwork
                                 pieceId={piece.id}
@@ -1500,10 +1500,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                 className="w-8 h-8 shrink-0"
                               />
                               <div className="min-w-0">
-                                <div className="font-bold text-slate-900 dark:text-slate-100 truncate">
+                                <div className="font-bold text-slate-950 truncate">
                                   {piece.name}
                                 </div>
-                                <div className="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-2">
+                                <div className="text-[11px] text-slate-800 line-clamp-2">
                                   {piece.powers || piece.customMoves}
                                 </div>
                               </div>
@@ -1515,7 +1515,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
                     {unlockedUltraBoards.length > 0 && (
                       <div className="space-y-1.5">
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-1">
+                        <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-950 flex items-center gap-1">
                           <Grid className="w-3.5 h-3.5" />
                           <span>Plateaux spéciaux débloqués ({unlockedUltraBoards.length})</span>
                         </div>
@@ -1528,13 +1528,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             return (
                               <div
                                 key={item.rewardId}
-                                className="rounded-xl border border-slate-900/15 dark:border-white/20 bg-white/80 dark:bg-slate-950/60 p-2.5 flex items-center justify-between gap-2 text-xs"
+                                className="rounded-xl border border-slate-950/15 bg-white/85 p-2.5 flex items-center justify-between gap-2 text-xs"
                               >
                                 <div className="min-w-0">
-                                  <div className="font-bold text-slate-900 dark:text-slate-100">
+                                  <div className="font-bold text-slate-950">
                                     {item.name}
                                   </div>
-                                  <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                                  <div className="text-[11px] text-slate-800">
                                     {item.description}
                                   </div>
                                 </div>
@@ -1551,7 +1551,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                   }}
                                   className={`px-2.5 py-1.5 rounded-lg font-bold text-[11px] shrink-0 ${
                                     applied
-                                      ? 'border border-emerald-500/60 bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                                      ? 'border border-emerald-600/60 bg-emerald-500/20 text-emerald-900'
                                       : 'bg-amber-400 hover:bg-amber-300 text-slate-950'
                                   }`}
                                 >
@@ -1566,7 +1566,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
                     {unlockedUltraTitles.length > 0 && (
                       <div className="space-y-1.5">
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                        <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-950">
                           Titres nacrés Ultra ({unlockedUltraTitles.length})
                         </div>
                         <div className="flex flex-wrap gap-2">
@@ -1588,7 +1588,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                   );
                                 }}
                                 className={`title-nacree-rainbow px-3 py-1.5 rounded-xl text-xs font-extrabold transition-transform active:scale-95 ${
-                                  equipped ? 'ring-2 ring-slate-950 dark:ring-white' : 'opacity-90 hover:opacity-100'
+                                  equipped ? 'ring-2 ring-slate-950' : 'opacity-90 hover:opacity-100'
                                 }`}
                               >
                                 ✧ {item.title}

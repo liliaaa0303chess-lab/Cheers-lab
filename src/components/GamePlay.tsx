@@ -120,6 +120,7 @@ import {
   isChaosRunLockedToday,
   isDailyChallengePlayedToday,
   loadEngagementState,
+  markDailyChallengeStarted,
   recordDailyChallengeAttempt,
   recordVariantMatchOutcome,
   startNewChaosRun,
@@ -868,6 +869,8 @@ export const GamePlay: React.FC<GamePlayProps> = ({
       onNotify('Défi du jour déjà joué aujourd’hui — revenez demain pour un nouveau défi.');
       return;
     }
+    const marked = markDailyChallengeStarted(engagementRef.current, todayKey);
+    setEngagement(marked);
     setActiveRubric('daily');
     startGame('ai', dailySpec.botLevel, {
       variantOverride: dailySpec.variant,
@@ -1177,7 +1180,9 @@ export const GamePlay: React.FC<GamePlayProps> = ({
           );
           onNotify(`Défi du jour réussi ! +${res.awardedGold} éclats d’or.`);
         } else {
-          setChallengeOutcomeNote('Défi du jour remporté à nouveau !');
+          setChallengeOutcomeNote(
+            'Défi du jour déjà effectué aujourd’hui — aucune récompense supplémentaire.'
+          );
         }
       } else {
         nextEng = recordDailyChallengeAttempt(nextEng, ctx.dateKey);
@@ -1197,10 +1202,16 @@ export const GamePlay: React.FC<GamePlayProps> = ({
           res.winStreakDays > 0
             ? ` · Série : ${res.winStreakDays} jour${res.winStreakDays > 1 ? 's' : ''}`
             : '';
-        setChallengeOutcomeNote(
-          `Tour du Chaos terminé (3/3) ! +${bonusGold} éclats d’or${reducedNote}${streakLabel}.`
-        );
-        onNotify(`Tour du Chaos terminé ! +${bonusGold} éclats d’or${reducedNote}${streakLabel}.`);
+        if (bonusGold > 0) {
+          setChallengeOutcomeNote(
+            `Tour du Chaos terminé (3/3) ! +${bonusGold} éclats d’or${reducedNote}${streakLabel}.`
+          );
+          onNotify(`Tour du Chaos terminé ! +${bonusGold} éclats d’or${reducedNote}${streakLabel}.`);
+        } else {
+          setChallengeOutcomeNote(
+            'Tour du Chaos déjà validé aujourd’hui — aucune récompense supplémentaire.'
+          );
+        }
       } else if (res.endedByLoss) {
         setChaosNextStageReady(false);
         setChallengeOutcomeNote(
@@ -1211,7 +1222,9 @@ export const GamePlay: React.FC<GamePlayProps> = ({
         setChallengeOutcomeNote(
           bonusGold > 0
             ? `Manche ${res.clearedStageNumber}/3 gagnée (+${bonusGold} éclats d’or${reducedNote}) ! En route pour la finale.`
-            : `Manche ${res.clearedStageNumber}/3 gagnée ! Prêt pour la suivante.`
+            : res.clearedStageNumber >= 2
+              ? `Manche ${res.clearedStageNumber}/3 gagnée (récompense déjà perçue aujourd’hui).`
+              : `Manche ${res.clearedStageNumber}/3 gagnée ! Prêt pour la suivante.`
         );
       }
     } else if (mode === 'ai' && result === 'win' && !isBotChallengeValidWithUndos(undosUsed)) {
@@ -3526,6 +3539,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
             dailyDoneToday={dailyDoneToday}
             chaosActive={engagement.chaos.active}
             chaosStage={engagement.chaos.stage}
+            chaosLockedToday={isChaosRunLockedToday(engagement, todayKey)}
           />
 
           {activeRubric === 'daily' && (
@@ -4723,6 +4737,18 @@ export const GamePlay: React.FC<GamePlayProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    if (phase === 'playing') {
+                      const ctx = activeChallengeCtxRef.current;
+                      if (ctx.kind === 'daily') {
+                        const nextEng = recordDailyChallengeAttempt(engagementRef.current, ctx.dateKey);
+                        setEngagement(nextEng);
+                        onNotify('Défi du jour interrompu — tentative du jour enregistrée (1 par jour).');
+                      } else if (ctx.kind === 'chaos') {
+                        const res = advanceChaosRun(engagementRef.current, false, todayKey);
+                        setEngagement(res.nextState);
+                        onNotify('Tour du Chaos interrompu — tentative du jour terminée (1 par jour).');
+                      }
+                    }
                     setIsFullscreen(false);
                     setShowRulesModal(false);
                     setShowCapturedPieces(false);

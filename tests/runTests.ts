@@ -82,6 +82,7 @@ import {
   grantUltraMysteryBoxes,
   isChaosRunLockedToday,
   isDailyChallengePlayedToday,
+  markDailyChallengeStarted,
   recordCompetitiveWinStreakOutcome,
   recordDailyChallengeAttempt,
   recordDailyQuestGameOutcome,
@@ -1849,6 +1850,54 @@ async function run() {
     // 22f: Room invite URL extraction resilience
     assert.equal(extractRoomCodeInput('https://chesslab.app/?room=ab12cd&foo=1'), 'AB12CD');
     assert.equal(extractRoomCodeInput('?room=zx-99-qr'), 'ZX99QR');
+
+    // 22g: Strict 1/day lock & 0 gold on any 2nd same-day attempt (Défi du jour & Tour du Chaos)
+    const dKey = '2026-12-04';
+    const dStartEng = markDailyChallengeStarted(
+      createDefaultEngagementState(dKey, () => 0.1),
+      dKey,
+      { persist: false }
+    );
+    assert.equal(isDailyChallengePlayedToday(dStartEng, dKey), true);
+    // Winning that first started game still grants DAILY_REWARD_GOLD once
+    const firstDailyWin = completeDailyChallenge(dStartEng, dKey);
+    assert.equal(firstDailyWin.alreadyDone, false);
+    assert.equal(firstDailyWin.awardedGold, DAILY_REWARD_GOLD);
+    // A 2nd completion on the same day awards 0 gold
+    const secondDailyWin = completeDailyChallenge(firstDailyWin.nextState, dKey);
+    assert.equal(secondDailyWin.alreadyDone, true);
+    assert.equal(secondDailyWin.awardedGold, 0);
+    // Abandoning / losing marks attemptedDates and prevents subsequent gold on that same day
+    const dLostEng = recordDailyChallengeAttempt(
+      createDefaultEngagementState(dKey, () => 0.1),
+      dKey
+    );
+    assert.equal(isDailyChallengePlayedToday(dLostEng, dKey), true);
+    const afterLossWin = completeDailyChallenge(dLostEng, dKey);
+    assert.equal(afterLossWin.alreadyDone, true);
+    assert.equal(afterLossWin.awardedGold, 0);
+
+    // Tour du Chaos: 0 gold on any 2nd same-day stage 2 or stage 3 completion
+    const starters = getStarterVariants();
+    let chaosReplay = createDefaultEngagementState(dKey, () => 0.1);
+    chaosReplay = {
+      ...chaosReplay,
+      chaos: {
+        ...chaosReplay.chaos,
+        active: true,
+        stage: 0,
+        variantIds: starters.slice(0, 3).map((v) => v.id),
+        completedDates: [dKey],
+        lastRunDate: dKey,
+      },
+    };
+    const cr1 = advanceChaosRun(chaosReplay, true, dKey);
+    assert.equal(cr1.awardedGold, 0);
+    const cr2 = advanceChaosRun(cr1.nextState, true, dKey);
+    assert.equal(cr2.awardedGold, 0);
+    const cr3 = advanceChaosRun(cr2.nextState, true, dKey);
+    assert.equal(cr3.awardedGold, 0);
+    assert.equal(cr3.nextState.chaos.fullRunsCleared, 0);
   }
 
   console.log('All Chess Lab engine & progression tests passed!');

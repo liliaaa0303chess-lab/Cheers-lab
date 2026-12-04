@@ -63,6 +63,7 @@ export const DISCOVERY_QUESTS: DiscoveryQuestMeta[] = [
 export interface DailyChallengeProgress {
   completedDates: string[];
   attemptedDates?: string[];
+  startedDates?: string[];
   streak: number;
   bestStreak: number;
   lastCompletedDate: string;
@@ -1238,6 +1239,7 @@ export function createDefaultEngagementState(
     daily: {
       completedDates: [],
       attemptedDates: [],
+      startedDates: [],
       streak: 0,
       bestStreak: 0,
       lastCompletedDate: '',
@@ -1324,6 +1326,9 @@ export function loadEngagementState(): EngagementState {
         attemptedDates: Array.isArray(parsed.daily?.attemptedDates)
           ? parsed.daily!.attemptedDates.slice(-60)
           : [],
+        startedDates: Array.isArray(parsed.daily?.startedDates)
+          ? parsed.daily!.startedDates.slice(-60)
+          : [],
         streak: Math.max(0, Number(parsed.daily?.streak || 0)),
         bestStreak: Math.max(0, Number(parsed.daily?.bestStreak || 0)),
         lastCompletedDate: String(parsed.daily?.lastCompletedDate || ''),
@@ -1405,8 +1410,33 @@ export function isDailyChallengePlayedToday(
 ): boolean {
   return (
     state.daily.completedDates.includes(dateKey) ||
-    Boolean(state.daily.attemptedDates?.includes(dateKey))
+    Boolean(state.daily.attemptedDates?.includes(dateKey)) ||
+    Boolean(state.daily.startedDates?.includes(dateKey))
   );
+}
+
+export function markDailyChallengeStarted(
+  current: EngagementState,
+  dateKey: string = getLocalDateKey(),
+  options?: { persist?: boolean }
+): EngagementState {
+  const prevStarted = Array.isArray(current.daily.startedDates)
+    ? current.daily.startedDates
+    : [];
+  if (prevStarted.includes(dateKey)) {
+    return current;
+  }
+  const nextState: EngagementState = {
+    ...current,
+    daily: {
+      ...current.daily,
+      startedDates: [...prevStarted, dateKey].slice(-60),
+    },
+  };
+  if (options?.persist !== false) {
+    saveEngagementState(nextState);
+  }
+  return nextState;
 }
 
 export function recordDailyChallengeAttempt(
@@ -1416,14 +1446,22 @@ export function recordDailyChallengeAttempt(
   const prevAttempts = Array.isArray(current.daily.attemptedDates)
     ? current.daily.attemptedDates
     : [];
-  if (prevAttempts.includes(dateKey)) {
+  const prevStarted = Array.isArray(current.daily.startedDates)
+    ? current.daily.startedDates
+    : [];
+  if (prevAttempts.includes(dateKey) && prevStarted.includes(dateKey)) {
     return current;
   }
   const nextState: EngagementState = {
     ...current,
     daily: {
       ...current.daily,
-      attemptedDates: [...prevAttempts, dateKey].slice(-60),
+      attemptedDates: prevAttempts.includes(dateKey)
+        ? prevAttempts
+        : [...prevAttempts, dateKey].slice(-60),
+      startedDates: prevStarted.includes(dateKey)
+        ? prevStarted
+        : [...prevStarted, dateKey].slice(-60),
     },
   };
   saveEngagementState(nextState);
@@ -1434,7 +1472,10 @@ export function completeDailyChallenge(
   current: EngagementState,
   dateKey: string = getLocalDateKey()
 ): { nextState: EngagementState; awardedGold: number; alreadyDone: boolean } {
-  if (current.daily.completedDates.includes(dateKey)) {
+  if (
+    current.daily.completedDates.includes(dateKey) ||
+    Boolean(current.daily.attemptedDates?.includes(dateKey))
+  ) {
     return { nextState: current, awardedGold: 0, alreadyDone: true };
   }
   const yesterday = getYesterdayDateKey(dateKey);
@@ -1447,11 +1488,18 @@ export function completeDailyChallenge(
   const nextAttempts = prevAttempts.includes(dateKey)
     ? prevAttempts
     : [...prevAttempts, dateKey].slice(-60);
+  const prevStarted = Array.isArray(current.daily.startedDates)
+    ? current.daily.startedDates
+    : [];
+  const nextStarted = prevStarted.includes(dateKey)
+    ? prevStarted
+    : [...prevStarted, dateKey].slice(-60);
   const nextState: EngagementState = {
     ...current,
     daily: {
       completedDates: nextDates,
       attemptedDates: nextAttempts,
+      startedDates: nextStarted,
       streak: nextStreak,
       bestStreak: Math.max(current.daily.bestStreak, nextStreak),
       lastCompletedDate: dateKey,
@@ -1925,7 +1973,8 @@ export function advanceChaosRun(
   const prevCompleted = Array.isArray(current.chaos.completedDates)
     ? current.chaos.completedDates
     : [];
-  const nextCompletedWithToday = prevCompleted.includes(dateKey)
+  const alreadyPlayedToday = prevCompleted.includes(dateKey);
+  const nextCompletedWithToday = alreadyPlayedToday
     ? prevCompleted
     : [...prevCompleted, dateKey].slice(-60);
 
@@ -1954,17 +2003,18 @@ export function advanceChaosRun(
 
   const clearedStageNumber = stage + 1;
   const isFinal = stage >= 2;
-  const awardedGold =
+  const rawAwardedGold =
     stage === 1
       ? CHAOS_STAGE2_REWARD_GOLD
       : stage === 2
         ? CHAOS_FINAL_REWARD_GOLD
         : 0;
+  const awardedGold = alreadyPlayedToday ? 0 : rawAwardedGold;
 
   let nextWinStreak = activeStreak;
   let nextLastWinDate = current.chaos.lastWinDate || '';
   let nextBestWinStreak = current.chaos.bestWinStreakDays || 0;
-  if (isFinal) {
+  if (isFinal && !alreadyPlayedToday) {
     const yesterday = getYesterdayDateKey(dateKey);
     if (nextLastWinDate === dateKey) {
       nextWinStreak = Math.max(1, activeStreak);
@@ -1984,8 +2034,8 @@ export function advanceChaosRun(
       active: !isFinal,
       stage: isFinal ? 0 : stage + 1,
       variantIds: isFinal ? [] : current.chaos.variantIds,
-      stagesClearedTotal: current.chaos.stagesClearedTotal + 1,
-      fullRunsCleared: current.chaos.fullRunsCleared + (isFinal ? 1 : 0),
+      stagesClearedTotal: current.chaos.stagesClearedTotal + (alreadyPlayedToday ? 0 : 1),
+      fullRunsCleared: current.chaos.fullRunsCleared + (isFinal && !alreadyPlayedToday ? 1 : 0),
       bestStageReached: Math.max(current.chaos.bestStageReached, clearedStageNumber),
       lastRunDate: dateKey,
       completedDates: isFinal ? nextCompletedWithToday : prevCompleted,
