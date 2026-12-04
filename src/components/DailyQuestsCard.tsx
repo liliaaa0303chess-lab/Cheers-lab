@@ -269,7 +269,11 @@ export const DailyQuestsCard: React.FC<DailyQuestsCardProps> = ({
                 {quest.rewardKind === 'ultra_box' ? (
                   <span className="inline-flex items-center gap-1 text-xs font-bold text-fuchsia-700 dark:text-fuchsia-300 whitespace-nowrap">
                     <Gift className="w-3.5 h-3.5 shrink-0" />
-                    <span>Boîte Ultra</span>
+                    <span>
+                      {(quest.rewardBoxCount || 1) > 1
+                        ? `${quest.rewardBoxCount}× Boîtes Ultra`
+                        : 'Boîte Ultra'}
+                    </span>
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 text-xs font-mono-num font-extrabold text-amber-700 dark:text-amber-300 shrink-0">
@@ -397,7 +401,11 @@ export const DailyQuestsCard: React.FC<DailyQuestsCardProps> = ({
                     {weeklyQuest.rewardKind === 'ultra_box' ? (
                       <span className="inline-flex items-center gap-1 text-xs font-bold text-fuchsia-700 dark:text-fuchsia-300 whitespace-nowrap">
                         <Gift className="w-3.5 h-3.5 shrink-0" />
-                        <span>Boîte Ultra</span>
+                        <span>
+                          {(weeklyQuest.rewardBoxCount || 1) > 1
+                            ? `${weeklyQuest.rewardBoxCount}× Boîtes Ultra`
+                            : 'Boîte Ultra'}
+                        </span>
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1 text-xs font-mono-num font-extrabold text-amber-700 dark:text-amber-300 shrink-0">
@@ -507,7 +515,11 @@ export const DailyQuestsCard: React.FC<DailyQuestsCardProps> = ({
                     {overlayReveal.quest.rewardKind === 'ultra_box' ? (
                       <>
                         <Gift className="w-6 h-6 shrink-0" />
-                        <span>Récompense : Boîte Mystère Ultra</span>
+                        <span>
+                          {(overlayReveal.quest.rewardBoxCount || 1) > 1
+                            ? `Récompense : ${overlayReveal.quest.rewardBoxCount}× Boîtes Mystère Ultra`
+                            : 'Récompense : Boîte Mystère Ultra'}
+                        </span>
                       </>
                     ) : (
                       <>

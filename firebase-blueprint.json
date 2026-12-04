@@ -94,6 +94,10 @@
           "type": "string",
           "maxLength": 48
         },
+        "equippedUltraTitle": {
+          "type": "string",
+          "maxLength": 48
+        },
         "equippedStreakPiece": {
           "type": "string",
           "maxLength": 8
@@ -241,6 +245,10 @@
           "type": "array"
         },
         "equippedTitle": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "equippedUltraTitle": {
           "type": "string",
           "maxLength": 48
         },
@@ -531,6 +539,10 @@
           "type": "number"
         },
         "fromTitle": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "fromUltraTitle": {
           "type": "string",
           "maxLength": 48
         },

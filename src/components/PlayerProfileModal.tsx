@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import type { PublicPlayerProfile, Variant } from '../types/chess';
+import { isUltraChestTitle } from '../utils/goldRewards';
 import { BattleCard } from './BattleCard';
 import { ChessPieceArtwork } from './ChessPieceArtwork';
 import { GoldShardIcon } from './GoldShardIcon';
@@ -143,7 +144,7 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
                       className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold"
                     >
                       <Swords className="w-4 h-4" />
-                      <span>Proposer une partie</span>
+                      <span>Défier</span>
                     </button>
                   </div>
                 )}
@@ -194,14 +195,21 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
                 <div className="text-xs text-slate-500">Aucun titre débloqué pour l’instant.</div>
               ) : (
                 <div className="flex flex-wrap gap-2">
-                  {player.unlockedTitles.map((t) => (
-                    <span
-                      key={t}
-                      className="text-xs px-2.5 py-1 rounded-lg border border-amber-500/35 bg-amber-500/10 text-amber-200 font-medium"
-                    >
-                      ✦ {t}
-                    </span>
-                  ))}
+                  {player.unlockedTitles.map((t) => {
+                    const isUltra = isUltraChestTitle(t);
+                    return (
+                      <span
+                        key={t}
+                        className={`text-xs px-2.5 py-1 rounded-lg border ${
+                          isUltra
+                            ? 'border-fuchsia-400/50 bg-slate-950/80 title-nacree-rainbow font-extrabold'
+                            : 'border-amber-500/35 bg-amber-500/10 text-amber-200 font-medium'
+                        }`}
+                      >
+                        ✦ {t}
+                      </span>
+                    );
+                  })}
                 </div>
               )}
             </div>

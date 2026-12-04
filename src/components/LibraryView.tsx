@@ -33,6 +33,7 @@ import type {
 } from '../types/chess';
 import { fetchVariantLineage } from '../utils/storage';
 import { getPublicAppUrl } from '../utils/appUrl';
+import { isUltraChestTitle } from '../utils/goldRewards';
 import { BattleCard } from './BattleCard';
 import { ChessPieceArtwork } from './ChessPieceArtwork';
 
@@ -83,6 +84,7 @@ function friendToBattleCard(
     avatarSymbol: f.avatarSymbol,
     eol: f.eol,
     title: f.title,
+    ultraTitle: f.ultraTitle,
     streakPieceSymbol: f.streakPieceSymbol,
     streakPieceLabel: f.streakPieceLabel,
     battleCardStyle: f.battleCardStyle,
@@ -748,9 +750,24 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                             <div className="text-sm font-bold text-slate-100 truncate">
                               {req.fromNickname} vous demande en ami
                             </div>
-                            <div className="text-xs text-slate-400 font-mono-num">
-                              {req.fromEol || 400} ÉOL
-                              {req.fromTitle ? ` · ${req.fromTitle}` : ''}
+                            <div className="text-xs text-slate-400 font-mono-num flex flex-wrap items-center gap-1.5">
+                              <span>{req.fromEol || 400} ÉOL</span>
+                              {req.fromTitle && (
+                                <span
+                                  className={
+                                    isUltraChestTitle(req.fromTitle)
+                                      ? 'title-nacree-rainbow font-bold font-sans'
+                                      : 'text-amber-300 font-sans'
+                                  }
+                                >
+                                  · {req.fromTitle}
+                                </span>
+                              )}
+                              {req.fromUltraTitle && (
+                                <span className="title-nacree-rainbow font-extrabold font-sans">
+                                  · ✦ {req.fromUltraTitle}
+                                </span>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -848,7 +865,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs min-h-[36px]"
                               >
                                 <Swords className="w-3.5 h-3.5" />
-                                <span>Proposer une partie</span>
+                                <span>Défier</span>
                               </button>
                             </div>
                           )}

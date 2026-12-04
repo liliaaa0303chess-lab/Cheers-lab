@@ -14,18 +14,30 @@ function isHostedInAiStudioOrLocal(hostname: string): boolean {
 export function extractRoomCodeInput(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return '';
-  if (trimmed.includes('room=')) {
+  const paramMatch = trimmed.match(/(?:[?&#/](?:room|code)[=/])([a-zA-Z0-9_-]{3,16})/i);
+  if (paramMatch?.[1]) {
+    return paramMatch[1].replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 12);
+  }
+  if (trimmed.includes('room=') || trimmed.includes('code=') || trimmed.startsWith('http')) {
     try {
-      const url = new URL(trimmed.startsWith('http') ? trimmed : `https://example.com/?${trimmed.replace(/^[/?]+/, '')}`);
-      const param = url.searchParams.get('room');
+      const url = new URL(
+        trimmed.startsWith('http')
+          ? trimmed
+          : `https://example.com/?${trimmed.replace(/^[/?#]+/, '')}`
+      );
+      const param =
+        url.searchParams.get('room') ||
+        url.searchParams.get('code') ||
+        url.hash.match(/(?:room|code)=([a-zA-Z0-9_-]+)/i)?.[1];
       if (param) {
         return param.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 12);
       }
-    } catch {
-      const m = trimmed.match(/[?&]room=([a-zA-Z0-9_-]+)/i);
-      if (m?.[1]) {
-        return m[1].replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 12);
+      const pathMatch = url.pathname.match(/\/room\/([a-zA-Z0-9_-]{3,16})/i);
+      if (pathMatch?.[1]) {
+        return pathMatch[1].replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 12);
       }
+    } catch {
+      // fall through
     }
   }
   return trimmed.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 12);

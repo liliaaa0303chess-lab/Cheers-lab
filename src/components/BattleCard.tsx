@@ -4,7 +4,9 @@ import type { BattleCardData, BattleCardStyle, Profile } from '../types/chess';
 import {
   BATTLE_CARD_STYLES,
   getBattleCardGoldDecorations,
+  isUltraChestTitle,
   resolveEquippedTitle,
+  resolveEquippedUltraTitle,
 } from '../utils/goldRewards';
 import { getStreakRank } from '../utils/streaks';
 import { ChessPieceArtwork } from './ChessPieceArtwork';
@@ -21,6 +23,7 @@ export function getBattleCardFromProfile(
     avatarSymbol: profile.avatarSymbol || '♔',
     eol: Math.round(profile.eol || 400),
     title: resolveEquippedTitle(profile),
+    ultraTitle: resolveEquippedUltraTitle(profile),
     streakPieceSymbol: profile.equippedStreakPiece || rank.symbol || '♙',
     streakPieceLabel: rank.title,
     battleCardStyle: profile.battleCardStyle || 'classic',
@@ -142,19 +145,44 @@ export const BattleCard: React.FC<BattleCardProps> = ({
               </span>
             </div>
 
-            {card.title ? (
-              <div
-                className={`font-semibold text-amber-300/95 truncate mt-0.5 ${
-                  size === 'large' ? 'text-xs' : 'text-[11px]'
-                }`}
-              >
-                ✦ {card.title}
-              </div>
-            ) : (
-              <div className="text-[11px] text-slate-400 mt-0.5">
-                {card.isOnline ? 'En ligne' : 'Combattant Chess Lab'}
-              </div>
-            )}
+            {(() => {
+              const rawTitle = card.title?.trim();
+              const goldTitle = rawTitle && !isUltraChestTitle(rawTitle) ? rawTitle : undefined;
+              const ultraTitle =
+                card.ultraTitle?.trim() ||
+                (rawTitle && isUltraChestTitle(rawTitle) ? rawTitle : undefined);
+
+              if (!goldTitle && !ultraTitle) {
+                return (
+                  <div className="text-[11px] text-slate-400 mt-0.5">
+                    {card.isOnline ? 'En ligne' : 'Combattant Chess Lab'}
+                  </div>
+                );
+              }
+              return (
+                <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                  {goldTitle && (
+                    <span
+                      className={`font-semibold text-amber-300/95 truncate ${
+                        size === 'large' ? 'text-xs' : 'text-[11px]'
+                      }`}
+                    >
+                      ✦ {goldTitle}
+                    </span>
+                  )}
+                  {ultraTitle && (
+                    <span
+                      className={`title-nacree-rainbow inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-extrabold truncate max-w-full ${
+                        size === 'large' ? 'text-[11px]' : 'text-[10px]'
+                      }`}
+                    >
+                      <span>✧</span>
+                      <span className="truncate">{ultraTitle}</span>
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         </div>
 

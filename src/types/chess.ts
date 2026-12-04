@@ -195,6 +195,7 @@ export interface BattleCardData {
   avatarSymbol: string;
   eol: number;
   title?: string;
+  ultraTitle?: string;
   streakPieceSymbol?: string;
   streakPieceLabel?: string;
   battleCardStyle?: BattleCardStyle;
@@ -209,6 +210,7 @@ export interface FriendEntry {
   avatarSymbol: string;
   eol: number;
   title?: string;
+  ultraTitle?: string;
   streakPieceSymbol?: string;
   streakPieceLabel?: string;
   battleCardStyle?: BattleCardStyle;
@@ -224,6 +226,7 @@ export interface FriendRequestEntry {
   fromAvatarSymbol: string;
   fromEol: number;
   fromTitle?: string;
+  fromUltraTitle?: string;
   fromStreakPieceSymbol?: string;
   fromBattleCardStyle?: BattleCardStyle;
   toUid: string;
@@ -281,6 +284,7 @@ export interface Profile {
   gold1000Choice?: string;
   customGoldTitle?: string;
   equippedTitle?: string;
+  equippedUltraTitle?: string;
   equippedStreakPiece?: string;
   battleCardStyle?: BattleCardStyle;
   showBattleIntro?: boolean;
@@ -351,6 +355,7 @@ export interface GameRecord {
   opponentAvatarColor?: string;
   opponentAvatarSymbol?: string;
   opponentTitle?: string;
+  opponentUltraTitle?: string;
   opponentStreakPiece?: string;
   opponentBattleCardStyle?: BattleCardStyle;
   aiLevel?: AiDifficultyLevel;
@@ -478,6 +483,7 @@ export interface OnlineHumanSeat {
   avatarColor?: string;
   avatarSymbol?: string;
   title?: string;
+  ultraTitle?: string;
   streakPieceSymbol?: string;
   streakPieceLabel?: string;
   battleCardStyle?: BattleCardStyle;

@@ -59,7 +59,7 @@ service cloud.firestore {
           'botRebellion16Unlocked', 'botRespectUnlocked',
           'goldCoins', 'goldEffectIds', 'disabledGoldEffects',
           'gold100Choice', 'gold1000Choice',
-          'customGoldTitle', 'equippedTitle', 'equippedStreakPiece',
+          'customGoldTitle', 'equippedTitle', 'equippedUltraTitle', 'equippedStreakPiece',
           'battleCardStyle', 'showBattleIntro', 'ultraRewardIds',
           'createdAt', 'updatedAt'
         ])
@@ -89,6 +89,7 @@ service cloud.firestore {
         && (!('gold1000Choice' in data) || data.gold1000Choice == null || (data.gold1000Choice is string && data.gold1000Choice.size() <= 64))
         && (!('customGoldTitle' in data) || (data.customGoldTitle is string && data.customGoldTitle.size() <= 48))
         && (!('equippedTitle' in data) || data.equippedTitle == null || (data.equippedTitle is string && data.equippedTitle.size() <= 48))
+        && (!('equippedUltraTitle' in data) || data.equippedUltraTitle == null || (data.equippedUltraTitle is string && data.equippedUltraTitle.size() <= 48))
         && (!('equippedStreakPiece' in data) || (data.equippedStreakPiece is string && data.equippedStreakPiece.size() <= 8))
         && (!('battleCardStyle' in data) || data.battleCardStyle in ['classic', 'emerald', 'crimson', 'imperial', 'cosmic'])
         && (!('showBattleIntro' in data) || data.showBattleIntro is bool)
@@ -128,7 +129,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'nickname', 'avatarColor', 'avatarSymbol',
           'eol', 'gamesPlayed', 'wins', 'loginStreak', 'bestLoginStreak',
-          'goldCoins', 'unlockedTitles', 'equippedTitle', 'streakPieceSymbol',
+          'goldCoins', 'unlockedTitles', 'equippedTitle', 'equippedUltraTitle', 'streakPieceSymbol',
           'streakPieceLabel', 'battleCardStyle', 'isOnline', 'isPublic',
           'lastSeenAt', 'updatedAt'
         ])
@@ -142,9 +143,10 @@ service cloud.firestore {
         && data.loginStreak is int && data.loginStreak >= 0 && data.loginStreak <= 100000
         && data.bestLoginStreak is int && data.bestLoginStreak >= 0 && data.bestLoginStreak <= 100000
         && data.goldCoins is int && data.goldCoins >= 0 && data.goldCoins <= 1000000
-        && data.unlockedTitles is list && data.unlockedTitles.size() <= 16
+        && data.unlockedTitles is list && data.unlockedTitles.size() <= 32
         && (data.unlockedTitles.size() == 0 || (data.unlockedTitles[0] is string && data.unlockedTitles[0].size() <= 48))
         && (!('equippedTitle' in data) || data.equippedTitle == null || (data.equippedTitle is string && data.equippedTitle.size() <= 48))
+        && (!('equippedUltraTitle' in data) || data.equippedUltraTitle == null || (data.equippedUltraTitle is string && data.equippedUltraTitle.size() <= 48))
         && (!('streakPieceSymbol' in data) || (data.streakPieceSymbol is string && data.streakPieceSymbol.size() <= 8))
         && (!('streakPieceLabel' in data) || (data.streakPieceLabel is string && data.streakPieceLabel.size() <= 48))
         && (!('battleCardStyle' in data) || data.battleCardStyle in ['classic', 'emerald', 'crimson', 'imperial', 'cosmic'])
@@ -252,7 +254,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'fromUid', 'fromNickname', 'fromAvatarColor', 'fromAvatarSymbol',
-          'fromEol', 'fromTitle', 'fromStreakPieceSymbol', 'fromBattleCardStyle',
+          'fromEol', 'fromTitle', 'fromUltraTitle', 'fromStreakPieceSymbol', 'fromBattleCardStyle',
           'toUid', 'status', 'createdAt'
         ])
         && isValidId(data.id) && data.id == requestId
@@ -263,6 +265,7 @@ service cloud.firestore {
         && data.fromAvatarSymbol is string && data.fromAvatarSymbol.size() >= 1 && data.fromAvatarSymbol.size() <= 8
         && data.fromEol is number && data.fromEol >= 100 && data.fromEol <= 5000
         && (!('fromTitle' in data) || data.fromTitle == null || (data.fromTitle is string && data.fromTitle.size() <= 48))
+        && (!('fromUltraTitle' in data) || data.fromUltraTitle == null || (data.fromUltraTitle is string && data.fromUltraTitle.size() <= 48))
         && (!('fromStreakPieceSymbol' in data) || (data.fromStreakPieceSymbol is string && data.fromStreakPieceSymbol.size() <= 8))
         && (!('fromBattleCardStyle' in data) || data.fromBattleCardStyle in ['classic', 'emerald', 'crimson', 'imperial', 'cosmic'])
         && data.status == 'pending'
@@ -426,7 +429,7 @@ service cloud.firestore {
           'botRebellion16Unlocked', 'botRespectUnlocked',
           'goldCoins', 'goldEffectIds', 'disabledGoldEffects',
           'gold100Choice', 'gold1000Choice',
-          'customGoldTitle', 'equippedTitle', 'equippedStreakPiece',
+          'customGoldTitle', 'equippedTitle', 'equippedUltraTitle', 'equippedStreakPiece',
           'battleCardStyle', 'showBattleIntro', 'ultraRewardIds', 'updatedAt'
         ]);
       allow delete: if isOwner(userId) && isValidId(userId);
@@ -479,7 +482,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'nickname', 'avatarColor', 'avatarSymbol',
           'eol', 'gamesPlayed', 'wins', 'loginStreak', 'bestLoginStreak',
-          'goldCoins', 'unlockedTitles', 'equippedTitle', 'streakPieceSymbol',
+          'goldCoins', 'unlockedTitles', 'equippedTitle', 'equippedUltraTitle', 'streakPieceSymbol',
           'streakPieceLabel', 'battleCardStyle', 'isOnline', 'isPublic',
           'lastSeenAt', 'updatedAt'
         ]);

@@ -11,7 +11,7 @@ import {
   Smartphone,
   X,
 } from 'lucide-react';
-import { usePWAInstall } from '../hooks/usePWAInstall';
+import { confirmPwaAlreadyInstalled, usePWAInstall } from '../hooks/usePWAInstall';
 import { getPublicAppUrl } from '../utils/appUrl';
 
 interface PWAInstallButtonProps {
@@ -287,13 +287,27 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setShowGuide(false)}
-              className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold text-sm min-h-[44px]"
-            >
-              Fermer
-            </button>
+            <div className="flex flex-col gap-2">
+              {!isInstallable && !isInstalled && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    confirmPwaAlreadyInstalled();
+                    setShowGuide(false);
+                  }}
+                  className="w-full py-2.5 px-3 rounded-xl border border-amber-400/50 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 font-semibold text-xs min-h-[42px]"
+                >
+                  J’ai déjà installé l’app (ou créé le raccourci)
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowGuide(false)}
+                className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold text-sm min-h-[44px]"
+              >
+                Fermer
+              </button>
+            </div>
           </div>
         </div>,
           document.body

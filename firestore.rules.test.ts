@@ -34,6 +34,7 @@ for (const key of [
   'botRebellion16Unlocked',
   'botRespectUnlocked',
   'ultraRewardIds',
+  'equippedUltraTitle',
 ]) {
   const occurrences = rulesText.split(`'${key}'`).length - 1;
   assert.ok(

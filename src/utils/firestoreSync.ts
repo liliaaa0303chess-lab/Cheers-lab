@@ -32,7 +32,11 @@ import type {
   VariantComment,
 } from '../types/chess';
 import { getBotChallengeProgress } from './botChallenge';
-import { getUnlockedTitlesForProfile, resolveEquippedTitle } from './goldRewards';
+import {
+  getUnlockedTitlesForProfile,
+  resolveEquippedTitle,
+  resolveEquippedUltraTitle,
+} from './goldRewards';
 import { safeUuid } from './safeId';
 import { getStreakRank } from './streaks';
 
@@ -201,9 +205,10 @@ export async function syncUserProfileToFirestore(
     : null;
   const customGoldTitle = clampStr(profile.customGoldTitle || '', 48);
   const unlockedTitles = getUnlockedTitlesForProfile(profile)
-    .slice(-16)
+    .slice(-32)
     .map((t) => clampStr(t, 48));
   const equippedTitle = resolveEquippedTitle(profile) ?? null;
+  const equippedUltraTitle = resolveEquippedUltraTitle(profile) ?? null;
   const { current: rank } = getStreakRank(Math.max(1, loginStreak));
   const streakPieceSymbol = clampStr(profile.equippedStreakPiece || rank.symbol || '♙', 8);
   const streakPieceLabel = clampStr(rank.title, 48);
@@ -233,6 +238,7 @@ export async function syncUserProfileToFirestore(
     gold1000Choice,
     customGoldTitle,
     equippedTitle: equippedTitle ? clampStr(equippedTitle, 48) : null,
+    equippedUltraTitle: equippedUltraTitle ? clampStr(equippedUltraTitle, 48) : null,
     equippedStreakPiece: streakPieceSymbol,
     battleCardStyle,
     showBattleIntro,
@@ -295,6 +301,7 @@ export async function syncUserProfileToFirestore(
       goldCoins,
       unlockedTitles,
       equippedTitle: equippedTitle ? clampStr(equippedTitle, 48) : null,
+      equippedUltraTitle: equippedUltraTitle ? clampStr(equippedUltraTitle, 48) : null,
       streakPieceSymbol,
       streakPieceLabel,
       battleCardStyle,
@@ -355,6 +362,10 @@ export async function loadUserProfileFromFirestore(
       equippedTitle:
         typeof d.equippedTitle === 'string' && d.equippedTitle.length > 0
           ? d.equippedTitle
+          : undefined,
+      equippedUltraTitle:
+        typeof d.equippedUltraTitle === 'string' && d.equippedUltraTitle.length > 0
+          ? d.equippedUltraTitle
           : undefined,
       equippedStreakPiece:
         typeof d.equippedStreakPiece === 'string' && d.equippedStreakPiece.length > 0
@@ -1242,6 +1253,7 @@ export async function sendFriendRequestFirestore(
 
   const { current: rank } = getStreakRank(Math.max(1, fromProfile.loginStreak || 1));
   const title = resolveEquippedTitle(fromProfile);
+  const ultraTitle = resolveEquippedUltraTitle(fromProfile);
   const streakPieceSymbol = clampStr(fromProfile.equippedStreakPiece || rank.symbol || '♙', 8);
   const style = normalizeBattleCardStyle(fromProfile.battleCardStyle);
 
@@ -1254,6 +1266,7 @@ export async function sendFriendRequestFirestore(
       fromAvatarSymbol: clampStr(fromProfile.avatarSymbol || '♔', 8),
       fromEol: Math.max(100, Math.min(5000, Number(fromProfile.eol) || 400)),
       ...(title ? { fromTitle: clampStr(title, 48) } : {}),
+      ...(ultraTitle ? { fromUltraTitle: clampStr(ultraTitle, 48) } : {}),
       fromStreakPieceSymbol: streakPieceSymbol,
       fromBattleCardStyle: style,
       toUid: safeToUid,
@@ -1268,6 +1281,7 @@ export async function sendFriendRequestFirestore(
       fromAvatarSymbol: fromProfile.avatarSymbol || '♔',
       fromEol: fromProfile.eol || 400,
       fromTitle: title,
+      fromUltraTitle: ultraTitle,
       fromStreakPieceSymbol: streakPieceSymbol,
       fromBattleCardStyle: style,
       toUid: safeToUid,
@@ -1304,6 +1318,8 @@ export function subscribeIncomingFriendRequestsFirestore(
             fromAvatarSymbol: String(data.fromAvatarSymbol || '♔'),
             fromEol: Number(data.fromEol || 400),
             fromTitle: typeof data.fromTitle === 'string' ? data.fromTitle : undefined,
+            fromUltraTitle:
+              typeof data.fromUltraTitle === 'string' ? data.fromUltraTitle : undefined,
             fromStreakPieceSymbol:
               typeof data.fromStreakPieceSymbol === 'string'
                 ? data.fromStreakPieceSymbol
@@ -1355,6 +1371,7 @@ export async function respondFriendRequestFirestore(
     avatarSymbol: clampStr(myProfile.avatarSymbol || '♔', 8),
     eol: Math.max(100, Math.min(5000, Number(myProfile.eol) || 400)),
     title: resolveEquippedTitle(myProfile) || '',
+    ultraTitle: resolveEquippedUltraTitle(myProfile) || '',
     streakPieceSymbol: clampStr(myProfile.equippedStreakPiece || myRank.symbol || '♙', 8),
     battleCardStyle: normalizeBattleCardStyle(myProfile.battleCardStyle),
   };
@@ -1366,6 +1383,7 @@ export async function respondFriendRequestFirestore(
     avatarSymbol: clampStr(request.fromAvatarSymbol || '♔', 8),
     eol: Math.max(100, Math.min(5000, Number(request.fromEol) || 400)),
     title: clampStr(request.fromTitle || '', 48),
+    ultraTitle: clampStr(request.fromUltraTitle || '', 48),
     streakPieceSymbol: clampStr(request.fromStreakPieceSymbol || '♙', 8),
     battleCardStyle: normalizeBattleCardStyle(request.fromBattleCardStyle),
   };
@@ -1394,6 +1412,7 @@ export async function respondFriendRequestFirestore(
       avatarSymbol: otherCard.avatarSymbol,
       eol: otherCard.eol,
       title: otherCard.title || undefined,
+      ultraTitle: otherCard.ultraTitle || undefined,
       streakPieceSymbol: otherCard.streakPieceSymbol,
       battleCardStyle: otherCard.battleCardStyle,
       addedAt: new Date().toISOString(),
@@ -1432,6 +1451,10 @@ export function subscribeFriendshipsFirestore(
           avatarSymbol: String(cached.avatarSymbol || '♔'),
           eol: Number(cached.eol || 400),
           title: typeof cached.title === 'string' && cached.title ? cached.title : undefined,
+          ultraTitle:
+            typeof cached.ultraTitle === 'string' && cached.ultraTitle
+              ? cached.ultraTitle
+              : undefined,
           streakPieceSymbol:
             typeof cached.streakPieceSymbol === 'string' ? cached.streakPieceSymbol : '♙',
           battleCardStyle: normalizeBattleCardStyle(cached.battleCardStyle),
@@ -1451,6 +1474,10 @@ export function subscribeFriendshipsFirestore(
               avatarSymbol: String(p.avatarSymbol || entry.avatarSymbol),
               eol: Number(p.eol || entry.eol),
               title: typeof p.equippedTitle === 'string' && p.equippedTitle ? p.equippedTitle : entry.title,
+              ultraTitle:
+                typeof p.equippedUltraTitle === 'string' && p.equippedUltraTitle
+                  ? p.equippedUltraTitle
+                  : entry.ultraTitle,
               streakPieceSymbol:
                 typeof p.streakPieceSymbol === 'string'
                   ? p.streakPieceSymbol
@@ -1680,6 +1707,10 @@ export async function fetchFullPlayerProfileFirestore(
       title:
         typeof pubData?.equippedTitle === 'string' && pubData.equippedTitle
           ? pubData.equippedTitle
+          : undefined,
+      ultraTitle:
+        typeof pubData?.equippedUltraTitle === 'string' && pubData.equippedUltraTitle
+          ? pubData.equippedUltraTitle
           : undefined,
       streakPieceSymbol:
         typeof pubData?.streakPieceSymbol === 'string'

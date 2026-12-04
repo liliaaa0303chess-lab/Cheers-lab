@@ -13,6 +13,7 @@ import { BattleIntroOverlay, getBattleCardFromProfile } from './components/Battl
 import { BotRebellionModal, type BotChallengeTier } from './components/BotRebellionModal';
 import { ChessPieceArtwork } from './components/ChessPieceArtwork';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { FriendRequestModal } from './components/FriendRequestModal';
 import { GamePlay } from './components/GamePlay';
 import { GoldRewardModal } from './components/GoldRewardModal';
 import { UltraMysteryBoxModal } from './components/UltraMysteryBoxModal';
@@ -140,6 +141,8 @@ import {
   getUnlockedUltraPieces,
   GOLD_100K_BOX_THRESHOLD,
   GOLD_100_MYTHIC_PIECE,
+  isUltraChestTitle,
+  rollSmallUltraMysteryBoxReward,
   rollUltraMysteryBoxReward,
   SMALL_GOLD_PIECES,
   STREAK_BONUS_PIECES,
@@ -148,13 +151,16 @@ import {
 } from './utils/goldRewards';
 import { evaluateDailyStreak, getStreakRank } from './utils/streaks';
 import {
+  consumeSmallUltraMysteryBox,
   consumeUltraMysteryBox,
   createDefaultEngagementState,
   ensureDailyQuestsForDate,
   ensureWeeklyQuestForDate,
   evaluateDiscoveryQuests,
+  grantSmallInstallUltraBox,
   grantUltraMysteryBoxes,
   loadEngagementState,
+  recordCompetitiveWinStreakOutcome,
   recordDailyQuestGameOutcome,
   recordDailyQuestVariantCreated,
   recordWeeklyQuestGameOutcome,
@@ -175,6 +181,7 @@ import { isBotChallengeValidWithUndos } from './utils/undoPolicy';
 
 const AVATAR_SYMBOLS = ['♔', '♕', '♖', '♗', '♘', '★', '⚡', '✦'];
 const TUTORIAL_SEEN_KEY = 'chesslab_tutorial_v2_seen';
+const PENDING_DEEP_LINK_KEY = 'chesslab_pending_deep_link';
 const VALID_SCREENS: ScreenId[] = [
   'home',
   'create',
@@ -204,7 +211,11 @@ export default function App() {
   const [botRebellionModalTier, setBotRebellionModalTier] = useState<BotChallengeTier | null>(null);
   const [pendingGoldRewards, setPendingGoldRewards] = useState<NewlyUnlockedGoldRewardItem[]>([]);
   const [ultraBoxModalOpen, setUltraBoxModalOpen] = useState(false);
+  const [ultraBoxVariant, setUltraBoxVariant] = useState<'normal' | 'small'>('normal');
   const [ultraBoxRewardResult, setUltraBoxRewardResult] = useState<UltraMysteryBoxReward | null>(null);
+  const [dismissedFriendReqIds, setDismissedFriendReqIds] = useState<string[]>([]);
+  const [friendModalAllowed, setFriendModalAllowed] = useState<boolean>(true);
+  const [justFinishedGame, setJustFinishedGame] = useState<boolean>(false);
   const [openSettingsGoldNonce, setOpenSettingsGoldNonce] = useState(0);
   const lastKnownGoldCoinsRef = useRef<number>(
     Math.max(0, Math.trunc(state.profile.goldCoins || 0))
@@ -347,6 +358,7 @@ export default function App() {
       avatarColor?: string;
       avatarSymbol?: string;
       title?: string;
+      ultraTitle?: string;
       streakPieceSymbol?: string;
       streakPieceLabel?: string;
       battleCardStyle?: Profile['battleCardStyle'];
@@ -375,6 +387,7 @@ export default function App() {
   };
 
   const navigateToScreen = (next: ScreenId) => {
+    setJustFinishedGame(false);
     if (next !== 'play') {
       setQuickLaunchIntent(null);
     }
@@ -412,15 +425,27 @@ export default function App() {
   };
 
   const handleOpenUltraBoxModal = () => {
+    setUltraBoxVariant('normal');
+    setUltraBoxRewardResult(null);
+    setUltraBoxModalOpen(true);
+  };
+
+  const handleOpenSmallUltraBoxModal = () => {
+    setUltraBoxVariant('small');
     setUltraBoxRewardResult(null);
     setUltraBoxModalOpen(true);
   };
 
   const handleRollOpenUltraBox = () => {
-    const res = consumeUltraMysteryBox(engagementRef.current);
+    const isSmall = ultraBoxVariant === 'small';
+    const res = isSmall
+      ? consumeSmallUltraMysteryBox(engagementRef.current)
+      : consumeUltraMysteryBox(engagementRef.current);
     if (!res.consumed) return;
     updateEngagementState(res.nextState);
-    const prize = rollUltraMysteryBoxReward(stateRef.current.profile);
+    const prize = isSmall
+      ? rollSmallUltraMysteryBoxReward(stateRef.current.profile)
+      : rollUltraMysteryBoxReward(stateRef.current.profile);
     setUltraBoxRewardResult(prize);
     setState((prev) => {
       const nextUltraIds = prize.rewardId
@@ -564,11 +589,52 @@ export default function App() {
       updateEngagementState((prev) =>
         grantUltraMysteryBoxes(prev, 1, { mark100kAwarded: true })
       );
+      setUltraBoxVariant('normal');
       setUltraBoxRewardResult(null);
       setUltraBoxModalOpen(true);
       notify('Palier 100 000 Éclats d’or atteint : vous avez débloqué une Boîte Mystère Ultra !');
     }
   }, [state.profile.goldCoins, state.profile.nickname, engagementState.ultra100kBoxAwarded]);
+
+  const smallBoxAutoOpenedRef = useRef(false);
+
+  // Petit Coffre Mystère Ultra offert à tous les joueurs qui installent ou ont déjà installé l’application PWA
+  useEffect(() => {
+    if (!state.profile.nickname) return;
+
+    if (pwaInstalled && !engagementState.installSmallUltraBoxAwarded) {
+      updateEngagementState((prev) => grantSmallInstallUltraBox(prev).nextState);
+      notify('Petit Coffre Mystère Ultra offert pour l’installation de Chess Lab !');
+    }
+
+    const pendingSmall =
+      pwaInstalled && !engagementState.installSmallUltraBoxAwarded
+        ? 1
+        : Math.max(0, engagementState.pendingSmallUltraBoxes || 0);
+
+    if (
+      pendingSmall > 0 &&
+      !smallBoxAutoOpenedRef.current &&
+      !ultraBoxModalOpen &&
+      screen !== 'play' &&
+      !showTutorial &&
+      pendingGoldRewards.length === 0
+    ) {
+      smallBoxAutoOpenedRef.current = true;
+      setUltraBoxVariant('small');
+      setUltraBoxRewardResult(null);
+      setUltraBoxModalOpen(true);
+    }
+  }, [
+    pwaInstalled,
+    state.profile.nickname,
+    engagementState.installSmallUltraBoxAwarded,
+    engagementState.pendingSmallUltraBoxes,
+    ultraBoxModalOpen,
+    screen,
+    showTutorial,
+    pendingGoldRewards.length,
+  ]);
 
   useEffect(() => {
     scrollToPageTop();
@@ -908,6 +974,7 @@ export default function App() {
       gold1000Choice: p.gold1000Choice ?? null,
       customGoldTitle: p.customGoldTitle ?? '',
       equippedTitle: p.equippedTitle ?? null,
+      equippedUltraTitle: p.equippedUltraTitle ?? null,
       equippedStreakPiece: p.equippedStreakPiece ?? '♙',
       battleCardStyle: p.battleCardStyle ?? 'classic',
       showBattleIntro: p.showBattleIntro !== false,
@@ -1011,6 +1078,10 @@ export default function App() {
                 prev.profile.equippedTitle?.trim()
                   ? prev.profile.equippedTitle
                   : remote.equippedTitle,
+              equippedUltraTitle:
+                prev.profile.equippedUltraTitle?.trim()
+                  ? prev.profile.equippedUltraTitle
+                  : remote.equippedUltraTitle,
               equippedStreakPiece:
                 !hasLocalAccount ||
                 ((!prev.profile.equippedStreakPiece || prev.profile.equippedStreakPiece === '♙') &&
@@ -1373,102 +1444,224 @@ export default function App() {
       (err) => console.warn('Public variants Firestore subscription:', err)
     );
 
-    const params = new URLSearchParams(window.location.search);
-    const sharedRoom = params.get('room');
-    const sharedFriend = params.get('friend');
-    if (sharedRoom && sharedRoom.trim()) {
-      clearActiveGameSession();
-      const cleanCode = extractRoomCodeInput(sharedRoom).slice(0, 10);
-      if (cleanCode) {
-        setInitialJoinRoomCode(cleanCode);
-        setPlayInitialMode('online');
-        setScreen('play');
-        notify(`Code d’invitation détecté : ${cleanCode}`);
-      }
+    const applyIncomingUrl = (rawUrl: string, allowAutoBootResume: boolean): boolean => {
+      let parsed: URL;
       try {
-        const cleanUrl = new URL(window.location.href);
-        cleanUrl.searchParams.delete('room');
-        window.history.replaceState({}, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
+        parsed = new URL(rawUrl, window.location.origin);
       } catch {
-        // ignore history errors
+        return false;
       }
-    }
-    const goTarget = params.get('go');
-    if (goTarget === 'create') {
-      setScreen('create');
-    } else if (goTarget === 'quick' || goTarget === 'daily' || goTarget === 'chaos') {
-      clearActiveGameSession();
-      setPlayInitialRubric(goTarget === 'quick' ? 'classic' : goTarget);
-      setPlayInitialMode('ai');
-      setPlayInitialCompetitive(goTarget === 'quick');
-      setQuickLaunchIntent({ action: goTarget, nonce: Date.now() });
-      setScreen('play');
-    }
-    if (goTarget) {
-      try {
-        const cleanUrl = new URL(window.location.href);
-        cleanUrl.searchParams.delete('go');
-        window.history.replaceState({}, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
-      } catch {
-        // ignore history errors
-      }
-    }
+      const params = parsed.searchParams;
+      const sharedRoom = params.get('room');
+      const sharedFriend = params.get('friend');
+      const sharedFriendName = params.get('name');
+      const goTarget = params.get('go');
+      const sharedId = params.get('variant');
+      const hasDeepLink = Boolean(
+        (sharedRoom && sharedRoom.trim()) ||
+          (sharedFriend && sharedFriend.trim()) ||
+          (goTarget && goTarget.trim()) ||
+          (sharedId && sharedId.trim())
+      );
 
-    const sharedId = params.get('variant');
-    if (sharedId) {
-      clearActiveGameSession();
-      const localMatch = state.variants.find((v) => v.id === sharedId);
-      if (localMatch) {
-        setSelectedPlayVariantId(localMatch.id);
-        setPlayInitialMode('ai');
-        setPlayInitialCompetitive(true);
-        setScreen('play');
-      } else {
-        Promise.all([
-          fetchVariantByIdFromFirestore(sharedId).catch(() => null),
-          fetchVariantById(sharedId),
-        ]).then(([cloudVariant, serverVariant]) => {
-          const remote = cloudVariant || serverVariant;
-          if (remote) {
-            setState((prev) => ({
-              ...prev,
-              variants: [remote, ...prev.variants.filter((x) => x.id !== remote.id)],
-            }));
-            setSelectedPlayVariantId(remote.id);
-            setPlayInitialMode('ai');
-            setPlayInitialCompetitive(true);
-            setScreen('play');
-            notify(`Variante partagée chargée : ${remote.name}`);
-          }
-        });
-      }
-    } else if (!sharedRoom && !sharedFriend && !goTarget && state.profile.nickname) {
-      const pendingOnline = loadActiveOnlineSession();
-      if (pendingOnline && pendingOnline.userId === state.profile.id) {
-        if (pendingOnline.variantId) {
-          setSelectedPlayVariantId(pendingOnline.variantId);
-        }
-        setPlayInitialMode('online');
-        setPlayInitialCompetitive(pendingOnline.competitive !== false);
-        setScreen('play');
-        notify('Reprise de votre partie en ligne en cours...');
-      } else {
+      if (hasDeepLink && !stateRef.current.profile.nickname) {
         try {
-          if (localStorage.getItem(TUTORIAL_SEEN_KEY) !== '1') {
-            localStorage.setItem(TUTORIAL_SEEN_KEY, '1');
-            setScreen('home');
-            setShowTutorial(true);
-          }
+          sessionStorage.setItem(
+            PENDING_DEEP_LINK_KEY,
+            JSON.stringify({
+              room: sharedRoom?.trim() || '',
+              friend: sharedFriend?.trim() || '',
+              name: sharedFriendName?.trim() || '',
+              go: goTarget?.trim() || '',
+              variant: sharedId?.trim() || '',
+            })
+          );
         } catch {
           // ignore storage quota
         }
       }
+
+      if (sharedFriend && sharedFriend.trim()) {
+        setPendingFriendLink({
+          uid: sharedFriend.trim(),
+          name: sharedFriendName?.trim() || undefined,
+        });
+      }
+
+      if (sharedRoom && sharedRoom.trim()) {
+        clearActiveGameSession();
+        const cleanCode = extractRoomCodeInput(sharedRoom).slice(0, 10);
+        if (cleanCode) {
+          setInitialJoinRoomCode(cleanCode);
+          setMatchedOnlineRoom(null);
+          setPlayInitialMode('online');
+          setScreen('play');
+          notify(`Code d’invitation détecté : ${cleanCode}`);
+        }
+        try {
+          const cleanUrl = new URL(window.location.href);
+          cleanUrl.searchParams.delete('room');
+          window.history.replaceState({}, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
+        } catch {
+          // ignore history errors
+        }
+      }
+
+      if (goTarget === 'create') {
+        setScreen('create');
+      } else if (goTarget === 'quick' || goTarget === 'daily' || goTarget === 'chaos') {
+        clearActiveGameSession();
+        setPlayInitialRubric(goTarget === 'quick' ? 'classic' : goTarget);
+        setPlayInitialMode('ai');
+        setPlayInitialCompetitive(goTarget === 'quick');
+        setQuickLaunchIntent({ action: goTarget, nonce: Date.now() });
+        setScreen('play');
+      }
+      if (goTarget) {
+        try {
+          const cleanUrl = new URL(window.location.href);
+          cleanUrl.searchParams.delete('go');
+          window.history.replaceState({}, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
+        } catch {
+          // ignore history errors
+        }
+      }
+
+      if (sharedId && sharedId.trim()) {
+        clearActiveGameSession();
+        const cleanId = sharedId.trim();
+        const localMatch = stateRef.current.variants.find((v) => v.id === cleanId);
+        if (localMatch) {
+          setSelectedPlayVariantId(localMatch.id);
+          setPlayInitialMode('ai');
+          setPlayInitialCompetitive(true);
+          setScreen('play');
+        } else {
+          Promise.all([
+            fetchVariantByIdFromFirestore(cleanId).catch(() => null),
+            fetchVariantById(cleanId),
+          ]).then(([cloudVariant, serverVariant]) => {
+            const remote = cloudVariant || serverVariant;
+            if (remote) {
+              setState((prev) => ({
+                ...prev,
+                variants: [remote, ...prev.variants.filter((x) => x.id !== remote.id)],
+              }));
+              setSelectedPlayVariantId(remote.id);
+              setPlayInitialMode('ai');
+              setPlayInitialCompetitive(true);
+              setScreen('play');
+              notify(`Variante partagée chargée : ${remote.name}`);
+            }
+          });
+        }
+        try {
+          const cleanUrl = new URL(window.location.href);
+          cleanUrl.searchParams.delete('variant');
+          window.history.replaceState({}, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
+        } catch {
+          // ignore history errors
+        }
+      } else if (allowAutoBootResume && !hasDeepLink && stateRef.current.profile.nickname) {
+        const pendingOnline = loadActiveOnlineSession();
+        if (pendingOnline && pendingOnline.userId === stateRef.current.profile.id) {
+          if (pendingOnline.variantId) {
+            setSelectedPlayVariantId(pendingOnline.variantId);
+          }
+          setPlayInitialMode('online');
+          setPlayInitialCompetitive(pendingOnline.competitive !== false);
+          setScreen('play');
+          notify('Reprise de votre partie en ligne en cours...');
+        } else {
+          try {
+            if (localStorage.getItem(TUTORIAL_SEEN_KEY) !== '1') {
+              localStorage.setItem(TUTORIAL_SEEN_KEY, '1');
+              setScreen('home');
+              setShowTutorial(true);
+            }
+          } catch {
+            // ignore storage quota
+          }
+        }
+      }
+
+      return hasDeepLink;
+    };
+
+    applyIncomingUrl(window.location.href, true);
+
+    const onUrlChange = () => {
+      applyIncomingUrl(window.location.href, false);
+    };
+    window.addEventListener('popstate', onUrlChange);
+    window.addEventListener('hashchange', onUrlChange);
+
+    const winWithLaunch = window as Window & {
+      launchQueue?: {
+        setConsumer: (cb: (launchParams: { targetURL?: string }) => void) => void;
+      };
+    };
+    if (winWithLaunch.launchQueue?.setConsumer) {
+      winWithLaunch.launchQueue.setConsumer((launchParams) => {
+        if (launchParams?.targetURL) {
+          applyIncomingUrl(launchParams.targetURL, false);
+        }
+      });
     }
 
     return () => {
       unsubPublic();
+      window.removeEventListener('popstate', onUrlChange);
+      window.removeEventListener('hashchange', onUrlChange);
     };
   }, []);
+
+  // Re-apply a deep link (?room=, ?friend=, ?variant=, ?go=) if the user arrived before completing onboarding
+  useEffect(() => {
+    if (!state.profile.nickname) return;
+    try {
+      const raw = sessionStorage.getItem(PENDING_DEEP_LINK_KEY);
+      if (!raw) return;
+      sessionStorage.removeItem(PENDING_DEEP_LINK_KEY);
+      const saved = JSON.parse(raw) as {
+        room?: string;
+        friend?: string;
+        name?: string;
+        go?: string;
+        variant?: string;
+      };
+      if (saved.friend) {
+        setPendingFriendLink({ uid: saved.friend, name: saved.name || undefined });
+      }
+      if (saved.room) {
+        const cleanCode = extractRoomCodeInput(saved.room).slice(0, 10);
+        if (cleanCode) {
+          clearActiveGameSession();
+          setInitialJoinRoomCode(cleanCode);
+          setMatchedOnlineRoom(null);
+          setPlayInitialMode('online');
+          setScreen('play');
+        }
+      } else if (saved.go === 'create') {
+        setScreen('create');
+      } else if (saved.go === 'quick' || saved.go === 'daily' || saved.go === 'chaos') {
+        clearActiveGameSession();
+        setPlayInitialRubric(saved.go === 'quick' ? 'classic' : saved.go);
+        setPlayInitialMode('ai');
+        setPlayInitialCompetitive(saved.go === 'quick');
+        setQuickLaunchIntent({ action: saved.go, nonce: Date.now() });
+        setScreen('play');
+      } else if (saved.variant) {
+        clearActiveGameSession();
+        setSelectedPlayVariantId(saved.variant);
+        setPlayInitialMode('ai');
+        setPlayInitialCompetitive(true);
+        setScreen('play');
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [state.profile.nickname]);
 
   // Refresh public variants when navigating to Home, Discover, or Play (throttled 15s)
   useEffect(() => {
@@ -1502,8 +1695,22 @@ export default function App() {
     } catch {
       // ignore storage quota
     }
-    setShowTutorial(true);
-    navigateToScreen(initialJoinRoomCode ? 'play' : 'home');
+    const hasPendingLink =
+      Boolean(initialJoinRoomCode) ||
+      Boolean(pendingFriendLink) ||
+      (() => {
+        try {
+          return Boolean(sessionStorage.getItem(PENDING_DEEP_LINK_KEY));
+        } catch {
+          return false;
+        }
+      })();
+    if (!hasPendingLink) {
+      setShowTutorial(true);
+      navigateToScreen('home');
+    } else {
+      navigateToScreen(initialJoinRoomCode ? 'play' : pendingFriendLink ? 'library' : 'home');
+    }
   };
 
   const handleCompleteOnboarding = (e: React.FormEvent) => {
@@ -1954,13 +2161,16 @@ export default function App() {
       gamesPlayed: 1,
       wins: record.result === 'loss' ? 1 : 0,
       title: record.opponentTitle,
+      ultraTitle: record.opponentUltraTitle,
       streakPieceSymbol: record.opponentStreakPiece || '♙',
       battleCardStyle: record.opponentBattleCardStyle || 'classic',
       isOnline: targetUid ? Boolean(onlineStatusByUid[targetUid]) : false,
       loginStreak: 1,
       bestLoginStreak: 1,
       goldCoins: 0,
-      unlockedTitles: record.opponentTitle ? [record.opponentTitle] : [],
+      unlockedTitles: [record.opponentTitle, record.opponentUltraTitle].filter(
+        (t): t is string => Boolean(t)
+      ),
       publicVariants: publicVariants.filter((v) =>
         targetUid ? v.creatorId === targetUid : v.creator === record.opponentName
       ),
@@ -1980,6 +2190,7 @@ export default function App() {
       gamesPlayed: 0,
       wins: 0,
       title: fallbackFriend?.title,
+      ultraTitle: fallbackFriend?.ultraTitle,
       streakPieceSymbol: fallbackFriend?.streakPieceSymbol || '♙',
       streakPieceLabel: fallbackFriend?.streakPieceLabel,
       battleCardStyle: fallbackFriend?.battleCardStyle || 'classic',
@@ -1987,7 +2198,9 @@ export default function App() {
       loginStreak: 1,
       bestLoginStreak: 1,
       goldCoins: 0,
-      unlockedTitles: fallbackFriend?.title ? [fallbackFriend.title] : [],
+      unlockedTitles: [fallbackFriend?.title, fallbackFriend?.ultraTitle].filter(
+        (t): t is string => Boolean(t)
+      ),
       publicVariants: publicVariants.filter((v) => v.creatorId === uid),
       publicPieces: [],
       publicBoards: [],
@@ -2029,6 +2242,7 @@ export default function App() {
       fromAvatarSymbol: myCard.avatarSymbol,
       fromEol: myCard.eol,
       fromTitle: myCard.title,
+      fromUltraTitle: myCard.ultraTitle,
       fromStreakPieceSymbol: myCard.streakPieceSymbol,
       fromBattleCardStyle: myCard.battleCardStyle,
       toUid: targetUid,
@@ -2109,6 +2323,7 @@ export default function App() {
       avatarSymbol: req.fromAvatarSymbol,
       eol: req.fromEol,
       title: req.fromTitle,
+      ultraTitle: req.fromUltraTitle,
       streakPieceSymbol: req.fromStreakPieceSymbol,
       battleCardStyle: req.fromBattleCardStyle,
       isOnline: onlineStatusByUid[req.fromUid] ?? true,
@@ -2149,6 +2364,7 @@ export default function App() {
                 avatarSymbol: myCard.avatarSymbol,
                 eol: myCard.eol,
                 title: myCard.title,
+                ultraTitle: myCard.ultraTitle,
                 streakPieceSymbol: myCard.streakPieceSymbol,
                 streakPieceLabel: myCard.streakPieceLabel,
                 battleCardStyle: myCard.battleCardStyle,
@@ -2282,14 +2498,27 @@ export default function App() {
       playerNickname: stateRef.current.profile.nickname,
       variants: stateRef.current.variants,
     });
-    updateEngagementState(wqRes.nextState);
+    const playerEolBefore = record.eolBreakdown?.playerEolBefore ?? stateRef.current.profile.eol;
+    const streakRes = recordCompetitiveWinStreakOutcome(
+      wqRes.nextState,
+      record,
+      playerEolBefore
+    );
+    updateEngagementState(streakRes.nextState);
     const totalQuestGold = dqRes.awardedGold + wqRes.awardedGold;
     const totalQuestBoxes = dqRes.awardedUltraBoxes + wqRes.awardedUltraBoxes;
-    const bonusGold = baseBonusGold + totalQuestGold;
+    const bonusGold = baseBonusGold + totalQuestGold + streakRes.awardedGold;
 
     if (totalQuestBoxes > 0) {
+      setUltraBoxVariant('normal');
       setUltraBoxRewardResult(null);
       setUltraBoxModalOpen(true);
+    }
+
+    if (record.mode !== 'analysis') {
+      setDismissedFriendReqIds([]);
+      setFriendModalAllowed(true);
+      setJustFinishedGame(true);
     }
 
     const totalDoneCount = dqRes.newlyCompleted.length + (wqRes.newlyCompleted ? 1 : 0);
@@ -2297,7 +2526,7 @@ export default function App() {
       const done = wqRes.newlyCompleted;
       const prizeLabel =
         done.rewardKind === 'ultra_box'
-          ? '1 Boîte Mystère Ultra'
+          ? `${wqRes.awardedUltraBoxes} Boîte${wqRes.awardedUltraBoxes > 1 ? 's' : ''} Mystère Ultra`
           : `+${wqRes.awardedGold} éclat${wqRes.awardedGold > 1 ? 's' : ''} d’or`;
       notify(`Quête hebdomadaire accomplie : « ${done.title} » (${prizeLabel}) !`);
     } else if (totalDoneCount === 1 && dqRes.newlyCompleted.length === 1) {
@@ -2320,6 +2549,8 @@ export default function App() {
       notify(
         `${totalDoneCount} quêtes accomplies${parts.length ? ` (${parts.join(' + ')})` : ''} !`
       );
+    } else if (streakRes.awardedGold > 0) {
+      notify('Série de 3 victoires classées ! +1 éclat d’or gagné.');
     }
 
     setState((prev) => {
@@ -2939,6 +3170,7 @@ export default function App() {
             onRevealDailyQuest={handleRevealDailyQuest}
             onRevealWeeklyQuest={handleRevealWeeklyQuest}
             onOpenUltraBox={handleOpenUltraBoxModal}
+            onOpenSmallUltraBox={handleOpenSmallUltraBoxModal}
             onToggleDailyQuestsCard={handleToggleDailyQuestsCard}
             onPlayVariant={(v) => {
               clearActiveGameSession();
@@ -3276,8 +3508,10 @@ export default function App() {
             onToggleHomeWidget={handleToggleHomeWidget}
             openGoldNonce={openSettingsGoldNonce}
             pendingUltraBoxes={engagementState.pendingUltraBoxes || 0}
+            pendingSmallUltraBoxes={engagementState.pendingSmallUltraBoxes || 0}
             ultraBoxesOpened={engagementState.ultraBoxesOpened || 0}
             onOpenUltraBox={handleOpenUltraBoxModal}
+            onOpenSmallUltraBox={handleOpenSmallUltraBoxModal}
             onOpenTutorial={() => {
               navigateToScreen('home');
               setShowTutorial(true);
@@ -3403,100 +3637,118 @@ export default function App() {
         })}
       </nav>
 
-      {/* Demandes d’ami & invitations de partie en temps réel */}
-      {(incomingFriendRequests.length > 0 || incomingGameInvites.length > 0) && (
-        <div className="fixed bottom-16 md:bottom-5 right-3 sm:right-5 z-40 w-[calc(100vw-1.5rem)] max-w-sm space-y-2.5">
-          {incomingGameInvites.slice(0, 1).map((inv) => (
-            <div
-              key={inv.id}
-              className="rounded-2xl border border-amber-400/50 bg-[#121925]/95 backdrop-blur-md p-3.5 shadow-2xl space-y-2.5"
-            >
-              <div className="flex items-center gap-2.5">
-                <div
-                  className="w-9 h-9 rounded-xl p-1.5 flex items-center justify-center shrink-0"
-                  style={{ backgroundColor: inv.fromAvatarColor || '#7ebcff' }}
-                >
-                  <ChessPieceArtwork
-                    symbol={inv.fromAvatarSymbol || '♔'}
-                    mode="emblem"
-                    bgColor={inv.fromAvatarColor || '#7ebcff'}
-                    className="w-6 h-6"
-                  />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-slate-100 truncate">
-                    {inv.fromNickname} vous propose une partie
-                  </div>
-                  <div className="text-[11px] text-amber-300 truncate">
-                    {inv.variantName} · {inv.fromEol} ÉOL
-                  </div>
-                </div>
-              </div>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleRespondGameInvite(inv, true)}
-                  className="flex-1 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold"
-                >
-                  Rejoindre
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleRespondGameInvite(inv, false)}
-                  className="flex-1 py-2 rounded-xl border border-slate-700 hover:bg-slate-800 text-slate-300 text-xs font-semibold"
-                >
-                  Refuser
-                </button>
-              </div>
-            </div>
-          ))}
+      {/* Invitations de partie & rappels discrets si demande mise "Plus tard" */}
+      {(() => {
+        const activePopupFriendReq =
+          friendModalAllowed &&
+          (screen !== 'play' || justFinishedGame) &&
+          !ultraBoxModalOpen &&
+          !profileModalState.open &&
+          !showTutorial &&
+          pendingGoldRewards.length === 0
+            ? incomingFriendRequests.find((r) => !dismissedFriendReqIds.includes(r.id)) || null
+            : null;
+        const floatingFriendReqs = activePopupFriendReq
+          ? []
+          : incomingFriendRequests.filter((r) => dismissedFriendReqIds.includes(r.id));
 
-          {incomingFriendRequests.slice(0, 1).map((req) => (
-            <div
-              key={req.id}
-              className="rounded-2xl border border-sky-500/45 bg-[#121925]/95 backdrop-blur-md p-3.5 shadow-2xl space-y-2.5"
-            >
-              <div className="flex items-center gap-2.5">
-                <div
-                  className="w-9 h-9 rounded-xl p-1.5 flex items-center justify-center shrink-0"
-                  style={{ backgroundColor: req.fromAvatarColor || '#7ebcff' }}
-                >
-                  <ChessPieceArtwork
-                    symbol={req.fromAvatarSymbol || '♔'}
-                    mode="emblem"
-                    bgColor={req.fromAvatarColor || '#7ebcff'}
-                    className="w-6 h-6"
-                  />
+        if (incomingGameInvites.length === 0 && floatingFriendReqs.length === 0) {
+          return null;
+        }
+        return (
+          <div className="fixed bottom-16 md:bottom-5 right-3 sm:right-5 z-40 w-[calc(100vw-1.5rem)] max-w-sm space-y-2.5">
+            {incomingGameInvites.slice(0, 1).map((inv) => (
+              <div
+                key={inv.id}
+                className="rounded-2xl border border-amber-400/50 bg-[#121925]/95 backdrop-blur-md p-3.5 shadow-2xl space-y-2.5"
+              >
+                <div className="flex items-center gap-2.5">
+                  <div
+                    className="w-9 h-9 rounded-xl p-1.5 flex items-center justify-center shrink-0"
+                    style={{ backgroundColor: inv.fromAvatarColor || '#7ebcff' }}
+                  >
+                    <ChessPieceArtwork
+                      symbol={inv.fromAvatarSymbol || '♔'}
+                      mode="emblem"
+                      bgColor={inv.fromAvatarColor || '#7ebcff'}
+                      className="w-6 h-6"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-slate-100 truncate">
+                      {inv.fromNickname} vous propose une partie
+                    </div>
+                    <div className="text-[11px] text-amber-300 truncate">
+                      {inv.variantName} · {inv.fromEol} ÉOL
+                    </div>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-slate-100 truncate">
-                    {req.fromNickname} vous demande en ami
-                  </div>
-                  <div className="text-[11px] text-slate-400 font-mono-num">
-                    {req.fromEol} ÉOL
-                  </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleRespondGameInvite(inv, true)}
+                    className="flex-1 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold"
+                  >
+                    Rejoindre
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRespondGameInvite(inv, false)}
+                    className="flex-1 py-2 rounded-xl border border-slate-700 hover:bg-slate-800 text-slate-300 text-xs font-semibold"
+                  >
+                    Refuser
+                  </button>
                 </div>
               </div>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleRespondFriendRequest(req, true)}
-                  className="flex-1 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold"
-                >
-                  Accepter
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleRespondFriendRequest(req, false)}
-                  className="flex-1 py-2 rounded-xl border border-slate-700 hover:bg-slate-800 text-slate-300 text-xs font-semibold"
-                >
-                  Refuser
-                </button>
+            ))}
+
+            {floatingFriendReqs.slice(0, 1).map((req) => (
+              <div
+                key={req.id}
+                className="rounded-2xl border border-sky-500/45 bg-[#121925]/95 backdrop-blur-md p-3.5 shadow-2xl space-y-2.5"
+              >
+                <div className="flex items-center gap-2.5">
+                  <div
+                    className="w-9 h-9 rounded-xl p-1.5 flex items-center justify-center shrink-0"
+                    style={{ backgroundColor: req.fromAvatarColor || '#7ebcff' }}
+                  >
+                    <ChessPieceArtwork
+                      symbol={req.fromAvatarSymbol || '♔'}
+                      mode="emblem"
+                      bgColor={req.fromAvatarColor || '#7ebcff'}
+                      className="w-6 h-6"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-slate-100 truncate">
+                      {req.fromNickname} vous demande en ami
+                    </div>
+                    <div className="text-[11px] text-slate-400 font-mono-num">
+                      {req.fromEol} ÉOL
+                    </div>
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleRespondFriendRequest(req, true)}
+                    className="flex-1 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold"
+                  >
+                    Accepter
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleRespondFriendRequest(req, false)}
+                    className="flex-1 py-2 rounded-xl border border-slate-700 hover:bg-slate-800 text-slate-300 text-xs font-semibold"
+                  >
+                    Refuser
+                  </button>
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
-      )}
+            ))}
+          </div>
+        );
+      })()}
 
       <OfflineIndicator />
 
@@ -3619,7 +3871,12 @@ export default function App() {
 
       <UltraMysteryBoxModal
         open={ultraBoxModalOpen}
-        pendingCount={Math.max(0, engagementState.pendingUltraBoxes || 0)}
+        variant={ultraBoxVariant}
+        pendingCount={
+          ultraBoxVariant === 'small'
+            ? Math.max(0, engagementState.pendingSmallUltraBoxes || 0)
+            : Math.max(0, engagementState.pendingUltraBoxes || 0)
+        }
         rewardResult={ultraBoxRewardResult}
         soundEnabled={state.settings.sound}
         soundVolume={state.settings.volume}
@@ -3627,7 +3884,9 @@ export default function App() {
         onEquipTitle={(title) => {
           setState((prev) => ({
             ...prev,
-            profile: { ...prev.profile, equippedTitle: title },
+            profile: isUltraChestTitle(title)
+              ? { ...prev.profile, equippedUltraTitle: title }
+              : { ...prev.profile, equippedTitle: title },
           }));
           notify(`Titre équipé : « ${title} »`);
         }}
@@ -3648,6 +3907,39 @@ export default function App() {
           setUltraBoxRewardResult(null);
         }}
       />
+
+      {(() => {
+        const popupReq =
+          friendModalAllowed &&
+          (screen !== 'play' || justFinishedGame) &&
+          !ultraBoxModalOpen &&
+          !profileModalState.open &&
+          !showTutorial &&
+          pendingGoldRewards.length === 0
+            ? incomingFriendRequests.find((r) => !dismissedFriendReqIds.includes(r.id)) || null
+            : null;
+        return (
+          <FriendRequestModal
+            open={Boolean(popupReq)}
+            request={popupReq}
+            pendingCount={incomingFriendRequests.length}
+            onAccept={(req) => {
+              if (incomingFriendRequests.length <= 1) setJustFinishedGame(false);
+              void handleRespondFriendRequest(req, true);
+            }}
+            onDecline={(req) => {
+              if (incomingFriendRequests.length <= 1) setJustFinishedGame(false);
+              void handleRespondFriendRequest(req, false);
+            }}
+            onLater={(req) => {
+              setJustFinishedGame(false);
+              setDismissedFriendReqIds((prev) =>
+                prev.includes(req.id) ? prev : [...prev, req.id]
+              );
+            }}
+          />
+        );
+      })()}
 
       {toastMsg && (
         <div

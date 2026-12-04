@@ -16,7 +16,12 @@ import {
 import { compileVariantRules, rotateVisualDirToGrid } from '../src/engine/ruleParser';
 import { computeVariantAiMove } from '../src/engine/variantAiCore';
 import { computeEolTransfer } from '../src/engine/eol';
-import type { Profile, Variant } from '../src/types/chess';
+import {
+  type AiDifficultyLevel,
+  type Profile,
+  type Variant,
+  getClosestAiLevelForEol,
+} from '../src/types/chess';
 import {
   ALL_CHALLENGE_BOT_LEVELS,
   BOT_RESPECT_GOLD_BONUS,
@@ -42,6 +47,10 @@ import {
   getUnlockedUltraBoards,
   getUnlockedUltraPieces,
   isGoldEffectActive,
+  isUltraChestTitle,
+  resolveEquippedTitle,
+  resolveEquippedUltraTitle,
+  rollSmallUltraMysteryBoxReward,
   rollUltraMysteryBoxReward,
 } from '../src/utils/goldRewards';
 import {
@@ -51,10 +60,13 @@ import {
   DAILY_QUEST_REWARD_BY_TIER,
   DAILY_QUEST_TIER_WEIGHTS,
   DAILY_REWARD_GOLD,
+  WEEKLY_QUEST_REWARD_BY_TIER,
   WEEKLY_QUEST_TEMPLATES,
+  WEEKLY_QUEST_ULTRA_BOX_COUNT,
   advanceChaosRun,
   buildDailyChallenge,
   completeDailyChallenge,
+  consumeSmallUltraMysteryBox,
   consumeUltraMysteryBox,
   createDefaultEngagementState,
   ensureDailyQuestsForDate,
@@ -66,7 +78,12 @@ import {
   getChaosStageMeta,
   getDaysUntilMondayReset,
   getLocalWeekMondayKey,
+  grantSmallInstallUltraBox,
   grantUltraMysteryBoxes,
+  isChaosRunLockedToday,
+  isDailyChallengePlayedToday,
+  recordCompetitiveWinStreakOutcome,
+  recordDailyChallengeAttempt,
   recordDailyQuestGameOutcome,
   recordDailyQuestVariantCreated,
   recordVariantMatchOutcome,
@@ -384,27 +401,29 @@ async function run() {
 
     // Chaos survival run (3 stages -> gold bonuses & reset on loss)
     const starters = getStarterVariants();
-    eng = startNewChaosRun(d2.nextState, starters, 42);
+    eng = startNewChaosRun(d2.nextState, starters, 42, '2026-12-01');
     assert.equal(eng.chaos.active, true);
     assert.equal(eng.chaos.variantIds.length, 3);
 
-    const s1 = advanceChaosRun(eng, true);
+    const s1 = advanceChaosRun(eng, true, '2026-12-01');
     assert.equal(s1.awardedGold, 0);
     assert.equal(s1.nextState.chaos.stage, 1);
 
-    const s2 = advanceChaosRun(s1.nextState, true);
+    const s2 = advanceChaosRun(s1.nextState, true, '2026-12-01');
     assert.equal(s2.awardedGold, CHAOS_STAGE2_REWARD_GOLD);
     assert.equal(s2.nextState.chaos.stage, 2);
 
-    const s3 = advanceChaosRun(s2.nextState, true);
+    const s3 = advanceChaosRun(s2.nextState, true, '2026-12-01');
     assert.equal(s3.awardedGold, CHAOS_FINAL_REWARD_GOLD);
     assert.equal(s3.clearedFullRun, true);
     assert.equal(s3.nextState.chaos.fullRunsCleared, 1);
     assert.equal(s3.nextState.chaos.active, false);
 
-    // Loss resets active run
-    const run2 = startNewChaosRun(s3.nextState, starters, 99);
-    const lost = advanceChaosRun(run2, false);
+    // Same-day retry is blocked; next-day run can start and loss resets active run
+    const blockedSameDay = startNewChaosRun(s3.nextState, starters, 99, '2026-12-01');
+    assert.equal(blockedSameDay.chaos.active, false);
+    const run2 = startNewChaosRun(s3.nextState, starters, 99, '2026-12-02');
+    const lost = advanceChaosRun(run2, false, '2026-12-02');
     assert.equal(lost.endedByLoss, true);
     assert.equal(lost.nextState.chaos.active, false);
 
@@ -1487,10 +1506,15 @@ async function run() {
     assert.equal(getDaysUntilMondayReset('2026-12-03'), 4);
     assert.equal(getDaysUntilMondayReset('2026-12-06'), 1);
 
-    assert.ok(WEEKLY_QUEST_TEMPLATES.some((t) => t.tier === 'simple' && t.rewardGold === 1));
-    assert.ok(WEEKLY_QUEST_TEMPLATES.some((t) => t.tier === 'medium' && t.rewardGold === 18));
-    assert.ok(WEEKLY_QUEST_TEMPLATES.some((t) => t.tier === 'extreme' && t.rewardGold === 62));
-    assert.ok(WEEKLY_QUEST_TEMPLATES.some((t) => t.tier === 'ultra' && t.rewardGold === 186));
+    assert.equal(WEEKLY_QUEST_REWARD_BY_TIER.simple, 3);
+    assert.equal(WEEKLY_QUEST_REWARD_BY_TIER.medium, 36);
+    assert.equal(WEEKLY_QUEST_REWARD_BY_TIER.extreme, 100);
+    assert.equal(WEEKLY_QUEST_REWARD_BY_TIER.ultra, 372);
+    assert.equal(WEEKLY_QUEST_ULTRA_BOX_COUNT, 3);
+    assert.ok(WEEKLY_QUEST_TEMPLATES.some((t) => t.tier === 'simple' && t.rewardGold === 3));
+    assert.ok(WEEKLY_QUEST_TEMPLATES.some((t) => t.tier === 'medium' && t.rewardGold === 36));
+    assert.ok(WEEKLY_QUEST_TEMPLATES.some((t) => t.tier === 'extreme' && t.rewardGold === 100));
+    assert.ok(WEEKLY_QUEST_TEMPLATES.some((t) => t.tier === 'ultra' && t.rewardGold === 372));
     // Every weekly quest must require multiple actions (>= 3) so it is genuinely longer than daily ones
     assert.ok(WEEKLY_QUEST_TEMPLATES.every((t) => t.target >= 3));
 
@@ -1500,6 +1524,12 @@ async function run() {
     assert.equal(wInit.quest.tier, 'ultra');
     assert.equal(wInit.quest.completed, false);
     assert.equal(wInit.quest.progress, 0);
+    if (wInit.quest.rewardKind === 'ultra_box') {
+      assert.equal(wInit.quest.rewardBoxCount, 3);
+      assert.equal(wInit.quest.rewardGold, 0);
+    } else {
+      assert.equal(wInit.quest.rewardGold, 372);
+    }
 
     let engW = createDefaultEngagementState('2026-12-03', () => 0.1);
     assert.equal(engW.weeklyQuest!.weekKey, '2026-11-30');
@@ -1522,7 +1552,7 @@ async function run() {
           metric: 'variantsCreated',
           target: 3,
           progress: 0,
-          rewardGold: 1,
+          rewardGold: 3,
           rewardKind: 'gold',
           completed: false,
           actionLabel: 'Créer',
@@ -1543,9 +1573,9 @@ async function run() {
     const w2 = recordWeeklyQuestVariantCreated(w1.nextState, '2026-12-05', { persist: false });
     assert.equal(w2.nextState.weeklyQuest!.quest.progress, 2);
 
-    // Sunday Dec 6: still same week -> completes and pays +1 gold cleanly
+    // Sunday Dec 6: still same week -> completes and pays +3 gold cleanly
     const w3 = recordWeeklyQuestVariantCreated(w2.nextState, '2026-12-06', { persist: false });
-    assert.equal(w3.awardedGold, 1);
+    assert.equal(w3.awardedGold, 3);
     assert.equal(w3.newlyCompleted?.id, 'wq_s_variants_3');
     assert.equal(w3.nextState.weeklyQuest!.quest.completed, true);
 
@@ -1568,6 +1598,37 @@ async function run() {
     );
     assert.equal(wExtra.awardedGold, 0);
 
+    // Weekly ultra_box completion awards x3 boxes cleanly
+    const wBoxRes = recordWeeklyQuestVariantCreated(
+      {
+        ...createDefaultEngagementState('2026-12-03', () => 0.1),
+        weeklyQuest: {
+          weekKey: '2026-11-30',
+          revealed: true,
+          stats: createDefaultEngagementState('2026-12-03', () => 0.1).weeklyQuest!.stats,
+          quest: {
+            id: 'wq_u_test_box',
+            tier: 'ultra',
+            title: 'Test boîte x3',
+            hint: '',
+            metric: 'variantsCreated',
+            target: 1,
+            progress: 0,
+            rewardGold: 0,
+            rewardKind: 'ultra_box',
+            rewardBoxCount: 3,
+            completed: false,
+            actionLabel: 'Créer',
+            targetAction: 'create',
+          },
+        },
+      },
+      '2026-12-03',
+      { persist: false }
+    );
+    assert.equal(wBoxRes.awardedUltraBoxes, 3);
+    assert.equal(wBoxRes.nextState.pendingUltraBoxes, 3);
+
     // Monday Dec 7: MUST reset weekly quest, stats, revealed=false, and avoid previous week's ID
     const prevWeeklyId = wExtra.nextState.weeklyQuest!.quest.id;
     const monCheck = ensureWeeklyQuestForDate(wExtra.nextState, '2026-12-07', () => 0.1, {
@@ -1580,6 +1641,214 @@ async function run() {
     assert.equal(monCheck.nextState.weeklyQuest!.quest.progress, 0);
     assert.equal(monCheck.nextState.weeklyQuest!.stats.wins, 0);
     assert.notEqual(monCheck.nextState.weeklyQuest!.quest.id, prevWeeklyId);
+  }
+
+  // Test 22: Daily/Chaos 1x/day lock, Competitive 3-win streak (+1 every 3 wins), Dual Gold+Ultra titles, Small Install Chest & Room Link extraction
+  {
+    // 22a: Daily Challenge locks strictly to 1 attempt/day on win, loss, OR draw
+    let engD = createDefaultEngagementState('2026-12-04', () => 0.1);
+    assert.equal(isDailyChallengePlayedToday(engD, '2026-12-04'), false);
+    engD = recordDailyChallengeAttempt(engD, '2026-12-04');
+    assert.equal(isDailyChallengePlayedToday(engD, '2026-12-04'), true);
+    assert.equal(isDailyChallengePlayedToday(engD, '2026-12-05'), false);
+
+    // 22b: Tour du Chaos locks for the entire day after a loss or 3/3 completion
+    const starterVars = getStarterVariants();
+    let engC = createDefaultEngagementState('2026-12-04', () => 0.1);
+    assert.equal(isChaosRunLockedToday(engC, '2026-12-04'), false);
+    engC = startNewChaosRun(engC, starterVars, 123, '2026-12-04');
+    assert.equal(engC.chaos.active, true);
+    const lostRun = advanceChaosRun(engC, false, '2026-12-04');
+    engC = lostRun.nextState;
+    assert.equal(engC.chaos.active, false);
+    assert.equal(isChaosRunLockedToday(engC, '2026-12-04'), true);
+    const blockedRetry = startNewChaosRun(engC, starterVars, 456, '2026-12-04');
+    assert.equal(blockedRetry.chaos.active, false);
+    assert.equal(isChaosRunLockedToday(engC, '2026-12-05'), false);
+
+    // 22c: Competitive 3-win streak: requires online or AI >= closest level for player's EOL
+    const engS = createDefaultEngagementState('2026-12-04', () => 0.1);
+    const playerEol = 1200;
+    const minAiLevel = getClosestAiLevelForEol(playerEol);
+    assert.ok(minAiLevel >= 8);
+
+    // Too weak AI does NOT count and does NOT reset streak
+    const weakWin = recordCompetitiveWinStreakOutcome(
+      engS,
+      {
+        id: 'ws_weak',
+        type: 'Partie contre IA',
+        mode: 'ai',
+        variantId: 'var_classic_8x8',
+        variantName: 'Échecs Classiques',
+        opponentName: 'Bot 1',
+        aiLevel: Math.max(1, minAiLevel - 1) as AiDifficultyLevel,
+        result: 'win',
+        date: new Date().toISOString(),
+      },
+      playerEol,
+      { persist: false }
+    );
+    assert.equal(weakWin.eligible, false);
+    assert.equal(weakWin.newCount, 0);
+    assert.equal(weakWin.awardedGold, 0);
+
+    // Local pass-and-play also does NOT count
+    const localWin = recordCompetitiveWinStreakOutcome(
+      engS,
+      {
+        id: 'ws_local',
+        type: 'Partie locale',
+        mode: 'local',
+        variantId: 'var_classic_8x8',
+        variantName: 'Échecs Classiques',
+        opponentName: 'Joueur 2',
+        result: 'win',
+        date: new Date().toISOString(),
+      },
+      playerEol,
+      { persist: false }
+    );
+    assert.equal(localWin.eligible, false);
+
+    // 3 qualifying wins (online + equal/higher AI) award +1 éclat on 3rd win!
+    const qWin1 = recordCompetitiveWinStreakOutcome(
+      engS,
+      {
+        id: 'ws_1',
+        type: 'Partie en ligne',
+        mode: 'online',
+        variantId: 'var_classic_8x8',
+        variantName: 'Échecs Classiques',
+        opponentName: 'Rival',
+        result: 'win',
+        date: new Date().toISOString(),
+      },
+      playerEol,
+      { persist: false }
+    );
+    assert.equal(qWin1.eligible, true);
+    assert.equal(qWin1.newCount, 1);
+    assert.equal(qWin1.awardedGold, 0);
+
+    const qWin2 = recordCompetitiveWinStreakOutcome(
+      qWin1.nextState,
+      {
+        id: 'ws_2',
+        type: 'Partie contre IA',
+        mode: 'ai',
+        variantId: 'var_classic_8x8',
+        variantName: 'Échecs Classiques',
+        opponentName: `Bot ${minAiLevel}`,
+        aiLevel: minAiLevel,
+        result: 'win',
+        date: new Date().toISOString(),
+      },
+      playerEol,
+      { persist: false }
+    );
+    assert.equal(qWin2.newCount, 2);
+    assert.equal(qWin2.awardedGold, 0);
+
+    const qWin3 = recordCompetitiveWinStreakOutcome(
+      qWin2.nextState,
+      {
+        id: 'ws_3',
+        type: 'Partie contre IA',
+        mode: 'ai',
+        variantId: 'var_classic_8x8',
+        variantName: 'Échecs Classiques',
+        opponentName: `Bot ${Math.min(20, minAiLevel + 1)}`,
+        aiLevel: Math.min(20, minAiLevel + 1) as AiDifficultyLevel,
+        result: 'win',
+        date: new Date().toISOString(),
+      },
+      playerEol,
+      { persist: false }
+    );
+    assert.equal(qWin3.newCount, 3);
+    assert.equal(qWin3.hitMilestone, true);
+    assert.equal(qWin3.awardedGold, 1);
+
+    // Qualifying loss resets streak count to 0 while keeping best = 3
+    const qLoss = recordCompetitiveWinStreakOutcome(
+      qWin3.nextState,
+      {
+        id: 'ws_loss',
+        type: 'Partie en ligne',
+        mode: 'online',
+        variantId: 'var_classic_8x8',
+        variantName: 'Échecs Classiques',
+        opponentName: 'Rival',
+        result: 'loss',
+        date: new Date().toISOString(),
+      },
+      playerEol,
+      { persist: false }
+    );
+    assert.equal(qLoss.newCount, 0);
+    assert.equal(qLoss.best, 3);
+
+    // 22d: Dual BattleCard titles (1 Gold + 1 Pearlescent allowed, never 2 Gold or 2 Ultra)
+    const ultraTitleName = ULTRA_MYSTERY_TITLES[0].title;
+    const ultraTitleId = ULTRA_MYSTERY_TITLES[0].rewardId;
+    assert.equal(isUltraChestTitle(ultraTitleName), true);
+    assert.equal(isUltraChestTitle('Grand Stratège'), false);
+
+    const dualProf = makeTestProfile({
+      goldCoins: 5000,
+      ultraRewardIds: [ultraTitleId],
+      equippedTitle: 'Maître du Premier Coup',
+      equippedUltraTitle: ultraTitleName,
+    });
+    assert.equal(resolveEquippedTitle(dualProf), 'Maître du Premier Coup');
+    assert.equal(resolveEquippedUltraTitle(dualProf), ultraTitleName);
+
+    // Legacy migration: if someone previously put an ultra title inside equippedTitle, move/resolve cleanly without duplicating
+    const legacyUltraProf = makeTestProfile({
+      goldCoins: 0,
+      ultraRewardIds: [ultraTitleId],
+      equippedTitle: ultraTitleName,
+    });
+    assert.equal(resolveEquippedTitle(legacyUltraProf), undefined);
+    assert.equal(resolveEquippedUltraTitle(legacyUltraProf), ultraTitleName);
+
+    // 22e: Small Install Ultra Mystery Chest (granted once per install, 25..55 gold or Ultra reward)
+    const engInstall = createDefaultEngagementState('2026-12-04', () => 0.1);
+    const firstInstallGrant = grantSmallInstallUltraBox(engInstall, { persist: false });
+    assert.equal(firstInstallGrant.granted, true);
+    assert.equal(firstInstallGrant.nextState.pendingSmallUltraBoxes, 1);
+    assert.equal(firstInstallGrant.nextState.installSmallUltraBoxAwarded, true);
+
+    const secondInstallGrant = grantSmallInstallUltraBox(firstInstallGrant.nextState, {
+      persist: false,
+    });
+    assert.equal(secondInstallGrant.granted, false);
+    assert.equal(secondInstallGrant.nextState.pendingSmallUltraBoxes, 1);
+
+    const consumedSmall = consumeSmallUltraMysteryBox(secondInstallGrant.nextState, {
+      persist: false,
+    });
+    assert.equal(consumedSmall.consumed, true);
+    assert.equal(consumedSmall.nextState.pendingSmallUltraBoxes, 0);
+    assert.equal(consumedSmall.nextState.smallUltraBoxesOpened, 1);
+
+    const smallUltraItemPrize = rollSmallUltraMysteryBoxReward(
+      makeTestProfile({ goldCoins: 10, ultraRewardIds: [] }),
+      () => 0.1
+    );
+    assert.ok(smallUltraItemPrize.kind !== 'gold' && Boolean(smallUltraItemPrize.rewardId));
+
+    const smallGoldPrize = rollSmallUltraMysteryBoxReward(
+      makeTestProfile({ goldCoins: 10, ultraRewardIds: [] }),
+      () => 0.9
+    );
+    assert.equal(smallGoldPrize.kind, 'gold');
+    assert.ok(smallGoldPrize.goldAmount! >= 25 && smallGoldPrize.goldAmount! <= 55);
+
+    // 22f: Room invite URL extraction resilience
+    assert.equal(extractRoomCodeInput('https://chesslab.app/?room=ab12cd&foo=1'), 'AB12CD');
+    assert.equal(extractRoomCodeInput('?room=zx-99-qr'), 'ZX99QR');
   }
 
   console.log('All Chess Lab engine & progression tests passed!');

@@ -33,6 +33,21 @@ export default defineConfig(() => {
           start_url: '/',
           scope: '/',
           lang: 'fr',
+          launch_handler: {
+            client_mode: ['focus-existing', 'auto'],
+          },
+          handle_links: 'preferred',
+          prefer_related_applications: false,
+          related_applications: [
+            {
+              platform: 'webapp',
+              url: '/manifest.webmanifest',
+            },
+            {
+              platform: 'webapp',
+              url: 'https://ais-pre-hzpxfrluytk5et3l3xyh4j-872794881034.europe-west2.run.app/manifest.webmanifest',
+            },
+          ],
           categories: ['games', 'strategy'],
           icons: [
             {

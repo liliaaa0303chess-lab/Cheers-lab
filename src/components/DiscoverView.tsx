@@ -58,6 +58,7 @@ interface DiscoverViewProps {
       avatarColor?: string;
       avatarSymbol?: string;
       title?: string;
+      ultraTitle?: string;
       streakPieceSymbol?: string;
       streakPieceLabel?: string;
       battleCardStyle?: BattleCardStyle;
@@ -145,17 +146,37 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
 
   // Matchmaking state (10s before AI fallback / multi-player AI fill)
   const [searchingOnline, setSearchingOnline] = useState(false);
+  const [wsQueued, setWsQueued] = useState(false);
   const [countdown, setCountdown] = useState(10);
   const wsRef = React.useRef<WebSocket | null>(null);
+  const wsPingRef = React.useRef<number | null>(null);
+  const wsConnectTimeoutRef = React.useRef<number | null>(null);
   const matchedHandedOffRef = React.useRef(false);
+  const matchmakingCancelledRef = React.useRef(false);
   const recommendedAiLevel = getClosestAiLevelForEol(profile.eol);
   const recommendedAiMeta =
     AI_LEVELS.find((l) => l.level === recommendedAiLevel) || AI_LEVELS[2];
 
+  const clearMatchTimers = () => {
+    if (wsPingRef.current !== null) {
+      window.clearInterval(wsPingRef.current);
+      wsPingRef.current = null;
+    }
+    if (wsConnectTimeoutRef.current !== null) {
+      window.clearTimeout(wsConnectTimeoutRef.current);
+      wsConnectTimeoutRef.current = null;
+    }
+  };
+
   useEffect(() => {
     return () => {
+      matchmakingCancelledRef.current = true;
+      clearMatchTimers();
       if (!matchedHandedOffRef.current && wsRef.current) {
         try {
+          if (wsRef.current.readyState === WebSocket.OPEN) {
+            wsRef.current.send(JSON.stringify({ type: 'matchmaking:leave' }));
+          }
           wsRef.current.close();
         } catch {
           // ignore
@@ -252,9 +273,9 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
     onNotify(`Variante tirée au hasard : ${picked.name}`);
   };
 
-  // Matchmaking countdown with automatic AI takeover
+  // Matchmaking countdown starts once WebSocket is queued, with automatic AI takeover after 10s
   useEffect(() => {
-    if (!searchingOnline || !selectedVariant) return;
+    if (!searchingOnline || !wsQueued || !selectedVariant) return;
     if (countdown <= 0) {
       cancelMatchmaking();
       onNotify('Aucun joueur disponible — une IA adaptée prend le relais.');
@@ -263,20 +284,36 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
     }
     const timer = setTimeout(() => setCountdown((c) => c - 1), 1000);
     return () => clearTimeout(timer);
-  }, [searchingOnline, countdown, selectedVariant, competitive]);
+  }, [searchingOnline, wsQueued, countdown, selectedVariant, competitive]);
 
-  const startMatchmaking = (v: Variant, randomMode = false) => {
-    setSelectedVariant(v);
-    setSearchingOnline(true);
-    setCountdown(10);
-    matchedHandedOffRef.current = false;
-
+  const connectMatchSocket = (v: Variant, randomMode: boolean, attempt: number) => {
+    if (matchmakingCancelledRef.current || matchedHandedOffRef.current) return;
+    clearMatchTimers();
     try {
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const ws = new WebSocket(`${proto}//${window.location.host}/ws`) as WebSocket & {
         __pendingMsgs?: string[];
       };
       wsRef.current = ws;
+      let opened = false;
+      let settledFailure = false;
+
+      wsConnectTimeoutRef.current = window.setTimeout(() => {
+        if (opened || matchedHandedOffRef.current || matchmakingCancelledRef.current) return;
+        settledFailure = true;
+        try {
+          ws.close();
+        } catch {
+          // ignore
+        }
+        if (attempt < 1) {
+          connectMatchSocket(v, randomMode, attempt + 1);
+        } else {
+          cancelMatchmaking();
+          onNotify('Serveur multijoueur indisponible — lancement contre l’IA.');
+          onPlayAiVariant(v, competitive);
+        }
+      }, 6500);
 
       ws.onmessage = (ev) => {
         try {
@@ -286,9 +323,21 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             return;
           }
           const msg = JSON.parse(ev.data) as Record<string, unknown>;
+          if (msg.type === 'pong') return;
+          if (msg.type === 'matchmaking:queued') {
+            setWsQueued(true);
+            return;
+          }
+          if (msg.type === 'room:error') {
+            cancelMatchmaking();
+            onNotify(String(msg.message || 'Erreur matchmaking.'));
+            return;
+          }
           if (msg.type === 'match:found') {
             matchedHandedOffRef.current = true;
+            clearMatchTimers();
             setSearchingOnline(false);
+            setWsQueued(false);
             onOnlineMatched({
               roomId: String(msg.roomId),
               code: String(msg.code),
@@ -302,6 +351,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                 avatarColor?: string;
                 avatarSymbol?: string;
                 title?: string;
+                ultraTitle?: string;
                 streakPieceSymbol?: string;
                 streakPieceLabel?: string;
                 battleCardStyle?: BattleCardStyle;
@@ -322,21 +372,46 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
         }
       };
 
-      ws.onerror = () => {
-        if (!matchedHandedOffRef.current) {
-          setSearchingOnline(false);
-          onNotify('Serveur multijoueur indisponible — lancement contre l’IA.');
-          onPlayAiVariant(v, competitive);
+      const handleFailure = () => {
+        if (settledFailure || matchedHandedOffRef.current || matchmakingCancelledRef.current) return;
+        settledFailure = true;
+        clearMatchTimers();
+        if (wsRef.current === ws) wsRef.current = null;
+        if (!opened && attempt < 1) {
+          window.setTimeout(() => connectMatchSocket(v, randomMode, attempt + 1), 350);
+          return;
         }
+        setSearchingOnline(false);
+        setWsQueued(false);
+        onNotify('Serveur multijoueur indisponible — lancement contre l’IA.');
+        onPlayAiVariant(v, competitive);
       };
+
+      ws.onerror = handleFailure;
 
       ws.onclose = () => {
         if (!matchedHandedOffRef.current && wsRef.current === ws) {
           wsRef.current = null;
+          if (!matchmakingCancelledRef.current && !settledFailure) {
+            handleFailure();
+          }
         }
       };
 
       ws.onopen = () => {
+        opened = true;
+        if (wsConnectTimeoutRef.current !== null) {
+          window.clearTimeout(wsConnectTimeoutRef.current);
+          wsConnectTimeoutRef.current = null;
+        }
+        if (matchmakingCancelledRef.current) {
+          try {
+            ws.close();
+          } catch {
+            // ignore
+          }
+          return;
+        }
         ws.send(
           JSON.stringify({
             type: 'matchmaking:join',
@@ -351,16 +426,38 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             card: getBattleCardFromProfile(profile, true),
           })
         );
+        wsPingRef.current = window.setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'ping' }));
+          }
+        }, 18000);
       };
     } catch {
-      setSearchingOnline(false);
+      if (attempt < 1 && !matchmakingCancelledRef.current) {
+        window.setTimeout(() => connectMatchSocket(v, randomMode, attempt + 1), 350);
+        return;
+      }
+      cancelMatchmaking();
       onNotify('Serveur multijoueur indisponible — lancement contre l’IA.');
       onPlayAiVariant(v, competitive);
     }
   };
 
+  const startMatchmaking = (v: Variant, randomMode = false) => {
+    matchmakingCancelledRef.current = false;
+    setSelectedVariant(v);
+    setSearchingOnline(true);
+    setWsQueued(false);
+    setCountdown(10);
+    matchedHandedOffRef.current = false;
+    connectMatchSocket(v, randomMode, 0);
+  };
+
   const cancelMatchmaking = () => {
+    matchmakingCancelledRef.current = true;
+    clearMatchTimers();
     setSearchingOnline(false);
+    setWsQueued(false);
     if (wsRef.current) {
       try {
         if (wsRef.current.readyState === WebSocket.OPEN) {
@@ -684,7 +781,9 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             {searchingOnline ? (
               <div className="p-4 rounded-xl border border-violet-500/40 bg-violet-500/10 space-y-3 text-center">
                 <div className="text-sm font-semibold text-violet-300">
-                  Recherche d’un adversaire ÉOL proche de {profile.eol}… ({countdown}s)
+                  {wsQueued
+                    ? `Recherche d’un adversaire ÉOL proche de ${profile.eol}… (${countdown}s)`
+                    : 'Connexion au serveur multijoueur…'}
                 </div>
                 <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
                   <div

@@ -17,6 +17,9 @@ import {
   DAILY_REWARD_GOLD,
   getActiveChaosWinStreakDays,
   getChaosStageMeta,
+  getLocalDateKey,
+  isChaosRunLockedToday,
+  isDailyChallengeDone,
   type DailyChallengeSpec,
   type EngagementState,
   type VariantRecordEntry,
@@ -183,6 +186,7 @@ export const DailyChallengePanel: React.FC<DailyChallengePanelProps> = ({
   onStartDaily,
 }) => {
   const botMeta = AI_LEVELS.find((l) => l.level === spec.botLevel) || AI_LEVELS[2];
+  const wonToday = isDailyChallengeDone(engagement, spec.dateKey);
 
   return (
     <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151c27] p-5 sm:p-6 space-y-5">
@@ -219,20 +223,34 @@ export const DailyChallengePanel: React.FC<DailyChallengePanelProps> = ({
       </div>
 
       {doneToday ? (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-4">
-          <div className="flex items-center gap-2.5 text-sm text-emerald-700 dark:text-emerald-200 font-medium">
-            <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+        <div
+          className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border p-4 ${
+            wonToday
+              ? 'border-emerald-500/40 bg-emerald-500/10'
+              : 'border-slate-300 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800/40'
+          }`}
+        >
+          <div
+            className={`flex items-center gap-2.5 text-sm font-medium ${
+              wonToday
+                ? 'text-emerald-700 dark:text-emerald-200'
+                : 'text-slate-700 dark:text-slate-200'
+            }`}
+          >
+            <CheckCircle2
+              className={`w-5 h-5 shrink-0 ${
+                wonToday ? 'text-emerald-400' : 'text-slate-400'
+              }`}
+            />
             <span>
-              Défi d’aujourd’hui validé ! Vos {spec.rewardGold} éclats d’or sont déjà en poche.
+              {wonToday
+                ? `Défi d’aujourd’hui validé ! Vos ${spec.rewardGold} éclats d’or sont déjà en poche. Revenez demain pour le prochain défi.`
+                : 'Défi du jour déjà joué aujourd’hui. Revenez demain pour tenter un nouveau défi !'}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={onStartDaily}
-            className="px-4 py-2.5 rounded-xl border border-emerald-500/40 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-200 font-semibold text-sm min-h-[44px] shrink-0"
-          >
-            Rejouer pour le plaisir
-          </button>
+          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 shrink-0">
+            1 défi par jour
+          </span>
         </div>
       ) : (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -274,6 +292,9 @@ export const ChaosRunPanel: React.FC<ChaosRunPanelProps> = ({
   onResetRun,
 }) => {
   const { chaos } = engagement;
+  const todayKey = getLocalDateKey();
+  const chaosLockedToday = isChaosRunLockedToday(engagement, todayKey);
+  const chaosStartedToday = chaos.active && chaos.lastRunDate === todayKey;
   const activeChaosStreak = getActiveChaosWinStreakDays(chaos);
   const currentStageMeta = getChaosStageMeta(
     chaos.stage,
@@ -371,37 +392,51 @@ export const ChaosRunPanel: React.FC<ChaosRunPanelProps> = ({
         ))}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-xs text-slate-500 dark:text-slate-400">
-          {chaos.active
-            ? `Série en cours : vous attaquez la manche ${chaos.stage + 1}/3 (${currentStageMeta.title}).`
-            : `Récompense totale si vous tenez les 3 manches : +${CHAOS_TOTAL_REWARD_GOLD} éclats d’or.`}
-        </p>
-        <div className="flex flex-wrap items-center gap-2">
-          {chaos.active && (
+      {chaosLockedToday ? (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800/40 p-4">
+          <div className="flex items-center gap-2.5 text-sm font-medium text-slate-700 dark:text-slate-200">
+            <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+            <span>
+              Tour du Chaos déjà terminé pour aujourd’hui. Revenez demain pour un nouveau tirage de 3 manches !
+            </span>
+          </div>
+          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 shrink-0">
+            1 tentative par jour
+          </span>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {chaos.active
+              ? `Série en cours : vous attaquez la manche ${chaos.stage + 1}/3 (${currentStageMeta.title}).`
+              : `Récompense totale si vous tenez les 3 manches : +${CHAOS_TOTAL_REWARD_GOLD} éclats d’or (1 essai par jour).`}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {chaos.active && !chaosStartedToday && (
+              <button
+                type="button"
+                onClick={onResetRun}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:border-rose-400 text-slate-700 dark:text-slate-300 text-xs font-semibold min-h-[44px]"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Nouveau tirage</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={onResetRun}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:border-rose-400 text-slate-700 dark:text-slate-300 text-xs font-semibold min-h-[44px]"
+              onClick={onStartOrContinueRun}
+              className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm min-h-[44px]"
             >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Nouveau tirage</span>
+              <Flame className="w-4 h-4" />
+              <span>
+                {chaos.active
+                  ? `Jouer la manche ${chaos.stage + 1}/3`
+                  : 'Démarrer le Tour du Chaos'}
+              </span>
             </button>
-          )}
-          <button
-            type="button"
-            onClick={onStartOrContinueRun}
-            className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm min-h-[44px]"
-          >
-            <Flame className="w-4 h-4" />
-            <span>
-              {chaos.active
-                ? `Jouer la manche ${chaos.stage + 1}/3`
-                : 'Démarrer le Tour du Chaos'}
-            </span>
-          </button>
+          </div>
         </div>
-      </div>
+      )}
     </section>
   );
 };

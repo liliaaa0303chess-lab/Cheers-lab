@@ -101,6 +101,7 @@ interface CardMeta {
   avatarColor?: string;
   avatarSymbol?: string;
   title?: string;
+  ultraTitle?: string;
   streakPieceSymbol?: string;
   streakPieceLabel?: string;
   battleCardStyle?: BattleCardStyle;
@@ -190,6 +191,8 @@ const rooms = new Map<string, OnlineRoom>();
 const roomByCode = new Map<string, string>();
 let matchmakingQueue: QueueEntry[] = [];
 const onlineUsers = new Map<string, Set<WebSocket>>();
+const pendingOfflineRequests = new Map<string, unknown[]>();
+const wsAliveMap = new WeakMap<WebSocket, boolean>();
 
 function registerOnlineSocket(userId: string, ws: WebSocket) {
   if (!userId) return;
@@ -209,12 +212,17 @@ function unregisterOnlineSocket(userId: string | null, ws: WebSocket) {
   if (set.size === 0) onlineUsers.delete(userId);
 }
 
-function sendToUser(userId: string, payload: unknown) {
+function sendToUser(userId: string, payload: unknown): number {
   const set = onlineUsers.get(userId);
-  if (!set) return;
+  if (!set) return 0;
+  let delivered = 0;
   for (const sock of set) {
-    safeSend(sock, payload);
+    if (sock.readyState === WebSocket.OPEN) {
+      safeSend(sock, payload);
+      delivered += 1;
+    }
   }
+  return delivered;
 }
 
 function safeSend(ws: WebSocket, payload: unknown) {
@@ -308,6 +316,7 @@ function launchOnlineRoom(room: OnlineRoom, customAiLevels?: number[]) {
     avatarColor: p.card?.avatarColor,
     avatarSymbol: p.card?.avatarSymbol,
     title: p.card?.title,
+    ultraTitle: p.card?.ultraTitle,
     streakPieceSymbol: p.card?.streakPieceSymbol,
     streakPieceLabel: p.card?.streakPieceLabel,
     battleCardStyle: p.card?.battleCardStyle,
@@ -324,6 +333,7 @@ function launchOnlineRoom(room: OnlineRoom, customAiLevels?: number[]) {
           avatarColor: firstOther.card?.avatarColor,
           avatarSymbol: firstOther.card?.avatarSymbol,
           title: firstOther.card?.title,
+          ultraTitle: firstOther.card?.ultraTitle,
           streakPieceSymbol: firstOther.card?.streakPieceSymbol,
           streakPieceLabel: firstOther.card?.streakPieceLabel,
           battleCardStyle: firstOther.card?.battleCardStyle,
@@ -335,7 +345,7 @@ function launchOnlineRoom(room: OnlineRoom, customAiLevels?: number[]) {
           eol: aiSeats[0]?.approxEol || 400,
         };
 
-    safeSend(p.ws, {
+    const matchPayload = {
       type: 'match:found',
       roomId: room.roomId,
       code: room.code,
@@ -348,13 +358,18 @@ function launchOnlineRoom(room: OnlineRoom, customAiLevels?: number[]) {
       hostUserId: room.hostUserId,
       clocks: room.clocks,
       turnSide: room.turnSide,
-    });
+    };
+    if (p.ws.readyState === WebSocket.OPEN) {
+      safeSend(p.ws, matchPayload);
+    } else {
+      sendToUser(p.userId, matchPayload);
+    }
   }
 }
 
-function tryMatchQueue() {
+function tryMatchSingleStep(): boolean {
   matchmakingQueue = matchmakingQueue.filter((q) => q.ws.readyState === WebSocket.OPEN);
-  if (matchmakingQueue.length < 2) return;
+  if (matchmakingQueue.length < 2) return false;
   const now = Date.now();
 
   // 1. Prioritize multi-player variant groups (>2 players): wait up to 9s for extra humans, then launch with AI fill
@@ -415,7 +430,7 @@ function tryMatchQueue() {
       rooms.set(roomId, room);
       roomByCode.set(code, roomId);
       launchOnlineRoom(room);
-      return;
+      return true;
     }
   }
 
@@ -511,9 +526,17 @@ function tryMatchQueue() {
         rooms.set(roomId, room);
         roomByCode.set(code, roomId);
         launchOnlineRoom(room);
-        return;
+        return true;
       }
     }
+  }
+  return false;
+}
+
+function tryMatchQueue() {
+  let guard = 0;
+  while (guard < 25 && tryMatchSingleStep()) {
+    guard += 1;
   }
 }
 
@@ -530,6 +553,27 @@ async function startServer() {
   // Health
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
+  });
+
+  // Room status pre-check for invite codes/links
+  app.get('/api/rooms/:code', (req, res) => {
+    const code = String(req.params.code || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+    const roomId = code ? roomByCode.get(code) : undefined;
+    const room = roomId ? rooms.get(roomId) : undefined;
+    if (!room) {
+      res.status(404).json({ exists: false, error: `Salle ${code || ''} introuvable ou expirée.` });
+      return;
+    }
+    res.json({
+      exists: true,
+      roomId: room.roomId,
+      code: room.code,
+      status: room.status,
+      targetPlayers: room.targetPlayers,
+      playersCount: room.players.length,
+      variantName: room.variant.name,
+      competitive: room.competitive,
+    });
   });
 
   // Profile sync & leaderboard
@@ -920,13 +964,38 @@ async function startServer() {
       }
     }
   }, 1000);
-  server.on('close', () => clearInterval(mmTimer));
+  // Heartbeat sweep to detect half-open mobile/proxy WS connections cleanly
+  const wsPingTimer = setInterval(() => {
+    for (const client of wss.clients) {
+      if (wsAliveMap.get(client) === false) {
+        client.terminate();
+        continue;
+      }
+      wsAliveMap.set(client, false);
+      if (client.readyState === WebSocket.OPEN) {
+        try {
+          client.ping();
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }, 25000);
+  server.on('close', () => {
+    clearInterval(mmTimer);
+    clearInterval(wsPingTimer);
+  });
 
   wss.on('connection', (ws) => {
     let boundRoomId: string | null = null;
     let boundUserId: string | null = null;
+    wsAliveMap.set(ws, true);
+    ws.on('pong', () => {
+      wsAliveMap.set(ws, true);
+    });
 
     ws.on('message', (raw) => {
+      wsAliveMap.set(ws, true);
       let msg: Record<string, unknown>;
       try {
         msg = JSON.parse(raw.toString()) as Record<string, unknown>;
@@ -949,6 +1018,13 @@ async function startServer() {
           }
           boundUserId = userId;
           registerOnlineSocket(userId, ws);
+          const buffered = pendingOfflineRequests.get(userId);
+          if (buffered && buffered.length > 0) {
+            pendingOfflineRequests.delete(userId);
+            for (const item of buffered) {
+              safeSend(ws, item);
+            }
+          }
         }
       } else if (type === 'presence:query') {
         const ids = Array.isArray(msg.userIds) ? msg.userIds.slice(0, 100) : [];
@@ -964,7 +1040,19 @@ async function startServer() {
       } else if (type === 'friend:request') {
         const toUid = String(msg.toUid || '');
         if (toUid && msg.request) {
-          sendToUser(toUid, { type: 'friend:request_received', request: msg.request });
+          const payload = { type: 'friend:request_received', request: msg.request };
+          const delivered = sendToUser(toUid, payload);
+          if (delivered === 0) {
+            const list = pendingOfflineRequests.get(toUid) || [];
+            const reqId = (msg.request as { id?: string })?.id;
+            const exists =
+              Boolean(reqId) &&
+              list.some((x) => (x as { request?: { id?: string } })?.request?.id === reqId);
+            if (!exists) {
+              list.push(payload);
+              pendingOfflineRequests.set(toUid, list.slice(-20));
+            }
+          }
         }
       } else if (type === 'friend:response') {
         const toUid = String(msg.toUid || '');
@@ -979,7 +1067,13 @@ async function startServer() {
       } else if (type === 'friend:invite_game') {
         const toUid = String(msg.toUid || '');
         if (toUid && msg.invite) {
-          sendToUser(toUid, { type: 'friend:game_invite_received', invite: msg.invite });
+          const payload = { type: 'friend:game_invite_received', invite: msg.invite };
+          const delivered = sendToUser(toUid, payload);
+          if (delivered === 0) {
+            const list = pendingOfflineRequests.get(toUid) || [];
+            list.push(payload);
+            pendingOfflineRequests.set(toUid, list.slice(-20));
+          }
         }
       } else if (type === 'matchmaking:join') {
         const userId = String(msg.userId || '').trim().slice(0, 128);
@@ -1212,6 +1306,7 @@ async function startServer() {
             avatarColor: p.card?.avatarColor,
             avatarSymbol: p.card?.avatarSymbol,
             title: p.card?.title,
+            ultraTitle: p.card?.ultraTitle,
             streakPieceSymbol: p.card?.streakPieceSymbol,
             streakPieceLabel: p.card?.streakPieceLabel,
             battleCardStyle: p.card?.battleCardStyle,
@@ -1226,6 +1321,7 @@ async function startServer() {
                 avatarColor: firstOther.card?.avatarColor,
                 avatarSymbol: firstOther.card?.avatarSymbol,
                 title: firstOther.card?.title,
+                ultraTitle: firstOther.card?.ultraTitle,
                 streakPieceSymbol: firstOther.card?.streakPieceSymbol,
                 streakPieceLabel: firstOther.card?.streakPieceLabel,
                 battleCardStyle: firstOther.card?.battleCardStyle,
@@ -1267,10 +1363,14 @@ async function startServer() {
       } else if (type === 'room:reconnect') {
         const reqRoomId = String(msg.roomId || '');
         const reqCode = String(msg.code || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
-        const userId = String(msg.userId || '');
+        const userId = String(msg.userId || '').trim().slice(0, 128);
         const resolvedId = reqRoomId || (reqCode ? roomByCode.get(reqCode) || '' : '');
         const room = resolvedId ? rooms.get(resolvedId) : undefined;
-        if (!room || room.status !== 'active') {
+        if (userId) {
+          boundUserId = userId;
+          registerOnlineSocket(userId, ws);
+        }
+        if (!room || room.status === 'finished') {
           safeSend(ws, { type: 'room:reconnect_expired' });
           return;
         }
@@ -1284,6 +1384,29 @@ async function startServer() {
         boundRoomId = room.roomId;
         boundUserId = userId;
 
+        if (room.status === 'waiting') {
+          const lobbyPayload = {
+            type: 'room:lobby_update',
+            roomId: room.roomId,
+            code: room.code,
+            competitive: room.competitive,
+            targetPlayers: room.targetPlayers,
+            hostUserId: room.hostUserId,
+            variant: room.variant,
+            players: room.players.map((p) => ({
+              userId: p.userId,
+              nickname: p.nickname,
+              eol: p.eol,
+            })),
+          };
+          for (const p of room.players) {
+            if (p.ws.readyState === WebSocket.OPEN) {
+              safeSend(p.ws, lobbyPayload);
+            }
+          }
+          return;
+        }
+
         const participants: OnlineHumanSeat[] = room.players.map((p) => ({
           userId: p.userId,
           nickname: p.nickname,
@@ -1292,6 +1415,7 @@ async function startServer() {
           avatarColor: p.card?.avatarColor,
           avatarSymbol: p.card?.avatarSymbol,
           title: p.card?.title,
+          ultraTitle: p.card?.ultraTitle,
           streakPieceSymbol: p.card?.streakPieceSymbol,
           streakPieceLabel: p.card?.streakPieceLabel,
           battleCardStyle: p.card?.battleCardStyle,
@@ -1306,6 +1430,7 @@ async function startServer() {
               avatarColor: firstOther.card?.avatarColor,
               avatarSymbol: firstOther.card?.avatarSymbol,
               title: firstOther.card?.title,
+              ultraTitle: firstOther.card?.ultraTitle,
               streakPieceSymbol: firstOther.card?.streakPieceSymbol,
               streakPieceLabel: firstOther.card?.streakPieceLabel,
               battleCardStyle: firstOther.card?.battleCardStyle,

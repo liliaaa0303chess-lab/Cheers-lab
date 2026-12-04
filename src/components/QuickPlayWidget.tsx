@@ -5,6 +5,8 @@ import {
   CHAOS_FINAL_REWARD_GOLD,
   CHAOS_STAGE2_REWARD_GOLD,
   DAILY_REWARD_GOLD,
+  getLocalDateKey,
+  isChaosRunLockedToday,
   type DailyChallengeSpec,
   type EngagementState,
 } from '../utils/dailyAndChaos';
@@ -33,6 +35,7 @@ export const QuickPlayWidget: React.FC<QuickPlayWidgetProps> = ({
   onLaunchChaos,
   onHideWidget,
 }) => {
+  const chaosLockedToday = isChaosRunLockedToday(engagement, getLocalDateKey());
   return (
     <section
       aria-label="Widget accès direct"
@@ -98,7 +101,7 @@ export const QuickPlayWidget: React.FC<QuickPlayWidgetProps> = ({
             </div>
             <div className="text-xs text-slate-700 dark:text-slate-200 truncate mt-0.5 font-medium flex items-center gap-1">
               {doneToday ? (
-                <span>Validé aujourd’hui</span>
+                <span>Fait aujourd’hui · Revenez demain</span>
               ) : (
                 <>
                   <span className="truncate">{dailySpec.title}</span>
@@ -120,7 +123,11 @@ export const QuickPlayWidget: React.FC<QuickPlayWidgetProps> = ({
         <button
           type="button"
           onClick={onLaunchChaos}
-          className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-slate-200/90 dark:border-slate-700/80 bg-slate-50/80 dark:bg-[#0f151f] hover:border-emerald-400 hover:-translate-y-0.5 hover:shadow-sm text-left transition-all duration-150 min-h-[56px]"
+          className={`flex items-center justify-between gap-3 p-3.5 rounded-xl border text-left hover:-translate-y-0.5 hover:shadow-sm transition-all duration-150 min-h-[56px] ${
+            chaosLockedToday
+              ? 'border-emerald-500/35 bg-emerald-500/10 hover:border-emerald-400'
+              : 'border-slate-200/90 dark:border-slate-700/80 bg-slate-50/80 dark:bg-[#0f151f] hover:border-emerald-400'
+          }`}
         >
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-400">
@@ -128,7 +135,9 @@ export const QuickPlayWidget: React.FC<QuickPlayWidgetProps> = ({
               <span>Tour du Chaos</span>
             </div>
             <div className="text-xs text-slate-700 dark:text-slate-200 truncate mt-0.5 font-medium flex items-center gap-1">
-              {engagement.chaos.active ? (
+              {chaosLockedToday ? (
+                <span>Fait aujourd’hui · Revenez demain</span>
+              ) : engagement.chaos.active ? (
                 <span>Reprendre manche {engagement.chaos.stage + 1}/3</span>
               ) : (
                 <>
@@ -141,7 +150,11 @@ export const QuickPlayWidget: React.FC<QuickPlayWidgetProps> = ({
               )}
             </div>
           </div>
-          <Play className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          {chaosLockedToday ? (
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          ) : (
+            <Play className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          )}
         </button>
       </div>
     </section>

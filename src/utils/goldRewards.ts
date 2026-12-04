@@ -2221,7 +2221,12 @@ export function getGoldSoundPacks(profile: Profile): GoldSoundPacks {
   };
 }
 
-export function getUnlockedTitlesForProfile(profile: Profile): string[] {
+export function isUltraChestTitle(title?: string): boolean {
+  if (!title) return false;
+  return ULTRA_MYSTERY_TITLES.some((item) => item.title === title.trim());
+}
+
+export function getUnlockedGoldTitlesForProfile(profile: Profile): string[] {
   const coins = Math.max(0, Math.trunc(profile.goldCoins || 0));
   const titles: string[] = [];
   if (profile.botRebellionUnlocked) {
@@ -2232,12 +2237,6 @@ export function getUnlockedTitlesForProfile(profile: Profile): string[] {
   }
   if (profile.botRespectUnlocked) {
     titles.push('Respect Éternel des Bots');
-  }
-  const ownedUltra = new Set(profile.ultraRewardIds || []);
-  for (const item of ULTRA_MYSTERY_TITLES) {
-    if (ownedUltra.has(item.rewardId)) {
-      titles.push(item.title);
-    }
   }
   const maxTier = Math.floor(coins / 1000);
   const safeDisplayTiers = Math.min(maxTier, 500);
@@ -2253,13 +2252,47 @@ export function getUnlockedTitlesForProfile(profile: Profile): string[] {
   return Array.from(new Set(titles));
 }
 
+export function getUnlockedUltraTitlesForProfile(profile: Profile): string[] {
+  const ownedUltra = new Set(profile.ultraRewardIds || []);
+  const titles: string[] = [];
+  for (const item of ULTRA_MYSTERY_TITLES) {
+    if (ownedUltra.has(item.rewardId)) {
+      titles.push(item.title);
+    }
+  }
+  return Array.from(new Set(titles));
+}
+
+export function getUnlockedTitlesForProfile(profile: Profile): string[] {
+  return Array.from(
+    new Set([
+      ...getUnlockedGoldTitlesForProfile(profile),
+      ...getUnlockedUltraTitlesForProfile(profile),
+    ])
+  );
+}
+
 export function resolveEquippedTitle(profile: Profile): string | undefined {
-  const unlocked = getUnlockedTitlesForProfile(profile);
-  if (unlocked.length === 0) return undefined;
-  if (profile.equippedTitle && unlocked.includes(profile.equippedTitle)) {
+  if (profile.equippedTitle === '__none__') return undefined;
+  const unlockedGold = getUnlockedGoldTitlesForProfile(profile);
+  if (unlockedGold.length === 0) return undefined;
+  if (profile.equippedTitle && unlockedGold.includes(profile.equippedTitle)) {
     return profile.equippedTitle;
   }
-  return unlocked[0];
+  return unlockedGold[0];
+}
+
+export function resolveEquippedUltraTitle(profile: Profile): string | undefined {
+  if (profile.equippedUltraTitle === '__none__') return undefined;
+  const unlockedUltra = getUnlockedUltraTitlesForProfile(profile);
+  if (unlockedUltra.length === 0) return undefined;
+  if (profile.equippedUltraTitle && unlockedUltra.includes(profile.equippedUltraTitle)) {
+    return profile.equippedUltraTitle;
+  }
+  if (profile.equippedTitle && unlockedUltra.includes(profile.equippedTitle)) {
+    return profile.equippedTitle;
+  }
+  return unlockedUltra[0];
 }
 
 export interface NewlyUnlockedGoldRewardItem {
@@ -2685,4 +2718,70 @@ export function rollUltraMysteryBoxReward(
   };
 }
 
+export function rollSmallUltraMysteryBoxReward(
+  profile: Profile,
+  rng: () => number = Math.random
+): UltraMysteryBoxReward {
+  const owned = new Set(profile.ultraRewardIds || []);
+  const availablePieces = ULTRA_MYSTERY_PIECES.filter((p) => !owned.has(p.id));
+  const availableTitles = ULTRA_MYSTERY_TITLES.filter((t) => !owned.has(t.rewardId));
+  const availableBoards = ULTRA_MYSTERY_BOARDS.filter((b) => !owned.has(b.rewardId));
+
+  const safePick = <T,>(arr: T[]): T => {
+    const idx = Math.min(arr.length - 1, Math.max(0, Math.floor(rng() * arr.length)));
+    return arr[idx];
+  };
+
+  // Le petit coffre offre moins de récompenses : principalement 25 à 55 éclats (72 %),
+  // ou une chance bonus (28 %) de tirer un objet Ultra exclusif s'il en reste.
+  if (rng() < 0.28) {
+    const itemKinds: Exclude<UltraMysteryBoxRewardKind, 'gold'>[] = [];
+    if (availableTitles.length > 0) itemKinds.push('title');
+    if (availableBoards.length > 0) itemKinds.push('board');
+    if (availablePieces.length > 0) itemKinds.push('piece');
+
+    if (itemKinds.length > 0) {
+      const pickedKind = safePick(itemKinds);
+      if (pickedKind === 'title' && availableTitles.length > 0) {
+        const titleObj = safePick(availableTitles);
+        return {
+          kind: 'title',
+          rewardId: titleObj.rewardId,
+          title: titleObj.title,
+          label: `Titre nacré : « ${titleObj.title} »`,
+          description: titleObj.description,
+        };
+      }
+      if (pickedKind === 'board' && availableBoards.length > 0) {
+        const boardObj = safePick(availableBoards);
+        return {
+          kind: 'board',
+          rewardId: boardObj.rewardId,
+          board: { ...boardObj.board },
+          label: `Plateau spécial : ${boardObj.name}`,
+          description: boardObj.description,
+        };
+      }
+      if (pickedKind === 'piece' && availablePieces.length > 0) {
+        const piece = safePick(availablePieces);
+        return {
+          kind: 'piece',
+          rewardId: piece.id,
+          piece,
+          label: `Pièce spéciale : ${piece.symbol} ${piece.name}`,
+          description: piece.description,
+        };
+      }
+    }
+  }
+
+  const goldAmount = 25 + Math.min(30, Math.max(0, Math.floor(rng() * 31)));
+  return {
+    kind: 'gold',
+    goldAmount,
+    label: `+${goldAmount} Éclats d’or`,
+    description:
+      'Cadeau d’installation (25 à 55 éclats d’or) offert dans le Petit Coffre Mystère Ultra !',
+  };
+}
 

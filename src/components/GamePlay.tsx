@@ -117,8 +117,10 @@ import {
   getActiveChaosWinStreakDays,
   getChaosStageMeta,
   getLocalDateKey,
-  isDailyChallengeDone,
+  isChaosRunLockedToday,
+  isDailyChallengePlayedToday,
   loadEngagementState,
+  recordDailyChallengeAttempt,
   recordVariantMatchOutcome,
   startNewChaosRun,
   type EngagementState,
@@ -169,6 +171,7 @@ interface GamePlayProps {
       avatarColor?: string;
       avatarSymbol?: string;
       title?: string;
+      ultraTitle?: string;
       streakPieceSymbol?: string;
       streakPieceLabel?: string;
       battleCardStyle?: BattleCardStyle;
@@ -391,7 +394,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     () => buildDailyChallenge(todayKey, profile.eol),
     [todayKey, profile.eol]
   );
-  const dailyDoneToday = isDailyChallengeDone(engagement, todayKey);
+  const dailyDoneToday = isDailyChallengePlayedToday(engagement, todayKey);
 
   type ChallengeContext =
     | { kind: 'standard' }
@@ -688,7 +691,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
       setSelectedDropPieceId(null);
       setPremoveSelectedSquare(null);
       setQueuedPremove(null);
-      resetClocks(activeVariant);
+      resetClocks(v);
       gameRecordedRef.current = false;
       setLastEolBreakdown(null);
       setPhase('playing');
@@ -700,6 +703,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
           avatarColor: autoMatchedRoom.opponent.avatarColor || '#f59e0b',
           avatarSymbol: autoMatchedRoom.opponent.avatarSymbol || '♚',
           title: autoMatchedRoom.opponent.title,
+          ultraTitle: autoMatchedRoom.opponent.ultraTitle,
           streakPieceSymbol: autoMatchedRoom.opponent.streakPieceSymbol || '♙',
           streakPieceLabel: autoMatchedRoom.opponent.streakPieceLabel,
           battleCardStyle: autoMatchedRoom.opponent.battleCardStyle || 'classic',
@@ -860,6 +864,10 @@ export const GamePlay: React.FC<GamePlayProps> = ({
   };
 
   const handleLaunchDailyChallenge = () => {
+    if (isDailyChallengePlayedToday(engagementRef.current, todayKey)) {
+      onNotify('Défi du jour déjà joué aujourd’hui — revenez demain pour un nouveau défi.');
+      return;
+    }
     setActiveRubric('daily');
     startGame('ai', dailySpec.botLevel, {
       variantOverride: dailySpec.variant,
@@ -870,8 +878,13 @@ export const GamePlay: React.FC<GamePlayProps> = ({
   };
 
   const handleStartOrContinueChaosRun = (runStateOverride?: EngagementState) => {
+    const currentEng = runStateOverride || engagementRef.current;
+    if (isChaosRunLockedToday(currentEng, todayKey)) {
+      onNotify('Tour du Chaos déjà terminé pour aujourd’hui — revenez demain !');
+      return;
+    }
     setActiveRubric('chaos');
-    let nextEng = runStateOverride || engagementRef.current;
+    let nextEng = currentEng;
     if (!nextEng.chaos.active || nextEng.chaos.variantIds.length === 0) {
       nextEng = startNewChaosRun(nextEng, variants);
       setEngagement(nextEng);
@@ -891,6 +904,13 @@ export const GamePlay: React.FC<GamePlayProps> = ({
   };
 
   const handleResetChaosRun = () => {
+    if (
+      isChaosRunLockedToday(engagementRef.current, todayKey) ||
+      (engagementRef.current.chaos.active && engagementRef.current.chaos.lastRunDate === todayKey)
+    ) {
+      onNotify('Nouveau tirage indisponible après avoir commencé le Tour du Chaos du jour.');
+      return;
+    }
     const nextEng = startNewChaosRun(engagementRef.current, variants);
     setEngagement(nextEng);
     onNotify('Nouveau tirage de 3 variantes prêt pour le Tour du Chaos.');
@@ -1079,6 +1099,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
           avatarColor: primaryHuman?.avatarColor || onlineOpponent?.avatarColor,
           avatarSymbol: primaryHuman?.avatarSymbol || onlineOpponent?.avatarSymbol,
           title: primaryHuman?.title || onlineOpponent?.title,
+          ultraTitle: primaryHuman?.ultraTitle || onlineOpponent?.ultraTitle,
           streakPieceSymbol:
             primaryHuman?.streakPieceSymbol || onlineOpponent?.streakPieceSymbol,
           battleCardStyle: primaryHuman?.battleCardStyle || onlineOpponent?.battleCardStyle,
@@ -1104,6 +1125,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
           avatarColor: undefined,
           avatarSymbol: undefined,
           title: undefined,
+          ultraTitle: undefined,
           streakPieceSymbol: undefined,
           battleCardStyle: undefined,
           name:
@@ -1120,6 +1142,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
         avatarColor: undefined,
         avatarSymbol: undefined,
         title: undefined,
+        ultraTitle: undefined,
         streakPieceSymbol: undefined,
         battleCardStyle: undefined,
         name: gameState.activeSides.length > 2 ? 'Joueurs locaux' : 'Joueur local',
@@ -1157,7 +1180,10 @@ export const GamePlay: React.FC<GamePlayProps> = ({
           setChallengeOutcomeNote('Défi du jour remporté à nouveau !');
         }
       } else {
-        setChallengeOutcomeNote('Pas encore — vous pouvez retenter le défi du jour autant que vous voulez.');
+        nextEng = recordDailyChallengeAttempt(nextEng, ctx.dateKey);
+        setChallengeOutcomeNote(
+          'Défi du jour terminé pour aujourd’hui — vous pourrez retenter demain.'
+        );
       }
     } else if (ctx.kind === 'chaos') {
       const res = advanceChaosRun(nextEng, result === 'win');
@@ -1177,7 +1203,9 @@ export const GamePlay: React.FC<GamePlayProps> = ({
         onNotify(`Tour du Chaos terminé ! +${bonusGold} éclats d’or${reducedNote}${streakLabel}.`);
       } else if (res.endedByLoss) {
         setChaosNextStageReady(false);
-        setChallengeOutcomeNote('Série stoppée sur cette manche — relancez un tirage quand vous voulez.');
+        setChallengeOutcomeNote(
+          'Série stoppée pour aujourd’hui — le Tour du Chaos se réinitialise demain.'
+        );
       } else {
         setChaosNextStageReady(true);
         setChallengeOutcomeNote(
@@ -1233,6 +1261,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
         ...(oppStats.avatarColor ? { opponentAvatarColor: oppStats.avatarColor } : {}),
         ...(oppStats.avatarSymbol ? { opponentAvatarSymbol: oppStats.avatarSymbol } : {}),
         ...(oppStats.title ? { opponentTitle: oppStats.title } : {}),
+        ...(oppStats.ultraTitle ? { opponentUltraTitle: oppStats.ultraTitle } : {}),
         ...(oppStats.streakPieceSymbol ? { opponentStreakPiece: oppStats.streakPieceSymbol } : {}),
         ...(oppStats.battleCardStyle ? { opponentBattleCardStyle: oppStats.battleCardStyle } : {}),
         ...(oppStats.aiLevel ? { aiLevel: oppStats.aiLevel } : {}),
@@ -1275,6 +1304,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
         ...(oppStats.avatarColor ? { opponentAvatarColor: oppStats.avatarColor } : {}),
         ...(oppStats.avatarSymbol ? { opponentAvatarSymbol: oppStats.avatarSymbol } : {}),
         ...(oppStats.title ? { opponentTitle: oppStats.title } : {}),
+        ...(oppStats.ultraTitle ? { opponentUltraTitle: oppStats.ultraTitle } : {}),
         ...(oppStats.streakPieceSymbol ? { opponentStreakPiece: oppStats.streakPieceSymbol } : {}),
         ...(oppStats.battleCardStyle ? { opponentBattleCardStyle: oppStats.battleCardStyle } : {}),
         ...(oppStats.aiLevel ? { aiLevel: oppStats.aiLevel } : {}),
@@ -1498,8 +1528,10 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     if (msg.type === 'pong') return;
 
     if (msg.type === 'room:created') {
+      const roomId = String(msg.roomId);
       const roomCode = String(msg.code);
-      setOnlineRoomId(String(msg.roomId));
+      setOnlineRoomId(roomId);
+      setOnlineCode(roomCode);
       setWaitingRoomCode(roomCode);
       setOnlineTargetPlayers(Number(msg.targetPlayers || 2));
       setOnlineHostUserId(String(msg.hostUserId || profile.id));
@@ -1508,6 +1540,13 @@ export const GamePlay: React.FC<GamePlayProps> = ({
           ? (msg.players as WaitingPlayerInfo[])
           : [{ userId: profile.id, nickname: profile.nickname || 'Hôte', eol: profile.eol }]
       );
+      saveActiveOnlineSession({
+        roomId,
+        code: roomCode,
+        userId: profile.id,
+        variantId: activeVariantRef.current?.id || 'classic',
+        savedAt: Date.now(),
+      });
       const pending = pendingFriendInviteRef.current;
       if (
         pending &&
@@ -1525,13 +1564,23 @@ export const GamePlay: React.FC<GamePlayProps> = ({
         onNotify(`Salle créée ! Partagez le code ${roomCode} ou le lien d’invitation.`);
       }
     } else if (msg.type === 'room:lobby_update') {
-      setOnlineRoomId(String(msg.roomId));
-      setWaitingRoomCode(String(msg.code));
+      const roomId = String(msg.roomId);
+      const roomCode = String(msg.code);
+      setOnlineRoomId(roomId);
+      setOnlineCode(roomCode);
+      setWaitingRoomCode(roomCode);
       setOnlineTargetPlayers(Number(msg.targetPlayers || 2));
       setOnlineHostUserId(String(msg.hostUserId || ''));
       if (Array.isArray(msg.players)) {
         setOnlineWaitingPlayers(msg.players as WaitingPlayerInfo[]);
       }
+      saveActiveOnlineSession({
+        roomId,
+        code: roomCode,
+        userId: profile.id,
+        variantId: activeVariantRef.current?.id || 'classic',
+        savedAt: Date.now(),
+      });
     } else if (msg.type === 'room:host_changed') {
       setOnlineHostUserId(String(msg.hostUserId || ''));
     } else if (msg.type === 'room:error') {
@@ -1539,6 +1588,8 @@ export const GamePlay: React.FC<GamePlayProps> = ({
       onNotify(String(msg.message || 'Erreur de salle.'));
     } else if (msg.type === 'room:reconnect_expired') {
       clearActiveOnlineSession();
+      setWaitingRoomCode(null);
+      setOnlineRoomId(null);
     } else if (msg.type === 'room:state_sync') {
       const v = msg.variant as Variant;
       const assignedSide = parsePlayerSide(msg.yourSide, 'white');
@@ -1662,6 +1713,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
             avatarColor: opp.avatarColor || '#f59e0b',
             avatarSymbol: opp.avatarSymbol || '♚',
             title: opp.title,
+            ultraTitle: opp.ultraTitle,
             streakPieceSymbol: opp.streakPieceSymbol || '♙',
             streakPieceLabel: opp.streakPieceLabel,
             battleCardStyle: opp.battleCardStyle || 'classic',
@@ -1853,6 +1905,25 @@ export const GamePlay: React.FC<GamePlayProps> = ({
   }, [onlineWs, attachSocketListeners]);
 
   const wsConnectingPromiseRef = useRef<Promise<WebSocket> | null>(null);
+  const wsReconnectTimerRef = useRef<number | null>(null);
+  const onlineSessionMetaRef = useRef({
+    mode,
+    phase,
+    onlineRoomId,
+    onlineCode,
+    waitingRoomCode,
+    matchEnded: Boolean(gameState?.winner),
+    userId: profile.id,
+  });
+  onlineSessionMetaRef.current = {
+    mode,
+    phase,
+    onlineRoomId,
+    onlineCode,
+    waitingRoomCode,
+    matchEnded: Boolean(gameState?.winner),
+    userId: profile.id,
+  };
 
   const openWsConnection = (): Promise<WebSocket> => {
     if (onlineWsRef.current && onlineWsRef.current.readyState === WebSocket.OPEN) {
@@ -1866,9 +1937,22 @@ export const GamePlay: React.FC<GamePlayProps> = ({
       let settled = false;
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+      const connectTimeout = window.setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          wsConnectingPromiseRef.current = null;
+          try {
+            ws.close();
+          } catch {
+            // ignore
+          }
+          reject(new Error('Délai de connexion dépassé'));
+        }
+      }, 8000);
       // Bind message handler immediately BEFORE open so fast replies (<1ms) are never lost
       attachSocketListeners(ws);
       ws.onopen = () => {
+        window.clearTimeout(connectTimeout);
         settled = true;
         wsConnectingPromiseRef.current = null;
         onlineWsRef.current = ws;
@@ -1876,6 +1960,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
         resolve(ws);
       };
       ws.onerror = () => {
+        window.clearTimeout(connectTimeout);
         if (!settled) {
           settled = true;
           wsConnectingPromiseRef.current = null;
@@ -1883,6 +1968,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
         }
       };
       ws.onclose = () => {
+        window.clearTimeout(connectTimeout);
         if (!settled) {
           settled = true;
           wsConnectingPromiseRef.current = null;
@@ -1893,11 +1979,59 @@ export const GamePlay: React.FC<GamePlayProps> = ({
           onlineWsRef.current = null;
           setOnlineWs(null);
         }
+        const meta = onlineSessionMetaRef.current;
+        const shouldAutoReconnect =
+          Boolean(meta.onlineRoomId) &&
+          !meta.matchEnded &&
+          ((meta.mode === 'online' && meta.phase === 'playing') || Boolean(meta.waitingRoomCode));
+        if (shouldAutoReconnect && wsReconnectTimerRef.current === null) {
+          wsReconnectTimerRef.current = window.setTimeout(() => {
+            wsReconnectTimerRef.current = null;
+            const latest = onlineSessionMetaRef.current;
+            if (
+              !latest.onlineRoomId ||
+              latest.matchEnded ||
+              (latest.phase !== 'playing' && !latest.waitingRoomCode)
+            ) {
+              return;
+            }
+            void openWsConnection()
+              .then((freshWs) => {
+                freshWs.send(
+                  JSON.stringify({
+                    type: 'room:reconnect',
+                    roomId: latest.onlineRoomId,
+                    code: latest.onlineCode || latest.waitingRoomCode || '',
+                    userId: latest.userId,
+                  })
+                );
+              })
+              .catch(() => {});
+          }, 1200);
+        }
       };
     });
     wsConnectingPromiseRef.current = pending;
     return pending;
   };
+
+  const openWsWithRetry = async (): Promise<WebSocket> => {
+    try {
+      return await openWsConnection();
+    } catch {
+      await new Promise((r) => setTimeout(r, 400));
+      return openWsConnection();
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (wsReconnectTimerRef.current !== null) {
+        window.clearTimeout(wsReconnectTimerRef.current);
+        wsReconnectTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Auto-reconnect to saved online game if user returns within 5 minutes (reload or app switch)
   useEffect(() => {
@@ -1920,11 +2054,13 @@ export const GamePlay: React.FC<GamePlayProps> = ({
       .catch(() => {});
   }, [autoMatchedRoom, profile.id]);
 
-  // Also reconnect seamlessly when tab returns to foreground during active online match
+  // Also reconnect seamlessly when tab returns to foreground during active online match or waiting room
   useEffect(() => {
     const onVisibility = () => {
       if (document.visibilityState !== 'visible') return;
-      if (mode !== 'online' || phase !== 'playing' || !onlineRoomId) return;
+      const inActiveOnline = mode === 'online' && phase === 'playing' && !gameState?.winner;
+      const inWaitingRoom = Boolean(waitingRoomCode);
+      if ((!inActiveOnline && !inWaitingRoom) || !onlineRoomId) return;
       const ws = onlineWsRef.current;
       if (!ws || ws.readyState !== WebSocket.OPEN) {
         void openWsConnection()
@@ -1933,7 +2069,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
               JSON.stringify({
                 type: 'room:reconnect',
                 roomId: onlineRoomId,
-                code: onlineCode,
+                code: onlineCode || waitingRoomCode || '',
                 userId: profile.id,
               })
             );
@@ -1943,7 +2079,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, [mode, phase, onlineRoomId, onlineCode, profile.id]);
+  }, [mode, phase, gameState?.winner, waitingRoomCode, onlineRoomId, onlineCode, profile.id]);
 
   const buildMyCardMeta = () => {
     const card = getBattleCardFromProfile(profile, true);
@@ -1951,6 +2087,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
       avatarColor: card.avatarColor,
       avatarSymbol: card.avatarSymbol,
       title: card.title,
+      ultraTitle: card.ultraTitle,
       streakPieceSymbol: card.streakPieceSymbol,
       streakPieceLabel: card.streakPieceLabel,
       battleCardStyle: card.battleCardStyle,
@@ -1963,7 +2100,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     setMatchmakingCountdown(10);
     setWaitingRoomCode(null);
     try {
-      const ws = await openWsConnection();
+      const ws = await openWsWithRetry();
       ws.send(
         JSON.stringify({
           type: 'matchmaking:join',
@@ -2003,8 +2140,10 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     if (ws && ws.readyState === WebSocket.OPEN && onlineRoomId) {
       ws.send(JSON.stringify({ type: 'room:leave_waiting', roomId: onlineRoomId }));
     }
+    clearActiveOnlineSession();
     setWaitingRoomCode(null);
     setOnlineRoomId(null);
+    setOnlineCode('');
     setOnlineWaitingPlayers([]);
   };
 
@@ -2012,7 +2151,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     if (!activeVariant) return;
     setMatchmakingActive(false);
     try {
-      const ws = await openWsConnection();
+      const ws = await openWsWithRetry();
       ws.send(
         JSON.stringify({
           type: 'room:create',
@@ -2043,7 +2182,7 @@ export const GamePlay: React.FC<GamePlayProps> = ({
     setJoinCodeInput(clean);
     setMatchmakingActive(false);
     try {
-      const ws = await openWsConnection();
+      const ws = await openWsWithRetry();
       ws.send(
         JSON.stringify({
           type: 'room:join',
@@ -3074,16 +3213,10 @@ export const GamePlay: React.FC<GamePlayProps> = ({
               Manche suivante ({engagement.chaos.stage + 1}/3)
             </button>
           )}
-          {mode !== 'online' && !chaosNextStageReady && (
+          {mode !== 'online' && !chaosNextStageReady && activeChallengeCtx.kind === 'standard' && (
             <button
               type="button"
-              onClick={() =>
-                activeChallengeCtx.kind === 'daily'
-                  ? handleLaunchDailyChallenge()
-                  : activeChallengeCtx.kind === 'chaos'
-                    ? handleStartOrContinueChaosRun()
-                    : startGame(mode)
-              }
+              onClick={() => startGame(mode)}
               className="px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm min-h-[44px]"
             >
               Rejouer
@@ -4731,16 +4864,10 @@ export const GamePlay: React.FC<GamePlayProps> = ({
                   </button>
                 )}
 
-                {mode !== 'online' && !chaosNextStageReady && (
+                {mode !== 'online' && !chaosNextStageReady && activeChallengeCtx.kind === 'standard' && (
                   <button
                     type="button"
-                    onClick={() =>
-                      activeChallengeCtx.kind === 'daily'
-                        ? handleLaunchDailyChallenge()
-                        : activeChallengeCtx.kind === 'chaos'
-                          ? handleStartOrContinueChaosRun()
-                          : startGame(mode)
-                    }
+                    onClick={() => startGame(mode)}
                     className="w-full py-2.5 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm min-h-[44px]"
                   >
                     Rejouer

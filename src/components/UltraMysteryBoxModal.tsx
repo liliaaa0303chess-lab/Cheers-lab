@@ -9,6 +9,7 @@ import { GoldShardIcon } from './GoldShardIcon';
 
 interface UltraMysteryBoxModalProps {
   open: boolean;
+  variant?: 'normal' | 'small';
   pendingCount: number;
   rewardResult: UltraMysteryBoxReward | null;
   soundEnabled?: boolean;
@@ -19,13 +20,18 @@ interface UltraMysteryBoxModalProps {
   onClose: () => void;
 }
 
-const AngelWingSvg: React.FC<{ side: 'left' | 'right' }> = ({ side }) => {
+const AngelWingSvg: React.FC<{ side: 'left' | 'right'; small?: boolean }> = ({
+  side,
+  small = false,
+}) => {
   const isRight = side === 'right';
   return (
     <svg
       viewBox="0 0 120 148"
       aria-hidden="true"
-      className={`w-20 h-24 sm:w-28 sm:h-36 drop-shadow-[0_10px_18px_rgba(148,163,184,0.38)] ${
+      className={`${
+        small ? 'w-14 h-16 sm:w-18 sm:h-24' : 'w-20 h-24 sm:w-28 sm:h-36'
+      } drop-shadow-[0_10px_18px_rgba(148,163,184,0.38)] ${
         isRight ? '-scale-x-100' : ''
       }`}
     >
@@ -76,6 +82,7 @@ const AngelWingSvg: React.FC<{ side: 'left' | 'right' }> = ({ side }) => {
 
 export const UltraMysteryBoxModal: React.FC<UltraMysteryBoxModalProps> = ({
   open,
+  variant = 'normal',
   pendingCount,
   rewardResult,
   soundEnabled = true,
@@ -85,6 +92,7 @@ export const UltraMysteryBoxModal: React.FC<UltraMysteryBoxModalProps> = ({
   onApplyBoard,
   onClose,
 }) => {
+  const isSmall = variant === 'small';
   const [animatingOpen, setAnimatingOpen] = useState(false);
   const timerRef = useRef<number | null>(null);
 
@@ -163,16 +171,20 @@ export const UltraMysteryBoxModal: React.FC<UltraMysteryBoxModalProps> = ({
 
         <h1
           id="ultra-box-fullscreen-title"
-          className="font-display font-black text-slate-950 text-3xl sm:text-5xl tracking-tight leading-tight px-8"
+          className={`font-display font-black text-slate-950 tracking-tight leading-tight px-8 ${
+            isSmall ? 'text-2xl sm:text-4xl' : 'text-3xl sm:text-5xl'
+          }`}
         >
-          Boîte Mystère Ultra
+          {isSmall ? 'Petit Coffre Mystère Ultra' : 'Boîte Mystère Ultra'}
         </h1>
         <p className="text-xs sm:text-sm font-bold text-slate-900/75 mt-1.5 font-mono-num">
           {rewardResult
             ? pendingCount > 0
-              ? `Récompense obtenue · ${pendingCount} autre${pendingCount > 1 ? 's' : ''} boîte${pendingCount > 1 ? 's' : ''} disponible${pendingCount > 1 ? 's' : ''}`
+              ? `Récompense obtenue · ${pendingCount} autre${pendingCount > 1 ? 's' : ''} coffre${pendingCount > 1 ? 's' : ''} disponible${pendingCount > 1 ? 's' : ''}`
               : 'Récompense exclusive révélée'
-            : `${pendingCount} boîte${pendingCount > 1 ? 's' : ''} prête${pendingCount > 1 ? 's' : ''} · 100 à 186 éclats ou pièce, titre ou plateau spécial`}
+            : isSmall
+              ? `${pendingCount} petit coffre offert · 25 à 55 éclats ou bonus exclusif`
+              : `${pendingCount} boîte${pendingCount > 1 ? 's' : ''} prête${pendingCount > 1 ? 's' : ''} · 100 à 186 éclats ou pièce, titre ou plateau spécial`}
         </p>
       </div>
 
@@ -182,7 +194,7 @@ export const UltraMysteryBoxModal: React.FC<UltraMysteryBoxModalProps> = ({
           type="button"
           disabled={Boolean(rewardResult) || animatingOpen || pendingCount <= 0}
           onClick={triggerOpenChest}
-          aria-label={rewardResult ? 'Boîte ouverte' : 'Appuyer pour ouvrir la Boîte Mystère Ultra'}
+          aria-label={rewardResult ? 'Boîte ouverte' : 'Appuyer pour ouvrir le coffre mystère Ultra'}
           className={`relative flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-950 rounded-3xl p-4 ${
             !rewardResult && pendingCount > 0
               ? 'cursor-pointer hover:scale-[1.02] active:scale-[0.98] transition-transform'
@@ -204,16 +216,20 @@ export const UltraMysteryBoxModal: React.FC<UltraMysteryBoxModalProps> = ({
             }`}
           >
             {/* Aile gauche d'ange */}
-            <div className="ultra-wing-left -mr-3 sm:-mr-4 z-0 pointer-events-none">
-              <AngelWingSvg side="left" />
+            <div className={`ultra-wing-left z-0 pointer-events-none ${isSmall ? '-mr-2 sm:-mr-3' : '-mr-3 sm:-mr-4'}`}>
+              <AngelWingSvg side="left" small={isSmall} />
             </div>
 
             {/* Boîte carrée 3D */}
-            <div className="ultra-3d-stage relative z-10 w-36 h-36 sm:w-44 sm:h-44 flex items-center justify-center">
+            <div
+              className={`ultra-3d-stage relative z-10 flex items-center justify-center ${
+                isSmall ? 'w-24 h-24 sm:w-28 sm:h-28' : 'w-36 h-36 sm:w-44 sm:h-44'
+              }`}
+            >
               <div
-                className={`ultra-3d-cube relative w-28 h-28 sm:w-36 sm:h-36 ${
-                  isChestOpened ? 'is-opened' : ''
-                }`}
+                className={`ultra-3d-cube relative ${
+                  isSmall ? 'ultra-3d-cube-small w-18 h-18 sm:w-[88px] sm:h-[88px]' : 'w-28 h-28 sm:w-36 sm:h-36'
+                } ${isChestOpened ? 'is-opened' : ''}`}
               >
                 {/* Intérieur lumineux visible quand le couvercle se soulève */}
                 <div
@@ -291,9 +307,9 @@ export const UltraMysteryBoxModal: React.FC<UltraMysteryBoxModalProps> = ({
 
                 {/* Couvercle supérieur articulé en 3D */}
                 <div
-                  className={`ultra-3d-lid absolute inset-x-0 top-0 h-28 sm:h-36 rounded-xl border-2 border-amber-400 shadow-md flex items-center justify-center ${
-                    isChestOpened ? 'is-opened' : ''
-                  }`}
+                  className={`ultra-3d-lid absolute inset-x-0 top-0 rounded-xl border-2 border-amber-400 shadow-md flex items-center justify-center ${
+                    isSmall ? 'h-18 sm:h-[88px]' : 'h-28 sm:h-36'
+                  } ${isChestOpened ? 'is-opened' : ''}`}
                   style={{
                     transform: isChestOpened
                       ? 'translateY(calc(-1.45 * var(--box-half))) translateZ(calc(-0.75 * var(--box-half))) rotateX(148deg)'
@@ -302,15 +318,15 @@ export const UltraMysteryBoxModal: React.FC<UltraMysteryBoxModalProps> = ({
                       'linear-gradient(135deg, #ffffff 0%, #fdf4ff 40%, #fef3c7 75%, #e0f2fe 100%)',
                   }}
                 >
-                  <div className="w-4 h-full bg-gradient-to-b from-amber-400 via-yellow-300 to-amber-500 opacity-85" />
-                  <div className="absolute inset-x-0 h-4 bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 opacity-85" />
+                  <div className={`${isSmall ? 'w-3' : 'w-4'} h-full bg-gradient-to-b from-amber-400 via-yellow-300 to-amber-500 opacity-85`} />
+                  <div className={`absolute inset-x-0 ${isSmall ? 'h-3' : 'h-4'} bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 opacity-85`} />
                 </div>
               </div>
             </div>
 
             {/* Aile droite d'ange */}
-            <div className="ultra-wing-right -ml-3 sm:-ml-4 z-0 pointer-events-none">
-              <AngelWingSvg side="right" />
+            <div className={`ultra-wing-right z-0 pointer-events-none ${isSmall ? '-ml-2 sm:-ml-3' : '-ml-3 sm:-ml-4'}`}>
+              <AngelWingSvg side="right" small={isSmall} />
             </div>
           </div>
         </button>
@@ -389,8 +405,11 @@ export const UltraMysteryBoxModal: React.FC<UltraMysteryBoxModalProps> = ({
                 <div className="w-12 h-12 rounded-xl bg-slate-950 text-amber-300 flex items-center justify-center shrink-0">
                   <Award className="w-6 h-6" />
                 </div>
-                <div>
-                  <div className="text-lg font-black">« {rewardResult.title} »</div>
+                <div className="space-y-1">
+                  <span className="title-nacree-rainbow inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-sm sm:text-base font-black">
+                    <span>✧</span>
+                    <span>{rewardResult.title}</span>
+                  </span>
                   <p className="text-xs text-slate-700 font-medium">{rewardResult.description}</p>
                 </div>
               </div>
@@ -469,7 +488,9 @@ export const UltraMysteryBoxModal: React.FC<UltraMysteryBoxModalProps> = ({
       <div className="text-xs sm:text-sm font-bold text-slate-950/75 pb-1">
         {rewardResult
           ? 'Appuyez n’importe où en dehors du cadre pour revenir'
-          : 'Exclusivité Quête Prodigieuse (0,5 %) & Palier 100 000 Éclats d’or'}
+          : isSmall
+            ? 'Offert à tous ceux qui installent l’application Chess Lab'
+            : 'Exclusivité Quête Prodigieuse (0,5 %) & Palier 100 000 Éclats d’or'}
       </div>
     </div>,
     document.body
